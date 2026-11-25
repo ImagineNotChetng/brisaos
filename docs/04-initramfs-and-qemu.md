@@ -56,3 +56,12 @@ qemu-system-x86_64 \
 * **`-kernel` / `-initrd`**: Loads our compiled Linux kernel and `initramfs` directly without needing a disk bootloader yet.
 * **`-vga virtio`**: Attaches QEMU's VirtIO virtual GPU so our framebuffer console (and future graphical desktop) renders in the QEMU window.
 * **`-append "console=tty0"`**: Directs kernel boot messages and `/init`'s standard output to the virtual graphical screen (`tty0`).
+
+### Serial console mode (`make run-serial`)
+
+`run-qemu.sh serial` (or `make run-serial`) boots without a window. It replaces `-vga virtio` with **`-nographic`** and the kernel command line with **`console=ttyS0`**:
+
+* `-nographic` connects the guest's first serial port (`ttyS0`) to the terminal that launched QEMU (standard input and output).
+* `console=ttyS0` makes the serial port the kernel console and therefore `/dev/console`, which is what `/init` and the shell read from and write to.
+
+Kernel messages, the boot banner and the `winlinux>` prompt all appear in the terminal, and keystrokes go to the shell. This is what allows scripts and automated tests to drive the system without a screen. To quit QEMU from this mode, press `Ctrl+A` then `X` (or type `poweroff` in the shell).

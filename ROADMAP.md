@@ -64,7 +64,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
 
 - [x] **1.1** `Makefile` at the root with `make` (build initramfs), `make run` (QEMU with window), `make clean`.
   *Done when:* `make clean && make` produces `build/initramfs.cpio.gz` from a fresh clone.
-- [ ] **1.2** Serial console: add `console=ttyS0` to the kernel command line and a `make run-serial` target (`-nographic`).
+- [x] **1.2** Serial console: add `console=ttyS0` to the kernel command line and a `make run-serial` target (`-nographic`).
   *Done when:* boot messages and the `winlinux>` prompt appear in the terminal without a QEMU window.
 - [ ] **1.3** Make KVM optional in `run-qemu.sh` (use it only when `/dev/kvm` is accessible).
   *Done when:* the VM boots both with and without KVM.

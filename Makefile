@@ -2,7 +2,7 @@ BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 SOURCES   := init/init.c src/shell/shell.c scripts/build-initramfs.sh
 
-.PHONY: all run clean
+.PHONY: all run run-serial clean
 
 all: $(INITRAMFS)
 
@@ -12,6 +12,10 @@ $(INITRAMFS): $(SOURCES)
 
 run: $(INITRAMFS)
 	bash scripts/run-qemu.sh
+
+# Same, without a window: the console is the serial port in this terminal (exit: Ctrl+A, X).
+run-serial: $(INITRAMFS)
+	bash scripts/run-qemu.sh serial
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
