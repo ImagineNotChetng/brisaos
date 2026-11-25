@@ -1,0 +1,44 @@
+# Initial RAM Filesystem (`initramfs`) and QEMU Booting
+
+This document explains how our compiled `/init` binary is packaged alongside the Linux kernel and booted inside QEMU.
+
+## What is `initramfs`?
+
+Before an operating system mounts a real hard drive or SSD partition, the Linux kernel needs a tiny root filesystem in RAM so it can locate and run `/init`.
+
+An **`initramfs`** (Initial RAM Filesystem) is a compressed `cpio` archive (`newc` format) loaded into memory by the bootloader (or directly by QEMU via `-initrd`). The kernel unpacks it into an in-memory filesystem (`tmpfs`/`rootfs`) and then executes `/init` as `PID 1`.
+
+---
+
+## Packaging Script ([`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh))
+
+Our packaging script performs three steps:
+
+1. **Compiles `init/init.c` statically** into `build/init`.
+2. **Creates a clean staging directory** (`/tmp/winlinux-initramfs`) with:
+   * `/init` (permissions `0755`, executable by the kernel)
+   * `/dev` (required so the kernel's `CONFIG_DEVTMPFS_MOUNT=y` can automatically attach virtual device nodes such as `/dev/console` and `/dev/tty0` before `/init` runs)
+   * `/proc` and `/sys` (mount points for upcoming kernel virtual filesystems)
+3. **Archives and compresses** the directory tree into `build/initramfs.cpio.gz` using `cpio --format=newc` and `gzip`.
+
+---
+
+## Booting in QEMU ([`scripts/run-qemu.sh`](../scripts/run-qemu.sh))
+
+We test our operating system inside QEMU using hardware virtualization:
+
+```bash
+qemu-system-x86_64 \
+    -enable-kvm \
+    -m 512M \
+    -kernel "$BUILD_DIR/bzImage" \
+    -initrd "$BUILD_DIR/initramfs.cpio.gz" \
+    -vga virtio \
+    -append "console=tty0"
+```
+
+* **`-enable-kvm`**: Uses the host CPU's hardware virtualization (`/dev/kvm`) for near-native boot speed.
+* **`-m 512M`**: Allocates 512 MB of virtual RAM to the guest OS.
+* **`-kernel` / `-initrd`**: Loads our compiled Linux kernel and `initramfs` directly without needing a disk bootloader yet.
+* **`-vga virtio`**: Attaches QEMU's VirtIO virtual GPU so our framebuffer console (and future graphical desktop) renders in the QEMU window.
+* **`-append "console=tty0"`**: Directs kernel boot messages and `/init`'s standard output to the virtual graphical screen (`tty0`).
