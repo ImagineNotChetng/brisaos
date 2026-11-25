@@ -24,8 +24,16 @@ case "$MODE" in
         ;;
 esac
 
+# Use hardware virtualization when available; otherwise fall back to (slower) emulation.
+ACCEL_ARGS=()
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    ACCEL_ARGS=(-enable-kvm)
+else
+    echo "[run-qemu] /dev/kvm not accessible: using software emulation (slower)" >&2
+fi
+
 exec qemu-system-x86_64 \
-    -enable-kvm \
+    "${ACCEL_ARGS[@]}" \
     -m 512M \
     -kernel "$BUILD_DIR/bzImage" \
     -initrd "$BUILD_DIR/initramfs.cpio.gz" \

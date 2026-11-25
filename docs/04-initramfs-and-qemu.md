@@ -51,7 +51,7 @@ qemu-system-x86_64 \
     -append "console=tty0"
 ```
 
-* **`-enable-kvm`**: Uses the host CPU's hardware virtualization (`/dev/kvm`) for near-native boot speed.
+* **`-enable-kvm`**: Uses the host CPU's hardware virtualization (`/dev/kvm`) for near-native boot speed. The script only adds it when `/dev/kvm` is readable and writable by the current user; otherwise it prints a notice and QEMU falls back to software emulation (TCG), which works everywhere (e.g. CI runners without KVM) but boots much slower.
 * **`-m 512M`**: Allocates 512 MB of virtual RAM to the guest OS.
 * **`-kernel` / `-initrd`**: Loads our compiled Linux kernel and `initramfs` directly without needing a disk bootloader yet.
 * **`-vga virtio`**: Attaches QEMU's VirtIO virtual GPU so our framebuffer console (and future graphical desktop) renders in the QEMU window.

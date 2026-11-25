@@ -25,7 +25,7 @@ Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly.
 
 ```bash
 make         # compiles init + shell statically -> build/initramfs.cpio.gz (only if sources changed)
-make run     # boots build/bzImage + initramfs in a QEMU window (needs KVM)
+make run     # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
 make run-serial  # same, without a window: console on the serial port in this terminal
 make clean   # removes build/init, build/sh, build/initramfs.cpio.gz (keeps build/bzImage)
 ```
