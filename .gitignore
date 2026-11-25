@@ -1,0 +1,13 @@
+# Build outputs and temporary files
+build/
+rootfs/
+*.img
+*.iso
+*.cpio
+*.cpio.gz
+*.o
+*.elf
+
+# Editor / OS junk
+.DS_Store
+Thumbs.db
