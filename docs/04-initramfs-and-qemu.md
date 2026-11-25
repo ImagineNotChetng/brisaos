@@ -31,7 +31,7 @@ The `Makefile` at the repository root wraps the scripts so the system builds and
 | :--- | :--- |
 | `make` | Runs `build-initramfs.sh` to produce `build/initramfs.cpio.gz`. It only rebuilds when `init/init.c`, `src/shell/shell.c` or the packaging script changed. |
 | `make run` | Builds if needed, then boots QEMU with `run-qemu.sh`. |
-| `make clean` | Deletes `build/init`, `build/sh` and `build/initramfs.cpio.gz`. It keeps `build/bzImage`, because the kernel is built outside the repository and takes long to rebuild. |
+| `make clean` | Deletes `build/init`, `build/sh`, `build/initramfs.cpio.gz` and `build/boot-test.log`. It keeps `build/bzImage`, because the kernel is built outside the repository and takes long to rebuild. |
 
 The scripts are invoked with `bash` explicitly, so they work even if their executable bit is lost (e.g. when the repository is edited from Windows).
 
@@ -65,3 +65,24 @@ qemu-system-x86_64 \
 * `console=ttyS0` makes the serial port the kernel console and therefore `/dev/console`, which is what `/init` and the shell read from and write to.
 
 Kernel messages, the boot banner and the `winlinux>` prompt all appear in the terminal, and keystrokes go to the shell. This is what allows scripts and automated tests to drive the system without a screen. To quit QEMU from this mode, press `Ctrl+A` then `X` (or type `poweroff` in the shell).
+
+---
+
+## Automated Boot Test (`make test`, [`scripts/boot-test.sh`](../scripts/boot-test.sh))
+
+`make test` builds the initramfs if needed and runs `scripts/boot-test.sh`, which checks the whole system end to end without a screen:
+
+1. Starts `run-qemu.sh serial` as a bash **coprocess**, so the script can read QEMU's serial output and write to its input.
+2. Waits for each expected string in the output, in order:
+   * `Boot Successful` (our `/init` is running), then `[OK] Mounted proc on /proc`, then the `winlinux> ` prompt.
+   * Sends `help`, `mem` and `ls /proc`, expecting `Available commands:`, `MemTotal:` and `meminfo`, each followed by a new prompt.
+   * Sends `poweroff`, expects the kernel's `reboot: Power down` and checks that QEMU exits.
+3. Prints a `[PASS]` line per check and `Boot test passed.` at the end, exiting with status `0`.
+
+The test fails immediately (exit status `1`, with a `[FAIL]` line) if:
+
+* the kernel prints `Kernel panic` (for example, if `/init` exits);
+* an expected string does not appear in time (180 s for the boot, to allow for software emulation without KVM; 30 s per later step);
+* QEMU exits early or does not exit after `poweroff`.
+
+The complete serial output is saved to `build/boot-test.log` for debugging failures. The test uses only bash and the tools already needed to build and run the system.

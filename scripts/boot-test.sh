@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Boots the system headless over the serial console, runs shell commands and
+# checks their output. The full serial output is saved to build/boot-test.log.
+# Exit status: 0 if every check passed; 1 on a failed check, a timeout, a
+# kernel panic or QEMU exiting early.
+set -u
+
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LOG="$PROJECT_ROOT/build/boot-test.log"
+BOOT_TIMEOUT=180   # seconds; generous because software emulation (no KVM) is slow
+STEP_TIMEOUT=30    # seconds for each command after boot
+
+: > "$LOG"
+coproc QEMU { exec bash "$PROJECT_ROOT/scripts/run-qemu.sh" serial 2>&1; }
+VM_PID=$QEMU_PID
+# Keep our own copies: bash unsets the coproc variables and descriptors when it exits.
+exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
+trap 'kill "$VM_PID" 2>/dev/null' EXIT
+
+BUF=""
+
+fail() {
+    echo "[FAIL] $1 (serial log: $LOG)"
+    exit 1
+}
+
+# Reads QEMU output until it contains the fixed string $1, waiting at most $2
+# seconds. Output up to and including the match is consumed.
+wait_for() {
+    local pattern=$1 deadline=$((SECONDS + $2)) chunk rc
+    while [[ $BUF != *"$pattern"* ]]; do
+        [[ $BUF == *"Kernel panic"* ]] && fail "kernel panic"
+        (( SECONDS >= deadline )) && fail "timed out waiting for '$pattern'"
+        chunk=""
+        IFS= read -r -t 1 -N 4096 chunk <&"$QOUT"
+        rc=$?
+        BUF+=$chunk
+        printf '%s' "$chunk" >> "$LOG"
+        # rc 1 = end of output (QEMU exited); rc > 128 = read timeout, keep waiting.
+        (( rc == 1 )) && [[ -z $chunk && $BUF != *"$pattern"* ]] && fail "QEMU exited while waiting for '$pattern'"
+    done
+    BUF=${BUF#*"$pattern"}
+}
+
+# Sends command $1 to the shell, checks its output contains $2, then waits for the next prompt.
+check_command() {
+    printf '%s\n' "$1" >&"$QIN"
+    wait_for "$2" "$STEP_TIMEOUT"
+    wait_for "winlinux> " "$STEP_TIMEOUT"
+    echo "[PASS] '$1' printed '$2'"
+}
+
+wait_for "Boot Successful" "$BOOT_TIMEOUT"
+echo "[PASS] init started"
+wait_for "[OK] Mounted proc on /proc" "$STEP_TIMEOUT"
+echo "[PASS] /proc mounted"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] shell prompt"
+
+check_command "help" "Available commands:"
+check_command "mem" "MemTotal:"
+check_command "ls /proc" "meminfo"
+
+printf 'poweroff\n' >&"$QIN"
+wait_for "reboot: Power down" "$STEP_TIMEOUT"
+for _ in $(seq "$STEP_TIMEOUT"); do
+    kill -0 "$VM_PID" 2>/dev/null || break
+    sleep 1
+done
+kill -0 "$VM_PID" 2>/dev/null && fail "QEMU did not exit after poweroff"
+echo "[PASS] poweroff"
+
+echo "Boot test passed."

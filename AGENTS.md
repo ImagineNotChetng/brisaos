@@ -15,7 +15,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `init/init.c` | PID 1: mounts `/proc`, `/sys`, `/dev`; respawns `/bin/sh` forever |
 | `src/shell/shell.c` | Built-in command shell installed as `/bin/sh` |
 | `kernel/minimal.config` | Saved kernel configuration |
-| `scripts/` | `build-initramfs.sh`, `run-qemu.sh` |
+| `scripts/` | `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`) |
 | `docs/` | One numbered doc per component, in English |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
 
@@ -27,7 +27,8 @@ Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly.
 make         # compiles init + shell statically -> build/initramfs.cpio.gz (only if sources changed)
 make run     # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
 make run-serial  # same, without a window: console on the serial port in this terminal
-make clean   # removes build/init, build/sh, build/initramfs.cpio.gz (keeps build/bzImage)
+make test    # boots headless, drives the shell over serial, checks output (exit 0 = pass)
+make clean   # removes build/init, build/sh, build/initramfs.cpio.gz, build/boot-test.log (keeps build/bzImage)
 ```
 
 The kernel is built outside the repo (see [`docs/02-kernel-build.md`](docs/02-kernel-build.md)) and copied to `build/bzImage`.
