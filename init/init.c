@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* Mounts a virtual kernel filesystem, treating an already-mounted target as success. */
@@ -33,6 +34,27 @@ static void print_memory_summary(void) {
     fclose(f);
 }
 
+/* Spawns /bin/sh as a child process and waits for it to exit. */
+static void run_shell(void) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        printf("[ERR] fork() failed: %s\n", strerror(errno));
+        sleep(1);
+        return;
+    }
+
+    if (pid == 0) {
+        char *argv[] = {"/bin/sh", NULL};
+        execv("/bin/sh", argv);
+        printf("[ERR] Failed to start /bin/sh: %s\n", strerror(errno));
+        _exit(1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    printf("\n[INIT] Shell exited (status %d). Restarting...\n", status);
+}
+
 int main(void) {
     printf("\n");
     printf("========================================\n");
@@ -45,15 +67,13 @@ int main(void) {
     mount_fs("devtmpfs", "/dev", "devtmpfs");
 
     print_memory_summary();
-
-    printf("\nSystem is alive. Waiting safely...\n");
     fflush(stdout);
 
     /*
-     * PID 1 must never exit; otherwise the Linux kernel triggers a panic.
+     * PID 1 must never exit; keep respawning our shell cleanly.
      */
     while (1) {
-        sleep(1);
+        run_shell();
     }
 
     return 0;
