@@ -76,7 +76,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
   *Done when:* the template exists and `AGENTS.md` tells agents to record decisions there.
 - [x] **1.7** GitHub Actions CI: build the kernel (cached), build the initramfs, run `make test` on every push and pull request.
   *Done when:* a green check appears on `main` and a deliberately broken branch shows red.
-- [ ] **1.8** Compiler hardening: build with `-Wall -Wextra -Werror` and add a static analysis step (e.g. `cppcheck` or `clang-tidy`) to CI.
+- [x] **1.8** Compiler hardening: build with `-Wall -Wextra -Werror` and add a static analysis step to CI (done with GCC's built-in `-fanalyzer` via `make check`, so no extra tool is needed).
   *Done when:* CI fails on any new warning.
 - [ ] **1.9** Update `AGENTS.md` so the verification step says "run `make test`", and list the `make` targets.
   *Done when:* an agent can follow `AGENTS.md` alone to build and test.

@@ -17,6 +17,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
 
+      # Fast checks first: GCC's static analyzer, with every warning treated as an error.
+      - name: Static analysis
+        run: make check
+
       # GitHub-hosted Linux runners expose /dev/kvm but only to root; open it so QEMU can use it.
       # Without it, run-qemu.sh falls back to software emulation.
       - name: Enable KVM if available

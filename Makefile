@@ -1,8 +1,9 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-SOURCES   := init/init.c src/shell/shell.c scripts/build-initramfs.sh
+C_SOURCES := init/init.c src/shell/shell.c
+SOURCES   := $(C_SOURCES) scripts/build-initramfs.sh
 
-.PHONY: all kernel run run-serial test clean
+.PHONY: all kernel run run-serial test check clean
 
 all: $(INITRAMFS)
 
@@ -24,6 +25,10 @@ run-serial: $(INITRAMFS)
 # Boots headless, drives the shell over the serial port and checks its output.
 test: $(INITRAMFS)
 	bash scripts/boot-test.sh
+
+# Static analysis with GCC's built-in analyzer; any warning fails.
+check:
+	for f in $(C_SOURCES); do gcc -fanalyzer -Wall -Wextra -Werror -O2 -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

@@ -28,6 +28,7 @@ make         # compiles init + shell statically -> build/initramfs.cpio.gz (only
 make run     # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
 make run-serial  # same, without a window: console on the serial port in this terminal
 make test    # boots headless, drives the shell over serial, checks output (exit 0 = pass)
+make check   # GCC static analyzer (-fanalyzer -Werror) on all C sources
 make clean   # removes build/init, build/sh, build/initramfs.cpio.gz, build/boot-test.log (keeps build/bzImage)
 ```
 
@@ -63,7 +64,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 
 ## Conventions
 
-- **C style:** 4-space indent, `static` for file-local functions, `snake_case`, a one-line `/* ... */` comment above non-obvious functions. Built with `gcc -static -Wall -Wextra -O2`.
+- **C style:** 4-space indent, `static` for file-local functions, `snake_case`, a one-line `/* ... */` comment above non-obvious functions. Built with `gcc -static -Wall -Wextra -Werror -O2`: warnings are errors. New C files go in `C_SOURCES` in the `Makefile`.
 - **Console messages:** prefix with `[OK]`, `[ERR]`, or `[INIT]` as in `init/init.c`.
 - **PID 1 must never exit** (the kernel panics). Any change to `init` must preserve that.
 - **Docs:** every new component or behavior change updates or adds a numbered file in `docs/` (English) in the same commit.

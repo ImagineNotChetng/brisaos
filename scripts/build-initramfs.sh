@@ -8,10 +8,10 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 mkdir -p "$BUILD_DIR"
 
 echo "[1/4] Compiling init..."
-gcc -static -Wall -Wextra -O2 "$PROJECT_ROOT/init/init.c" -o "$BUILD_DIR/init"
+gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/init/init.c" -o "$BUILD_DIR/init"
 
 echo "[2/4] Compiling shell..."
-gcc -static -Wall -Wextra -O2 "$PROJECT_ROOT/src/shell/shell.c" -o "$BUILD_DIR/sh"
+gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/shell/shell.c" -o "$BUILD_DIR/sh"
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"

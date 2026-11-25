@@ -30,7 +30,11 @@ The `Makefile` at the repository root wraps the scripts so the system builds and
 | Command | What it does |
 | :--- | :--- |
 | `make` | Runs `build-initramfs.sh` to produce `build/initramfs.cpio.gz`. It only rebuilds when `init/init.c`, `src/shell/shell.c` or the packaging script changed. |
+| `make kernel` | Downloads, verifies and builds the pinned kernel into `build/bzImage` (see [`docs/02`](02-kernel-build.md)). |
 | `make run` | Builds if needed, then boots QEMU with `run-qemu.sh`. |
+| `make run-serial` | Same, without a window: the console is the serial port in the terminal (see below). |
+| `make test` | Runs the automated boot test (see below). |
+| `make check` | Runs GCC's static analyzer on all C sources (see below). |
 | `make clean` | Deletes `build/init`, `build/sh`, `build/initramfs.cpio.gz` and `build/boot-test.log`. It keeps `build/bzImage`, because the kernel is built outside the repository and takes long to rebuild. |
 
 The scripts are invoked with `bash` explicitly, so they work even if their executable bit is lost (e.g. when the repository is edited from Windows).
@@ -100,3 +104,13 @@ GitHub Actions runs the same commands on every push and pull request, on an `ubu
 5. Uploads `build/boot-test.log` as the `boot-test-log` artifact, also when the test fails, to debug failures from the run's page.
 
 A red run on `main` means the system no longer boots or behaves as tested: fix it before adding anything else.
+
+---
+
+## Warnings and Static Analysis (`make check`)
+
+* All C code is compiled with **`-Wall -Wextra -Werror`**: any compiler warning stops the build, so warnings never pile up.
+* **`make check`** runs GCC's built-in static analyzer (**`-fanalyzer`**) on every C source, also with `-Werror`. It follows the possible paths through each function and reports bugs such as memory leaks, use after free, double `fclose()`, NULL dereferences and file descriptor leaks. It is part of GCC, so it needs no extra tools.
+* CI runs `make check` before building anything else, so a new warning or analyzer finding turns the run red.
+
+When adding a C source file, add it to `C_SOURCES` in the `Makefile` so it is analyzed.
