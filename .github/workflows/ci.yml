@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
+
+      # GitHub-hosted Linux runners expose /dev/kvm but only to root; open it so QEMU can use it.
+      # Without it, run-qemu.sh falls back to software emulation.
+      - name: Enable KVM if available
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+
+      # The kernel only changes when its config or build script changes, so cache the result.
+      - name: Restore kernel from cache
+        id: kernel-cache
+        uses: actions/cache@v6
+        with:
+          path: build/bzImage
+          key: bzImage-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
+
+      - name: Build kernel
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        run: make kernel
+
+      - name: Build initramfs
+        run: make
+
+      - name: Boot test
+        run: make test
+
+      - name: Upload serial log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: boot-test-log
+          path: build/boot-test.log
+          if-no-files-found: ignore
