@@ -17,4 +17,4 @@ chmod 0755 "$STAGE_DIR/init"
 echo "[3/3] Packaging initramfs.cpio.gz..."
 (cd "$STAGE_DIR" && find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$BUILD_DIR/initramfs.cpio.gz")
 
-echo "Done! Created: "$BUILD_DIR/initramfs.cpio.gz"
+echo "Done! Created: $BUILD_DIR/initramfs.cpio.gz"
