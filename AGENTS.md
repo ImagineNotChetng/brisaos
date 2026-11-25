@@ -8,7 +8,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** kernel + `init` + interactive shell boot in QEMU. No graphics yet.
+- **Current stage:** kernel + `init` + interactive shell boot in QEMU. No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |

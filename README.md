@@ -9,3 +9,4 @@ An open-source operating system built on top of the **Linux kernel** with a comp
 
 ## Documentation
 - [Architecture Overview](docs/01-architecture.md)
+- [Roadmap to 1.0](ROADMAP.md)
