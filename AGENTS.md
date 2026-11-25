@@ -77,3 +77,4 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - Commit anything under `build/` or `rootfs/`, or generated images/archives.
 - Add dependencies (libraries, tools) without asking first.
 - Push to `main` or rewrite Git history unless the user asks.
+- Leave CI red: if a change breaks the GitHub Actions run, fix it or revert it.

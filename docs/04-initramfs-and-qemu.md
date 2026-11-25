@@ -86,3 +86,17 @@ The test fails immediately (exit status `1`, with a `[FAIL]` line) if:
 * QEMU exits early or does not exit after `poweroff`.
 
 The complete serial output is saved to `build/boot-test.log` for debugging failures. The test uses only bash and the tools already needed to build and run the system.
+
+---
+
+## Continuous Integration ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
+
+GitHub Actions runs the same commands on every push and pull request, on an `ubuntu-24.04` runner:
+
+1. Installs the build tools (`build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86`).
+2. Opens `/dev/kvm` to the runner user when it exists, so the boot test uses KVM (otherwise `run-qemu.sh` falls back to software emulation).
+3. Restores `build/bzImage` from the cache. The cache key is the hash of `kernel/minimal.config` and `scripts/build-kernel.sh`, so the kernel (about 16 minutes on a runner) is only rebuilt when one of them changes.
+4. Runs `make kernel` (only on a cache miss), `make` and `make test`.
+5. Uploads `build/boot-test.log` as the `boot-test-log` artifact, also when the test fails, to debug failures from the run's page.
+
+A red run on `main` means the system no longer boots or behaves as tested: fix it before adding anything else.

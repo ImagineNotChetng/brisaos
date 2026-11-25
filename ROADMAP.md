@@ -74,7 +74,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
   *Done when:* the script builds `bzImage` on a clean Ubuntu/WSL and `make test` passes with it.
 - [x] **1.6** Architecture Decision Records: create `docs/decisions/` with a template and `0001-use-linux-kernel.md`.
   *Done when:* the template exists and `AGENTS.md` tells agents to record decisions there.
-- [ ] **1.7** GitHub Actions CI: build the kernel (cached), build the initramfs, run `make test` on every push and pull request.
+- [x] **1.7** GitHub Actions CI: build the kernel (cached), build the initramfs, run `make test` on every push and pull request.
   *Done when:* a green check appears on `main` and a deliberately broken branch shows red.
 - [ ] **1.8** Compiler hardening: build with `-Wall -Wextra -Werror` and add a static analysis step (e.g. `cppcheck` or `clang-tidy`) to CI.
   *Done when:* CI fails on any new warning.
