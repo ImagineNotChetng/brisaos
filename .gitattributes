@@ -1,0 +1,5 @@
+# Normalize line endings in the repository
+* text=auto
+
+# Shell scripts run on Linux and must always use LF
+*.sh text eol=lf
