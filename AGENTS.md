@@ -24,8 +24,9 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly.
 
 ```bash
-./scripts/build-initramfs.sh   # compiles init + shell statically -> build/initramfs.cpio.gz
-./scripts/run-qemu.sh          # boots build/bzImage + initramfs in QEMU (needs KVM)
+make         # compiles init + shell statically -> build/initramfs.cpio.gz (only if sources changed)
+make run     # boots build/bzImage + initramfs in QEMU (needs KVM)
+make clean   # removes build/init, build/sh, build/initramfs.cpio.gz (keeps build/bzImage)
 ```
 
 The kernel is built outside the repo (see [`docs/02-kernel-build.md`](docs/02-kernel-build.md)) and copied to `build/bzImage`.

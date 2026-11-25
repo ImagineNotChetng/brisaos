@@ -23,6 +23,20 @@ Our packaging script performs three steps:
 
 ---
 
+## Building with `make` ([`Makefile`](../Makefile))
+
+The `Makefile` at the repository root wraps the scripts so the system builds and boots with one command (run inside Linux/WSL):
+
+| Command | What it does |
+| :--- | :--- |
+| `make` | Runs `build-initramfs.sh` to produce `build/initramfs.cpio.gz`. It only rebuilds when `init/init.c`, `src/shell/shell.c` or the packaging script changed. |
+| `make run` | Builds if needed, then boots QEMU with `run-qemu.sh`. |
+| `make clean` | Deletes `build/init`, `build/sh` and `build/initramfs.cpio.gz`. It keeps `build/bzImage`, because the kernel is built outside the repository and takes long to rebuild. |
+
+The scripts are invoked with `bash` explicitly, so they work even if their executable bit is lost (e.g. when the repository is edited from Windows).
+
+---
+
 ## Booting in QEMU ([`scripts/run-qemu.sh`](../scripts/run-qemu.sh))
 
 We test our operating system inside QEMU using hardware virtualization:

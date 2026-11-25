@@ -62,7 +62,7 @@ WinLinux 1.0 is released when all of the following are true:
 
 Goal: anyone, human or AI agent, can build, boot and verify the system with one command and no screen.
 
-- [ ] **1.1** `Makefile` at the root with `make` (build initramfs), `make run` (QEMU with window), `make clean`.
+- [x] **1.1** `Makefile` at the root with `make` (build initramfs), `make run` (QEMU with window), `make clean`.
   *Done when:* `make clean && make` produces `build/initramfs.cpio.gz` from a fresh clone.
 - [ ] **1.2** Serial console: add `console=ttyS0` to the kernel command line and a `make run-serial` target (`-nographic`).
   *Done when:* boot messages and the `winlinux>` prompt appear in the terminal without a QEMU window.

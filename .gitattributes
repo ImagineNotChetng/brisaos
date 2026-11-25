@@ -3,3 +3,6 @@
 
 # Shell scripts run on Linux and must always use LF
 *.sh text eol=lf
+
+# Makefiles are run by GNU make on Linux and must always use LF
+Makefile text eol=lf
