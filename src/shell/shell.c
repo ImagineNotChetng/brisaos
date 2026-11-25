@@ -1,16 +1,21 @@
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void cmd_help(void) {
     printf("Available commands:\n");
-    printf("  help      - Show this help message\n");
-    printf("  clear     - Clear the screen\n");
-    printf("  mem       - Show system RAM usage (/proc/meminfo)\n");
-    printf("  reboot    - Restart the machine\n");
-    printf("  poweroff  - Shut down the machine\n");
-    printf("  exit      - Exit the shell\n");
+    printf("  help          - Show this help message\n");
+    printf("  clear         - Clear the screen\n");
+    printf("  mem           - Show system RAM usage (/proc/meminfo)\n");
+    printf("  uptime        - Show time since boot (/proc/uptime)\n");
+    printf("  ls [path]     - List directory contents (default: /)\n");
+    printf("  cat <file>    - Print file contents\n");
+    printf("  reboot        - Restart the machine\n");
+    printf("  poweroff      - Shut down the machine\n");
+    printf("  exit          - Exit the shell\n");
 }
 
 static void cmd_clear(void) {
@@ -34,10 +39,70 @@ static void cmd_mem(void) {
     fclose(f);
 }
 
+static void cmd_uptime(void) {
+    FILE *f = fopen("/proc/uptime", "r");
+    if (!f) {
+        printf("[ERR] Could not open /proc/uptime\n");
+        return;
+    }
+
+    double up_sec = 0.0;
+    if (fscanf(f, "%lf", &up_sec) == 1) {
+        printf("  Uptime: %.2f seconds\n", up_sec);
+    }
+    fclose(f);
+}
+
+static void cmd_ls(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) {
+        printf("[ERR] Cannot open directory: %s\n", path);
+        return;
+    }
+
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+
+        char full_path[512];
+        snprintf(full_path, sizeof(full_path), "%s/%s", path, entry->d_name);
+
+        struct stat st;
+        if (stat(full_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            printf("  %s/\n", entry->d_name);
+        } else {
+            printf("  %s\n", entry->d_name);
+        }
+    }
+    closedir(dir);
+}
+
+static void cmd_cat(const char *path) {
+    if (!path) {
+        printf("Usage: cat <file>\n");
+        return;
+    }
+
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        printf("[ERR] Cannot open file: %s\n", path);
+        return;
+    }
+
+    char buf[256];
+    while (fgets(buf, sizeof(buf), f)) {
+        printf("%s", buf);
+    }
+    printf("\n");
+    fclose(f);
+}
+
 int main(void) {
     char input[256];
 
-    printf("\nWinLinux Shell v0.1 - Type 'help' for commands.\n");
+    printf("\nWinLinux Shell v0.2 - Type 'help' for commands.\n");
 
     while (1) {
         printf("winlinux> ");
@@ -47,16 +112,11 @@ int main(void) {
             break;
         }
 
-        /* Strip trailing newline characters */
-        input[strcspn(input, "\r\n")] = '\0';
+        /* Split input into command and first optional argument */
+        char *cmd = strtok(input, " \t\r\n");
+        char *arg = strtok(NULL, " \t\r\n");
 
-        /* Skip leading spaces */
-        char *cmd = input;
-        while (*cmd == ' ' || *cmd == '\t') {
-            cmd++;
-        }
-
-        if (*cmd == '\0') {
+        if (!cmd) {
             continue;
         } else if (strcmp(cmd, "help") == 0) {
             cmd_help();
@@ -64,6 +124,12 @@ int main(void) {
             cmd_clear();
         } else if (strcmp(cmd, "mem") == 0) {
             cmd_mem();
+        } else if (strcmp(cmd, "uptime") == 0) {
+            cmd_uptime();
+        } else if (strcmp(cmd, "ls") == 0) {
+            cmd_ls(arg ? arg : "/");
+        } else if (strcmp(cmd, "cat") == 0) {
+            cmd_cat(arg);
         } else if (strcmp(cmd, "reboot") == 0) {
             printf("Rebooting...\n");
             fflush(stdout);

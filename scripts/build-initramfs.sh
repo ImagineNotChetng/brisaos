@@ -5,6 +5,8 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 STAGE_DIR="/tmp/winlinux-initramfs"
 
+mkdir -p "$BUILD_DIR"
+
 echo "[1/4] Compiling init..."
 gcc -static -Wall -Wextra -O2 "$PROJECT_ROOT/init/init.c" -o "$BUILD_DIR/init"
 
