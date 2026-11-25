@@ -34,15 +34,33 @@ We started from Linux's `x86_64` `defconfig` (which already includes VirtIO driv
 
 ## How It Is Built
 
-Because compiling tens of thousands of kernel source files across the Windows/WSL boundary (`/mnt/d/`) is slow, the kernel source tree is built inside WSL's native Linux filesystem (`~/os-kernel/linux-6.18.65`) using all CPU cores:
+Run `make kernel` (or [`scripts/build-kernel.sh`](../scripts/build-kernel.sh)) inside Linux/WSL. It needs the usual kernel build tools (on Ubuntu: `build-essential flex bison bc libelf-dev libssl-dev`) and takes a few minutes. The script:
+
+1. **Downloads** the pinned release (`KERNEL_VERSION` in the script) from `cdn.kernel.org`, unless it is already cached.
+2. **Verifies** the tarball against the pinned SHA-256 checksum (`KERNEL_SHA256`, copied from kernel.org's `sha256sums.asc`). On a mismatch it deletes the file and stops.
+3. **Extracts** the source (into a temporary directory first, so an interrupted run never leaves a half-extracted tree).
+4. **Builds** with our saved configuration: copies `kernel/minimal.config` to `.config`, runs `make olddefconfig` and `make -j$(nproc) bzImage`. `KBUILD_BUILD_USER`/`KBUILD_BUILD_HOST` are set to `winlinux` so the kernel banner does not contain the build machine's user and host names.
+5. **Copies** `arch/x86/boot/bzImage` to `build/bzImage`.
+
+Because compiling tens of thousands of kernel source files across the Windows/WSL boundary (`/mnt/d/`) is slow, the source tree lives in WSL's native Linux filesystem: `~/.cache/winlinux-kernel/` by default, or the directory in the `KERNEL_WORK_DIR` environment variable. Running it again reuses the download and only recompiles what changed.
+
+### Changing the configuration
+
+To enable or disable a kernel option, edit the configuration in the work tree and save it back to the repository, then rebuild:
 
 ```bash
-cd ~/os-kernel/linux-6.18.65
-./scripts/config --enable FB --enable DRM_FBDEV_EMULATION --enable FRAMEBUFFER_CONSOLE --enable DRM_BOCHS --enable NTSYNC
+cd ~/.cache/winlinux-kernel/linux-6.18.65
+./scripts/config --enable SOME_OPTION      # or: make menuconfig
 make olddefconfig
 cp .config /mnt/d/Proyectos/os/kernel/minimal.config
-make -j$(nproc)
-cp arch/x86/boot/bzImage /mnt/d/Proyectos/os/build/bzImage
+cd /mnt/d/Proyectos/os && make kernel && make test
 ```
+
+The options in [Configuration Choices](#configuration-choices) were originally enabled this way, on top of `defconfig`:
+`./scripts/config --enable FB --enable DRM_FBDEV_EMULATION --enable FRAMEBUFFER_CONSOLE --enable DRM_BOCHS --enable NTSYNC`.
+
+### Upgrading the kernel version
+
+Change `KERNEL_VERSION` and `KERNEL_SHA256` in `scripts/build-kernel.sh` (take the checksum from `https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc`), run `make kernel`, save the updated `.config` as above, and make sure `make test` passes.
 
 *(In the future, we can trim unused drivers from `minimal.config` to shrink `bzImage` further and speed up boot time even more.)*

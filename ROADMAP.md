@@ -70,7 +70,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
   *Done when:* the VM boots both with and without KVM.
 - [x] **1.4** Automated boot test (`make test`): boot headless, send `help`, `mem`, `ls /proc`, `poweroff` over serial, check expected output, fail on timeout or kernel panic.
   *Done when:* `make test` exits 0 on a good build and non-zero when the shell is broken on purpose.
-- [ ] **1.5** Reproducible kernel build script (`scripts/build-kernel.sh`): download a pinned kernel version, verify its checksum, apply `kernel/minimal.config`, build `build/bzImage`.
+- [x] **1.5** Reproducible kernel build script (`scripts/build-kernel.sh`): download a pinned kernel version, verify its checksum, apply `kernel/minimal.config`, build `build/bzImage`.
   *Done when:* the script builds `bzImage` on a clean Ubuntu/WSL and `make test` passes with it.
 - [ ] **1.6** Architecture Decision Records: create `docs/decisions/` with a template and `0001-use-linux-kernel.md`.
   *Done when:* the template exists and `AGENTS.md` tells agents to record decisions there.

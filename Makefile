@@ -2,13 +2,17 @@ BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 SOURCES   := init/init.c src/shell/shell.c scripts/build-initramfs.sh
 
-.PHONY: all run run-serial test clean
+.PHONY: all kernel run run-serial test clean
 
 all: $(INITRAMFS)
 
 # Rebuild the initramfs whenever a source file or the packaging script changes.
 $(INITRAMFS): $(SOURCES)
 	bash scripts/build-initramfs.sh
+
+# Downloads, verifies and builds the pinned kernel into build/bzImage (takes minutes).
+kernel:
+	bash scripts/build-kernel.sh
 
 run: $(INITRAMFS)
 	bash scripts/run-qemu.sh

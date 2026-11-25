@@ -15,7 +15,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `init/init.c` | PID 1: mounts `/proc`, `/sys`, `/dev`; respawns `/bin/sh` forever |
 | `src/shell/shell.c` | Built-in command shell installed as `/bin/sh` |
 | `kernel/minimal.config` | Saved kernel configuration |
-| `scripts/` | `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`) |
+| `scripts/` | `build-kernel.sh` (`make kernel`), `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`) |
 | `docs/` | One numbered doc per component, in English |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
 
@@ -31,7 +31,7 @@ make test    # boots headless, drives the shell over serial, checks output (exit
 make clean   # removes build/init, build/sh, build/initramfs.cpio.gz, build/boot-test.log (keeps build/bzImage)
 ```
 
-The kernel is built outside the repo (see [`docs/02-kernel-build.md`](docs/02-kernel-build.md)) and copied to `build/bzImage`.
+`make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
 
 ## Working principles
 
