@@ -67,6 +67,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - **Console messages:** prefix with `[OK]`, `[ERR]`, or `[INIT]` as in `init/init.c`.
 - **PID 1 must never exit** (the kernel panics). Any change to `init` must preserve that.
 - **Docs:** every new component or behavior change updates or adds a numbered file in `docs/` (English) in the same commit.
+- **Decisions:** before choosing between significant alternatives (libraries, protocols, formats, anything marked **[DECISION]** in `ROADMAP.md`), write a record in [`docs/decisions/`](docs/decisions/README.md) from its template and ask the project owner to accept it. Read existing records before changing something they cover.
 - **Commits:** Conventional Commits with a scope, e.g. `feat(shell): ...`, `fix(init): ...`, `chore: ...`, `docs: ...`.
 - **Line endings:** `*.sh` must stay LF (enforced by `.gitattributes`).
 - **Language:** code, comments, and docs in English.

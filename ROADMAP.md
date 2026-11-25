@@ -72,7 +72,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
   *Done when:* `make test` exits 0 on a good build and non-zero when the shell is broken on purpose.
 - [x] **1.5** Reproducible kernel build script (`scripts/build-kernel.sh`): download a pinned kernel version, verify its checksum, apply `kernel/minimal.config`, build `build/bzImage`.
   *Done when:* the script builds `bzImage` on a clean Ubuntu/WSL and `make test` passes with it.
-- [ ] **1.6** Architecture Decision Records: create `docs/decisions/` with a template and `0001-use-linux-kernel.md`.
+- [x] **1.6** Architecture Decision Records: create `docs/decisions/` with a template and `0001-use-linux-kernel.md`.
   *Done when:* the template exists and `AGENTS.md` tells agents to record decisions there.
 - [ ] **1.7** GitHub Actions CI: build the kernel (cached), build the initramfs, run `make test` on every push and pull request.
   *Done when:* a green check appears on `main` and a deliberately broken branch shows red.

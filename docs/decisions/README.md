@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+Each file in this directory records one significant decision: what was decided, the options considered, and why. They let anyone (human or AI agent) understand past choices before changing them.
+
+## How to add one
+
+1. Copy [`0000-template.md`](0000-template.md) to `NNNN-short-title.md`, using the next free number.
+2. Fill it in. Use **Proposed** while the choice is open and **Accepted** once the project owner agrees.
+3. Add it to the index below in the same commit.
+4. Never rewrite an accepted decision to mean something else: write a new record and mark the old one **Superseded by** it.
+
+Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must produce a record here before the work starts.
+
+## Index
+
+| # | Decision | Status |
+| :--- | :--- | :--- |
+| [0001](0001-use-linux-kernel.md) | Use the official Linux kernel instead of writing our own | Accepted |
