@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "exec.h"
 #include "parser.h"
 
 #include <dirent.h>
@@ -58,11 +59,11 @@ static void cmd_uptime(void) {
     fclose(f);
 }
 
-static void cmd_ls(const char *path) {
+static int cmd_ls(const char *path) {
     DIR *dir = opendir(path);
     if (!dir) {
         printf("[ERR] Cannot open directory: %s\n", path);
-        return;
+        return 1;
     }
 
     struct dirent *entry;
@@ -82,18 +83,19 @@ static void cmd_ls(const char *path) {
         }
     }
     closedir(dir);
+    return 0;
 }
 
-static void cmd_cat(const char *path) {
+static int cmd_cat(const char *path) {
     if (!path) {
         printf("Usage: cat <file>\n");
-        return;
+        return 1;
     }
 
     FILE *f = fopen(path, "r");
     if (!f) {
         printf("[ERR] Cannot open file: %s\n", path);
-        return;
+        return 1;
     }
 
     char buf[256];
@@ -102,13 +104,15 @@ static void cmd_cat(const char *path) {
     }
     printf("\n");
     fclose(f);
+    return 0;
 }
 
 int main(void) {
     char *input = NULL;
     size_t input_cap = 0;
+    int last_status = 0;
 
-    printf("\nWinLinux Shell v0.3 - Type 'help' for commands.\n");
+    printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
 
     while (1) {
         printf("winlinux> ");
@@ -120,9 +124,11 @@ int main(void) {
         }
 
         struct sh_tokens tokens;
+        struct sh_expand_ctx ctx = { .last_status = last_status, .expand_vars = 0 };
         char err[128];
-        if (sh_tokenize(input, &tokens, err, sizeof(err)) < 0) {
+        if (sh_tokenize_with_ctx(input, &tokens, &ctx, err, sizeof(err)) < 0) {
             printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
+            last_status = 2;
             continue;
         }
 
@@ -136,16 +142,20 @@ int main(void) {
 
         if (strcmp(cmd, "help") == 0) {
             cmd_help();
+            last_status = 0;
         } else if (strcmp(cmd, "clear") == 0) {
             cmd_clear();
+            last_status = 0;
         } else if (strcmp(cmd, "mem") == 0) {
             cmd_mem();
+            last_status = 0;
         } else if (strcmp(cmd, "uptime") == 0) {
             cmd_uptime();
+            last_status = 0;
         } else if (strcmp(cmd, "ls") == 0) {
-            cmd_ls(arg ? arg : "/");
+            last_status = cmd_ls(arg ? arg : "/");
         } else if (strcmp(cmd, "cat") == 0) {
-            cmd_cat(arg);
+            last_status = cmd_cat(arg);
         } else if (strcmp(cmd, "reboot") == 0) {
             printf("Requesting reboot...\n");
             fflush(stdout);
@@ -162,12 +172,12 @@ int main(void) {
             sh_free_tokens(&tokens);
             break;
         } else {
-            printf("Unknown command: '%s' (type 'help')\n", cmd);
+            last_status = sh_exec_external(tokens.items);
         }
 
         sh_free_tokens(&tokens);
     }
 
     free(input);
-    return 0;
+    return last_status;
 }

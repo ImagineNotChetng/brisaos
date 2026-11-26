@@ -1,8 +1,8 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c
-TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
-SOURCES   := $(C_SOURCES) init/service.h src/shell/parser.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
+C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/utils/echo.c
+TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
+SOURCES   := $(C_SOURCES) init/service.h src/shell/parser.h src/shell/exec.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
 .PHONY: all kernel run run-serial unit-test test check clean
 
@@ -30,6 +30,8 @@ unit-test:
 	./$(BUILD_DIR)/test_init_logic
 	musl-gcc -static -Wall -Wextra -Werror -O2 -Isrc/shell tests/test_shell_parser.c src/shell/parser.c -o $(BUILD_DIR)/test_shell_parser
 	./$(BUILD_DIR)/test_shell_parser
+	musl-gcc -static -Wall -Wextra -Werror -O2 -Isrc/shell tests/test_shell_exec.c src/shell/exec.c src/shell/parser.c -o $(BUILD_DIR)/test_shell_exec
+	./$(BUILD_DIR)/test_shell_exec
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(INITRAMFS)
@@ -48,4 +50,4 @@ check:
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/echo $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*

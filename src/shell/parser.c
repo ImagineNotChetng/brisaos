@@ -80,7 +80,36 @@ static int is_ws(char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
-int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t errbuf_sz) {
+/* Appends a NUL-terminated string to a strbuf. */
+static int strbuf_push_str(struct strbuf *sb, const char *s) {
+    while (*s != '\0') {
+        if (strbuf_push(sb, *s) < 0) {
+            return -1;
+        }
+        s++;
+    }
+    return 0;
+}
+
+/*
+ * Expands a '$' sequence starting at *p (pointing at '$') when ctx is set.
+ * Advances *p past the consumed characters and appends to sb.
+ */
+static int expand_dollar(const char **p, struct strbuf *sb, const struct sh_expand_ctx *ctx) {
+    char next = (*p)[1];
+    if (next == '?') {
+        char num[32];
+        snprintf(num, sizeof(num), "%d", ctx->last_status);
+        *p += 2;
+        return strbuf_push_str(sb, num);
+    }
+    (void)ctx->expand_vars;
+    (*p)++;
+    return strbuf_push(sb, '$');
+}
+
+int sh_tokenize_with_ctx(const char *line, struct sh_tokens *out,
+                         const struct sh_expand_ctx *ctx, char *errbuf, size_t errbuf_sz) {
     if (!line || !out) {
         set_err(errbuf, errbuf_sz, "invalid argument");
         return -1;
@@ -160,6 +189,13 @@ int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t er
                         continue;
                     }
                 }
+                if (*p == '$' && ctx) {
+                    if (expand_dollar(&p, &cur, ctx) < 0) {
+                        set_err(errbuf, errbuf_sz, "out of memory");
+                        goto fail;
+                    }
+                    continue;
+                }
                 if (strbuf_push(&cur, *p) < 0) {
                     set_err(errbuf, errbuf_sz, "out of memory");
                     goto fail;
@@ -193,6 +229,15 @@ int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t er
             continue;
         }
 
+        if (c == '$' && ctx) {
+            in_token = 1;
+            if (expand_dollar(&p, &cur, ctx) < 0) {
+                set_err(errbuf, errbuf_sz, "out of memory");
+                goto fail;
+            }
+            continue;
+        }
+
         in_token = 1;
         if (strbuf_push(&cur, c) < 0) {
             set_err(errbuf, errbuf_sz, "out of memory");
@@ -215,6 +260,10 @@ fail:
     strbuf_free(&cur);
     sh_free_tokens(out);
     return -1;
+}
+
+int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t errbuf_sz) {
+    return sh_tokenize_with_ctx(line, out, NULL, errbuf, errbuf_sz);
 }
 
 void sh_free_tokens(struct sh_tokens *tokens) {

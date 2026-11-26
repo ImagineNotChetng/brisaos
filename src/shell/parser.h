@@ -8,12 +8,22 @@ struct sh_tokens {
     size_t count;
 };
 
+struct sh_expand_ctx {
+    int last_status;
+    int expand_vars;
+};
+
 /*
  * Tokenizes a shell command line into dynamically allocated argument strings.
  * Handles single quotes, double quotes, backslash escapes, and '#' comments.
- * Returns 0 on success (caller must free with sh_free_tokens), or -1 on error
- * (syntax error such as unclosed quotes, or allocation failure).
+ * When ctx is non-NULL, expands $? (and variables when expand_vars is set)
+ * outside single quotes.
+ * Returns 0 on success (caller must free with sh_free_tokens), or -1 on error.
  */
+int sh_tokenize_with_ctx(const char *line, struct sh_tokens *out,
+                         const struct sh_expand_ctx *ctx, char *errbuf, size_t errbuf_sz);
+
+/* Convenience wrapper for sh_tokenize_with_ctx with ctx == NULL. */
 int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t errbuf_sz);
 
 /* Frees all strings and the items array inside a sh_tokens structure. */

@@ -121,7 +121,7 @@ Goal: a usable command line that runs real programs.
   *Done when:* decision recorded.
 - [x] **3.3** Argument parsing: full tokenizer with quotes (`'`, `"`) and backslash escapes; unlimited arguments.
   *Done when:* unit tests cover quoting edge cases.
-- [ ] **3.4** Run external programs: `fork` + `execve` with `PATH` lookup; report exit status (`$?`).
+- [x] **3.4** Run external programs: `fork` + `execve` with `PATH` lookup; report exit status (`$?`).
   *Done when:* `/bin/echo hi` and `echo hi` (via `PATH`) both work.
 - [ ] **3.5** Environment variables: `export`, `unset`, `env`, `$VAR` expansion.
 - [ ] **3.6** Pipes (`|`) and redirection (`>`, `>>`, `<`, `2>`).
