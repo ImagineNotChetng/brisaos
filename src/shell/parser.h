@@ -14,6 +14,21 @@ struct sh_expand_ctx {
     const char *(*getenv_fn)(const char *name);
 };
 
+struct sh_cmd {
+    char **argv;
+    size_t argc;
+    char *redir_in;
+    char *redir_out;
+    int redir_out_append;
+    char *redir_err;
+    int redir_err_append;
+};
+
+struct sh_pipeline {
+    struct sh_cmd *cmds;
+    size_t count;
+};
+
 /*
  * Tokenizes a shell command line into dynamically allocated argument strings.
  * Handles single quotes, double quotes, backslash escapes, and '#' comments.
@@ -29,5 +44,16 @@ int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t er
 
 /* Frees all strings and the items array inside a sh_tokens structure. */
 void sh_free_tokens(struct sh_tokens *tokens);
+
+/*
+ * Parses a shell command line into a pipeline of commands separated by '|',
+ * supporting '<', '>', '>>', '2>', and '2>>' redirections (outside quotes).
+ * Returns 0 on success (out->count == 0 for empty/comment lines), or -1 on error.
+ */
+int sh_parse_pipeline(const char *line, struct sh_pipeline *out,
+                      const struct sh_expand_ctx *ctx, char *errbuf, size_t errbuf_sz);
+
+/* Frees all memory owned by a sh_pipeline structure. */
+void sh_free_pipeline(struct sh_pipeline *pl);
 
 #endif

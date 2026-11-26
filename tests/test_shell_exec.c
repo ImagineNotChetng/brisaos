@@ -86,10 +86,69 @@ static void test_last_status_expansion(void) {
     sh_free_tokens(&tok);
 }
 
+static void test_pipes_and_redirections(void) {
+    char tmpdir[] = "/tmp/winlinux_pipe_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    char in_file[512], out_file[512], err_file[512];
+    snprintf(in_file, sizeof(in_file), "%s/in.txt", tmpdir);
+    snprintf(out_file, sizeof(out_file), "%s/out.txt", tmpdir);
+    snprintf(err_file, sizeof(err_file), "%s/err.txt", tmpdir);
+
+    FILE *f = fopen(in_file, "w");
+    assert(f != NULL);
+    fputs("alpha\nbeta\ngamma\n", f);
+    fclose(f);
+
+    char cmdline[1600];
+    struct sh_pipeline pl;
+    char err[128];
+
+    /* Pipeline: cat < in_file | grep beta > out_file */
+    snprintf(cmdline, sizeof(cmdline), "cat < \"%s\" | grep beta > \"%s\"", in_file, out_file);
+    assert(sh_parse_pipeline(cmdline, &pl, NULL, err, sizeof(err)) == 0);
+    assert(sh_exec_pipeline(&pl, NULL, NULL, NULL) == 0);
+    sh_free_pipeline(&pl);
+
+    /* Append >> */
+    snprintf(cmdline, sizeof(cmdline), "echo delta >> \"%s\"", out_file);
+    assert(sh_parse_pipeline(cmdline, &pl, NULL, err, sizeof(err)) == 0);
+    assert(sh_exec_pipeline(&pl, NULL, NULL, NULL) == 0);
+    sh_free_pipeline(&pl);
+
+    f = fopen(out_file, "r");
+    assert(f != NULL);
+    char buf[256] = {0};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    assert(n > 0);
+    assert(strcmp(buf, "beta\ndelta\n") == 0);
+
+    /* Stderr redirection 2> */
+    snprintf(cmdline, sizeof(cmdline), "definitely_missing_winlinux_cmd 2> \"%s\"", err_file);
+    assert(sh_parse_pipeline(cmdline, &pl, NULL, err, sizeof(err)) == 0);
+    assert(sh_exec_pipeline(&pl, NULL, NULL, NULL) == 127);
+    sh_free_pipeline(&pl);
+
+    f = fopen(err_file, "r");
+    assert(f != NULL);
+    memset(buf, 0, sizeof(buf));
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    assert(n > 0);
+    assert(strstr(buf, "Command not found") != NULL);
+
+    unlink(in_file);
+    unlink(out_file);
+    unlink(err_file);
+    rmdir(tmpdir);
+}
+
 int main(void) {
     RUN_TEST(test_resolve_path);
     RUN_TEST(test_exec_external_status);
     RUN_TEST(test_last_status_expansion);
+    RUN_TEST(test_pipes_and_redirections);
 
     printf("All %d shell exec unit tests passed.\n", tests_run);
     return 0;

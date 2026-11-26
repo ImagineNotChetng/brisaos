@@ -15,6 +15,12 @@
 
 extern char **environ;
 
+struct shell_state {
+    int last_status;
+    int should_exit;
+    int power_sig;
+};
+
 static void cmd_help(void) {
     printf("Available commands:\n");
     printf("  help          - Show this help message\n");
@@ -22,7 +28,7 @@ static void cmd_help(void) {
     printf("  mem           - Show system RAM usage (/proc/meminfo)\n");
     printf("  uptime        - Show time since boot (/proc/uptime)\n");
     printf("  ls [path]     - List directory contents (default: /)\n");
-    printf("  cat <file>    - Print file contents\n");
+    printf("  cat [file...] - Print file contents or standard input\n");
     printf("  export [K=V]  - Set or display environment variables\n");
     printf("  unset <VAR>   - Remove environment variables\n");
     printf("  env           - Print current environment variables\n");
@@ -93,25 +99,42 @@ static int cmd_ls(const char *path) {
     return 0;
 }
 
-static int cmd_cat(const char *path) {
-    if (!path) {
-        printf("Usage: cat <file>\n");
-        return 1;
+static int copy_stream(FILE *in) {
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, stdout) != n) {
+            return 1;
+        }
+    }
+    return ferror(in) ? 1 : 0;
+}
+
+static int cmd_cat(size_t argc, char *const argv[]) {
+    if (argc <= 1) {
+        return copy_stream(stdin);
     }
 
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        printf("[ERR] Cannot open file: %s\n", path);
-        return 1;
+    int rc = 0;
+    for (size_t i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-") == 0) {
+            if (copy_stream(stdin) != 0) {
+                rc = 1;
+            }
+            continue;
+        }
+        FILE *f = fopen(argv[i], "r");
+        if (!f) {
+            fprintf(stderr, "[ERR] Cannot open file: %s\n", argv[i]);
+            rc = 1;
+            continue;
+        }
+        if (copy_stream(f) != 0) {
+            rc = 1;
+        }
+        fclose(f);
     }
-
-    char buf[256];
-    while (fgets(buf, sizeof(buf), f)) {
-        printf("%s", buf);
-    }
-    printf("\n");
-    fclose(f);
-    return 0;
+    return rc;
 }
 
 static int is_valid_var_name(const char *s, size_t len) {
@@ -189,14 +212,84 @@ static int cmd_unset(size_t argc, char *const argv[]) {
     return rc;
 }
 
+static int is_builtin_cmd(const char *name) {
+    static const char *const builtins[] = {
+        "help", "clear", "mem", "uptime", "ls", "cat",
+        "env", "export", "unset", "reboot", "poweroff", "exit",
+    };
+    for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
+        if (strcmp(name, builtins[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int run_builtin_cmd(const struct sh_cmd *cmd, void *userdata) {
+    struct shell_state *state = userdata;
+    const char *name = cmd->argv[0];
+    const char *arg = cmd->argc > 1 ? cmd->argv[1] : NULL;
+
+    if (strcmp(name, "help") == 0) {
+        cmd_help();
+        return 0;
+    }
+    if (strcmp(name, "clear") == 0) {
+        cmd_clear();
+        return 0;
+    }
+    if (strcmp(name, "mem") == 0) {
+        cmd_mem();
+        return 0;
+    }
+    if (strcmp(name, "uptime") == 0) {
+        cmd_uptime();
+        return 0;
+    }
+    if (strcmp(name, "ls") == 0) {
+        return cmd_ls(arg ? arg : "/");
+    }
+    if (strcmp(name, "cat") == 0) {
+        return cmd_cat(cmd->argc, cmd->argv);
+    }
+    if (strcmp(name, "env") == 0) {
+        return cmd_env();
+    }
+    if (strcmp(name, "export") == 0) {
+        return cmd_export(cmd->argc, cmd->argv);
+    }
+    if (strcmp(name, "unset") == 0) {
+        return cmd_unset(cmd->argc, cmd->argv);
+    }
+    if (strcmp(name, "reboot") == 0) {
+        printf("Requesting reboot...\n");
+        fflush(stdout);
+        state->should_exit = 1;
+        state->power_sig = SIGUSR2;
+        return 0;
+    }
+    if (strcmp(name, "poweroff") == 0) {
+        printf("Requesting poweroff...\n");
+        fflush(stdout);
+        state->should_exit = 1;
+        state->power_sig = SIGTERM;
+        return 0;
+    }
+    if (strcmp(name, "exit") == 0) {
+        state->should_exit = 1;
+        return state->last_status;
+    }
+    return 127;
+}
+
 int main(void) {
     char *input = NULL;
     size_t input_cap = 0;
-    int last_status = 0;
+    struct shell_state state = { .last_status = 0, .should_exit = 0, .power_sig = 0 };
 
     printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
 
-    while (1) {
+    while (!state.should_exit) {
         printf("winlinux> ");
         fflush(stdout);
 
@@ -205,67 +298,29 @@ int main(void) {
             break;
         }
 
-        struct sh_tokens tokens;
-        struct sh_expand_ctx ctx = { .last_status = last_status, .expand_vars = 1, .getenv_fn = NULL };
+        struct sh_pipeline pl;
+        struct sh_expand_ctx ctx = {
+            .last_status = state.last_status,
+            .expand_vars = 1,
+            .getenv_fn = NULL,
+        };
         char err[128];
-        if (sh_tokenize_with_ctx(input, &tokens, &ctx, err, sizeof(err)) < 0) {
+        if (sh_parse_pipeline(input, &pl, &ctx, err, sizeof(err)) < 0) {
             printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
-            last_status = 2;
+            state.last_status = 2;
             continue;
         }
 
-        if (tokens.count == 0) {
-            sh_free_tokens(&tokens);
-            continue;
+        if (pl.count > 0) {
+            state.last_status = sh_exec_pipeline(&pl, is_builtin_cmd, run_builtin_cmd, &state);
         }
 
-        const char *cmd = tokens.items[0];
-        const char *arg = tokens.count > 1 ? tokens.items[1] : NULL;
-
-        if (strcmp(cmd, "help") == 0) {
-            cmd_help();
-            last_status = 0;
-        } else if (strcmp(cmd, "clear") == 0) {
-            cmd_clear();
-            last_status = 0;
-        } else if (strcmp(cmd, "mem") == 0) {
-            cmd_mem();
-            last_status = 0;
-        } else if (strcmp(cmd, "uptime") == 0) {
-            cmd_uptime();
-            last_status = 0;
-        } else if (strcmp(cmd, "ls") == 0) {
-            last_status = cmd_ls(arg ? arg : "/");
-        } else if (strcmp(cmd, "cat") == 0) {
-            last_status = cmd_cat(arg);
-        } else if (strcmp(cmd, "env") == 0) {
-            last_status = cmd_env();
-        } else if (strcmp(cmd, "export") == 0) {
-            last_status = cmd_export(tokens.count, tokens.items);
-        } else if (strcmp(cmd, "unset") == 0) {
-            last_status = cmd_unset(tokens.count, tokens.items);
-        } else if (strcmp(cmd, "reboot") == 0) {
-            printf("Requesting reboot...\n");
-            fflush(stdout);
-            sh_free_tokens(&tokens);
-            kill(1, SIGUSR2);
-            break;
-        } else if (strcmp(cmd, "poweroff") == 0) {
-            printf("Requesting poweroff...\n");
-            fflush(stdout);
-            sh_free_tokens(&tokens);
-            kill(1, SIGTERM);
-            break;
-        } else if (strcmp(cmd, "exit") == 0) {
-            sh_free_tokens(&tokens);
-            break;
-        } else {
-            last_status = sh_exec_external(tokens.items);
-        }
-
-        sh_free_tokens(&tokens);
+        sh_free_pipeline(&pl);
     }
 
     free(input);
-    return last_status;
+    if (state.power_sig != 0) {
+        kill(1, state.power_sig);
+    }
+    return state.last_status;
 }

@@ -156,6 +156,43 @@ static void test_variable_expansion(void) {
     assert(sh_tokenize_with_ctx("echo ${123BAD}", &tok, &ctx, err, sizeof(err)) == -1);
 }
 
+static void test_pipeline_and_redirs(void) {
+    struct sh_pipeline pl;
+    char err[128];
+
+    assert(sh_parse_pipeline("cat /proc/meminfo | grep Mem > /tmp/m", &pl, NULL, err, sizeof(err)) == 0);
+    assert(pl.count == 2);
+    assert(pl.cmds[0].argc == 2);
+    assert(strcmp(pl.cmds[0].argv[0], "cat") == 0);
+    assert(strcmp(pl.cmds[0].argv[1], "/proc/meminfo") == 0);
+    assert(pl.cmds[1].argc == 2);
+    assert(strcmp(pl.cmds[1].argv[0], "grep") == 0);
+    assert(strcmp(pl.cmds[1].argv[1], "Mem") == 0);
+    assert(pl.cmds[1].redir_out != NULL && strcmp(pl.cmds[1].redir_out, "/tmp/m") == 0);
+    assert(pl.cmds[1].redir_out_append == 0);
+    sh_free_pipeline(&pl);
+
+    /* Operators without spaces, >>, <, 2>, and quoted operators as literals */
+    assert(sh_parse_pipeline("cmd<in.txt>>out.txt 2>err.txt \"|\" '2>'", &pl, NULL, err, sizeof(err)) == 0);
+    assert(pl.count == 1);
+    assert(pl.cmds[0].argc == 3);
+    assert(strcmp(pl.cmds[0].argv[0], "cmd") == 0);
+    assert(strcmp(pl.cmds[0].argv[1], "|") == 0);
+    assert(strcmp(pl.cmds[0].argv[2], "2>") == 0);
+    assert(strcmp(pl.cmds[0].redir_in, "in.txt") == 0);
+    assert(strcmp(pl.cmds[0].redir_out, "out.txt") == 0);
+    assert(pl.cmds[0].redir_out_append == 1);
+    assert(strcmp(pl.cmds[0].redir_err, "err.txt") == 0);
+    assert(pl.cmds[0].redir_err_append == 0);
+    sh_free_pipeline(&pl);
+
+    /* Syntax error cases */
+    assert(sh_parse_pipeline("| ls", &pl, NULL, err, sizeof(err)) == -1);
+    assert(sh_parse_pipeline("ls |", &pl, NULL, err, sizeof(err)) == -1);
+    assert(sh_parse_pipeline("ls >", &pl, NULL, err, sizeof(err)) == -1);
+    assert(sh_parse_pipeline("ls > | cat", &pl, NULL, err, sizeof(err)) == -1);
+}
+
 int main(void) {
     RUN_TEST(test_basic_and_empty);
     RUN_TEST(test_single_and_double_quotes);
@@ -163,6 +200,7 @@ int main(void) {
     RUN_TEST(test_syntax_errors);
     RUN_TEST(test_unlimited_arguments);
     RUN_TEST(test_variable_expansion);
+    RUN_TEST(test_pipeline_and_redirs);
 
     printf("All %d shell parser unit tests passed.\n", tests_run);
     return 0;

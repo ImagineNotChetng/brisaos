@@ -124,7 +124,7 @@ Goal: a usable command line that runs real programs.
 - [x] **3.4** Run external programs: `fork` + `execve` with `PATH` lookup; report exit status (`$?`).
   *Done when:* `/bin/echo hi` and `echo hi` (via `PATH`) both work.
 - [x] **3.5** Environment variables: `export`, `unset`, `env`, `$VAR` expansion.
-- [ ] **3.6** Pipes (`|`) and redirection (`>`, `>>`, `<`, `2>`).
+- [x] **3.6** Pipes (`|`) and redirection (`>`, `>>`, `<`, `2>`).
   *Done when:* `cat /proc/meminfo | grep Mem > /tmp/m` works and the boot test checks it.
 - [ ] **3.7** Built-ins: `cd`, `pwd`, `exit [code]`, `history`; sequencing with `;`, `&&`, `||`.
 - [ ] **3.8** Job control basics: `Ctrl+C` interrupts the foreground program without killing the shell; background jobs with `&`.

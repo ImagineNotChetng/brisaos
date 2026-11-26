@@ -1,6 +1,6 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/utils/echo.c
+C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/utils/echo.c src/utils/grep.c
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
 SOURCES   := $(C_SOURCES) init/service.h src/shell/parser.h src/shell/exec.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
@@ -50,4 +50,4 @@ check:
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/echo $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/echo $(BUILD_DIR)/grep $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*

@@ -1,7 +1,12 @@
 #ifndef WINLINUX_SHELL_EXEC_H
 #define WINLINUX_SHELL_EXEC_H
 
+#include "parser.h"
+
 #include <stddef.h>
+
+typedef int (*sh_builtin_check_fn)(const char *name);
+typedef int (*sh_builtin_run_fn)(const struct sh_cmd *cmd, void *userdata);
 
 /*
  * Resolves a command name to an executable path using PATH if it contains no '/'.
@@ -16,5 +21,14 @@ int sh_resolve_path(const char *cmd, const char *path_env, char *out, size_t out
  * Returns the child's shell exit status (0..255, or 128+sig, 126, 127).
  */
 int sh_exec_external(char *const argv[]);
+
+/*
+ * Executes a parsed pipeline (1 or more commands connected by '|') with I/O
+ * redirections (<, >, >>, 2>, 2>>). Single built-ins execute in-process so
+ * state changes (export, unset, cd, exit) persist; piped built-ins run in a
+ * forked child. Returns the exit status of the last command in the pipeline.
+ */
+int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builtin,
+                     sh_builtin_run_fn run_builtin, void *userdata);
 
 #endif
