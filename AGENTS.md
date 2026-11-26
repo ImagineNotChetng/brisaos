@@ -8,13 +8,16 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** kernel + `init` + interactive shell boot in QEMU. No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** kernel + `init` + interactive shell boot in QEMU, with one-command build, automated boot test and CI (roadmap Phase 1 done). No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
 | `init/init.c` | PID 1: mounts `/proc`, `/sys`, `/dev`; respawns `/bin/sh` forever |
 | `src/shell/shell.c` | Built-in command shell installed as `/bin/sh` |
 | `kernel/minimal.config` | Saved kernel configuration |
+| `Makefile` | Entry point for every build, run and test command (see below) |
+| `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` on every push and PR |
+| `docs/decisions/` | Architecture decision records |
 | `scripts/` | `build-kernel.sh` (`make kernel`), `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`) |
 | `docs/` | One numbered doc per component, in English |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
@@ -24,6 +27,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly.
 
 ```bash
+make kernel  # downloads, verifies and builds build/bzImage (see below)
 make         # compiles init + shell statically -> build/initramfs.cpio.gz (only if sources changed)
 make run     # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
 make run-serial  # same, without a window: console on the serial port in this terminal
@@ -60,7 +64,13 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - Turn each task into a verifiable goal before starting, e.g. "add `ls`" → "`ls /proc` lists entries and directories end in `/`".
 - For multi-step work, state a short plan with a check per step:
   `1. <step> → verify: <check>`
-- Verify before claiming success: at minimum the code compiles with `-Wall -Wextra` and no warnings. If you could not boot it in QEMU, say so explicitly instead of implying it works.
+- Verify before claiming success. Before every commit, run inside Linux/WSL:
+  ```bash
+  make check && make && make test   # all three must succeed
+  ```
+  (run `make kernel` first if `build/bzImage` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
+- When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
+- After pushing, CI (`.github/workflows/ci.yml`) runs the same commands; check that it is green.
 
 ## Conventions
 
@@ -70,7 +80,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - **Docs:** every new component or behavior change updates or adds a numbered file in `docs/` (English) in the same commit.
 - **Decisions:** before choosing between significant alternatives (libraries, protocols, formats, anything marked **[DECISION]** in `ROADMAP.md`), write a record in [`docs/decisions/`](docs/decisions/README.md) from its template and ask the project owner to accept it. Read existing records before changing something they cover.
 - **Commits:** Conventional Commits with a scope, e.g. `feat(shell): ...`, `fix(init): ...`, `chore: ...`, `docs: ...`.
-- **Line endings:** `*.sh` must stay LF (enforced by `.gitattributes`).
+- **Line endings:** `*.sh` and `Makefile` must stay LF (enforced by `.gitattributes`).
 - **Language:** code, comments, and docs in English.
 
 ## Do not

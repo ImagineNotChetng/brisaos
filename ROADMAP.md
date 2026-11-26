@@ -28,7 +28,7 @@ WinLinux 1.0 is released when all of the following are true:
 | Version | Phase | Result |
 | :--- | :--- | :--- |
 | `v0.1` | 0. Foundations | Kernel + own PID 1 + built-in shell boot in QEMU ✅ |
-| `v0.2` | 1. Developer & agent infrastructure | One-command build, automated boot test, CI |
+| `v0.2` | 1. Developer & agent infrastructure | One-command build, automated boot test, CI ✅ |
 | `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly |
 | `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities |
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root |
@@ -58,7 +58,7 @@ WinLinux 1.0 is released when all of the following are true:
 
 ---
 
-## Phase 1: Developer & agent infrastructure → `v0.2`
+## Phase 1: Developer & agent infrastructure → `v0.2` ✅
 
 Goal: anyone, human or AI agent, can build, boot and verify the system with one command and no screen.
 
@@ -78,7 +78,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
   *Done when:* a green check appears on `main` and a deliberately broken branch shows red.
 - [x] **1.8** Compiler hardening: build with `-Wall -Wextra -Werror` and add a static analysis step to CI (done with GCC's built-in `-fanalyzer` via `make check`, so no extra tool is needed).
   *Done when:* CI fails on any new warning.
-- [ ] **1.9** Update `AGENTS.md` so the verification step says "run `make test`", and list the `make` targets.
+- [x] **1.9** Update `AGENTS.md` so the verification step says "run `make test`", and list the `make` targets.
   *Done when:* an agent can follow `AGENTS.md` alone to build and test.
 
 ---
