@@ -33,3 +33,19 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** Because musl defines `stdin` as an external symbol (`extern FILE *const stdin`), GCC 13 `-fanalyzer` did not prove `fopen(...) != stdin` and assumed the `fclose(f)` branch could be skipped.
 - **Fix:** Replaced `f == stdin ? stdin : fopen(...)` / `if (f != stdin)` in `tail.c`, `head.c`, `grep.c`, and `wc.c` with explicit `stdin` vs `fopen(...)` + unconditional `fclose(f)` branches.
 - **Status:** Fixed
+
+## BUG-005: GCC 13 `-fanalyzer` on CI flagged `analyzer-malloc-leak` across `assert()` in `tests/test_shell_lineedit.c`
+
+- **Found in:** GitHub Actions CI (`ubuntu-24.04`, run `45877288857`)
+- **Symptom:** `make check` failed at `assert(line3 != NULL && strcmp(line3, "clear ") == 0);` reporting a leak of `saved_path` allocated via `strdup()` before the `assert()`.
+- **Cause:** On musl (`assert()` invokes `__assert_fail()`), GCC 13's static analyzer traced the false branch of `assert()` before `free(saved_path)` was reached.
+- **Fix:** Replaced heap `strdup()` in `tests/test_shell_lineedit.c` with a fixed stack buffer `saved_path[4096]`.
+- **Status:** Fixed
+
+## BUG-006: `scripts/boot-test.sh` timed out when `ttyS0`'s shell printed `winlinux> ` before `init` logged `Started service 'ttyS0'`
+
+- **Found in:** GitHub Actions CI (`ubuntu-24.04`, run `45867585405` in `3.1`) and locally in WSL (`task-493`)
+- **Symptom:** `boot-test.sh` reported `[PASS] tty1..tty3 and ttyS0 services started` and then `[FAIL] timed out waiting for 'winlinux> '`.
+- **Cause:** Because `musl`-linked `/bin/sh` starts very quickly after `fork()`, the child `ttyS0` shell occasionally printed `winlinux> ` before PID 1 logged `[INIT] Started service 'ttyS0'`. `wait_for "[INIT] Started service 'ttyS0'"` trimmed `BUF` past the match, consuming the already-printed `winlinux> ` prompt and causing the subsequent `wait_for "winlinux> "` to hang.
+- **Fix:** Added `wait_for_pair()` in `scripts/boot-test.sh` to wait until both `[INIT] Started service 'ttyS0'` and `winlinux> ` have appeared in either order and advance past whichever arrived last.
+- **Status:** Fixed

@@ -42,6 +42,29 @@ wait_for() {
     BUF=${BUF#*"$pattern"}
 }
 
+# Reads QEMU output until it contains both $1 and $2 in either order, then consumes
+# through whichever matched last.
+wait_for_pair() {
+    local a=$1 b=$2 deadline=$((SECONDS + $3)) chunk rc
+    while [[ $BUF != *"$a"* || $BUF != *"$b"* ]]; do
+        [[ $BUF == *"Kernel panic"* ]] && fail "kernel panic"
+        (( SECONDS >= deadline )) && fail "timed out waiting for '$a' and '$b'"
+        chunk=""
+        IFS= read -r -t 1 -N 4096 chunk <&"$QOUT"
+        rc=$?
+        BUF+=$chunk
+        printf '%s' "$chunk" >> "$LOG"
+        (( rc == 1 )) && [[ -z $chunk ]] && fail "QEMU exited while waiting for '$a' and '$b'"
+    done
+    local after_a=${BUF#*"$a"}
+    local after_b=${BUF#*"$b"}
+    if (( ${#after_a} < ${#after_b} )); then
+        BUF=$after_a
+    else
+        BUF=$after_b
+    fi
+}
+
 # Sends command $1 to the shell, checks its output contains $2, then waits for the next prompt.
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
@@ -57,9 +80,8 @@ echo "[PASS] /proc mounted"
 wait_for "[INIT] Started service 'tty1'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty2'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty3'" "$STEP_TIMEOUT"
-wait_for "[INIT] Started service 'ttyS0'" "$STEP_TIMEOUT"
+wait_for_pair "[INIT] Started service 'ttyS0'" "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] tty1..tty3 and ttyS0 services started"
-wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] shell prompt"
 
 check_command "help" "Available shell built-ins:"

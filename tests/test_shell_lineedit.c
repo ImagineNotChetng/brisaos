@@ -123,8 +123,13 @@ static void test_readline_editing_and_history(void) {
     free(line2);
 
     /* Tab completion of unique builtin: "cl\t\r" => "clear " (with empty PATH) */
-    char *old_path = getenv("PATH");
-    char *saved_path = old_path ? strdup(old_path) : NULL;
+    const char *old_path = getenv("PATH");
+    char saved_path[4096];
+    int had_path = 0;
+    if (old_path) {
+        snprintf(saved_path, sizeof(saved_path), "%s", old_path);
+        had_path = 1;
+    }
     setenv("PATH", "/nonexistent_winlinux_test_path", 1);
 
     assert(pipe(in_p) == 0);
@@ -136,9 +141,8 @@ static void test_readline_editing_and_history(void) {
     assert(line3 != NULL && strcmp(line3, "clear ") == 0);
     free(line3);
 
-    if (saved_path) {
+    if (had_path) {
         setenv("PATH", saved_path, 1);
-        free(saved_path);
     } else {
         unsetenv("PATH");
     }
