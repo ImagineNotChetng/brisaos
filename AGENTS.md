@@ -8,32 +8,37 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** kernel + `init` + interactive shell boot in QEMU, with one-command build, automated boot test and CI (roadmap Phase 1 done). No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** kernel + robust `init` supervisor + full `/bin/sh` + core utilities (`src/utils/`) booting in QEMU, with static analysis, unit tests, automated boot test, and CI (roadmap Phases 0–3 done, milestone `v0.4`). No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
-| `init/init.c` | PID 1: mounts `/proc`, `/sys`, `/dev`; respawns `/bin/sh` forever |
-| `src/shell/shell.c` | Built-in command shell installed as `/bin/sh` |
+| `init/` | PID 1 (`init.c`, `service.c`): mounts virtual filesystems, handles signals, reaps orphans, supervises `etc/services.d/` |
+| `src/shell/` | Built-in command shell (`shell.c`, `parser.c`, `exec.c`, `lineedit.c`) installed as `/bin/sh` |
+| `src/utils/` | Standalone static `musl` core utilities installed into `/bin` and `/sbin` |
+| `etc/` | Base system config (`hostname`, `services.d/`) copied into the initramfs |
+| `tests/` | Host-side C unit tests (`make unit-test`) |
 | `kernel/minimal.config` | Saved kernel configuration |
 | `Makefile` | Entry point for every build, run and test command (see below) |
-| `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` on every push and PR |
+| `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` (includes `unit-test`) on every push and PR |
 | `docs/decisions/` | Architecture decision records |
-| `scripts/` | `build-kernel.sh` (`make kernel`), `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`) |
+| `scripts/` | `build-kernel.sh` (`make kernel`), `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`), QEMU integration tests (`test-*.sh`) |
 | `docs/` | One numbered doc per component, in English |
+| `BUGS.md` | Log of bugs discovered during development and their resolution status |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
 
 ## Build and run
 
-Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly.
+Everything builds and runs inside Linux (WSL/Ubuntu) with `musl-tools` (`musl-gcc`) installed, not on Windows directly.
 
 ```bash
-make kernel  # downloads, verifies and builds build/bzImage (see below)
-make         # compiles init + shell statically -> build/initramfs.cpio.gz (only if sources changed)
-make run     # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
+make kernel      # downloads, verifies and builds build/bzImage (see below)
+make             # compiles init, shell, and core utilities statically with musl-gcc -> build/initramfs.cpio.gz
+make run         # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
 make run-serial  # same, without a window: console on the serial port in this terminal
-make test    # boots headless, drives the shell over serial, checks output (exit 0 = pass)
-make check   # GCC static analyzer (-fanalyzer -Werror) on all C sources
-make clean   # removes build/init, build/sh, build/initramfs.cpio.gz, build/boot-test.log (keeps build/bzImage)
+make unit-test   # runs host-side C unit tests (tests/)
+make test        # runs unit-test, headless boot-test, and QEMU integration tests (exit 0 = pass)
+make check       # musl-gcc static analyzer (-fanalyzer -Werror) on all C and test sources
+make clean       # removes generated binaries, initramfs, and test outputs under build/ (keeps build/bzImage)
 ```
 
 `make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
@@ -64,9 +69,10 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - Turn each task into a verifiable goal before starting, e.g. "add `ls`" → "`ls /proc` lists entries and directories end in `/`".
 - For multi-step work, state a short plan with a check per step:
   `1. <step> → verify: <check>`
+- When asked to complete a multi-task roadmap phase, work through all requested `X.Y` tasks without stopping partway unless blocked by a `[DECISION]` record or a new dependency. Verify and commit each `X.Y` task individually once it passes (and push per task when the user asks).
 - Verify before claiming success. Before every commit, run inside Linux/WSL:
   ```bash
-  make check && make && make test   # all three must succeed
+  make check && make && make test   # all must succeed (make test also runs unit-test)
   ```
   (run `make kernel` first if `build/bzImage` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
 - When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
@@ -74,10 +80,11 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 
 ## Conventions
 
-- **C style:** 4-space indent, `static` for file-local functions, `snake_case`, a one-line `/* ... */` comment above non-obvious functions. Built with `gcc -static -Wall -Wextra -Werror -O2`: warnings are errors. New C files go in `C_SOURCES` in the `Makefile`.
+- **C style:** 4-space indent, `static` for file-local functions, `snake_case`, a one-line `/* ... */` comment above non-obvious functions. Built with `musl-gcc -static -Wall -Wextra -Werror -O2`: warnings are errors. New utilities in `src/utils/*.c` are picked up automatically (`UTIL_SOURCES`); other new C files go in `C_SOURCES` and headers in `SOURCES` in the `Makefile`.
 - **Console messages:** prefix with `[OK]`, `[ERR]`, or `[INIT]` as in `init/init.c`.
 - **PID 1 must never exit** (the kernel panics). Any change to `init` must preserve that.
 - **Docs:** every new component or behavior change updates or adds a numbered file in `docs/` (English) in the same commit.
+- **Bugs:** record every bug discovered during development in [`BUGS.md`](BUGS.md). If the bug is caused by the current task or blocks continued work, fix it immediately and update its entry; otherwise, leave it recorded in `BUGS.md` and wait for project owner authorization before fixing it.
 - **Decisions:** before choosing between significant alternatives (libraries, protocols, formats, anything marked **[DECISION]** in `ROADMAP.md`), write a record in [`docs/decisions/`](docs/decisions/README.md) from its template and ask the project owner to accept it. Read existing records before changing something they cover.
 - **Commits:** Conventional Commits with a scope, e.g. `feat(shell): ...`, `fix(init): ...`, `chore: ...`, `docs: ...`.
 - **Line endings:** `*.sh` and `Makefile` must stay LF (enforced by `.gitattributes`).
