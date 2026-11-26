@@ -3,6 +3,7 @@
 #include "fstab.h"
 #include "persistlog.h"
 #include "rootdev.h"
+#include "rtc.h"
 #include "service.h"
 #include "zram.h"
 
@@ -548,6 +549,20 @@ static void mount_fstab_entries(void) {
     }
 }
 
+/* Sets the system clock from the hardware clock (/dev/rtc0, kept in UTC). */
+static void set_clock_from_rtc(void) {
+    time_t now;
+    if (rtc_set_system_clock("/dev/rtc0", &now) < 0) {
+        init_log("[ERR] Could not set system clock from /dev/rtc0: %s", strerror(errno));
+        return;
+    }
+    struct tm tm;
+    char buf[32];
+    gmtime_r(&now, &tm);
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm);
+    init_log("[OK] System clock set from RTC: %s UTC", buf);
+}
+
 /* Sets the kernel hostname from /etc/hostname (fallback: "winlinux"). */
 static void configure_hostname(void) {
     char hostname[65] = "winlinux";
@@ -886,6 +901,7 @@ int main(void) {
     mount_fs("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     open_kmsg();
     init_log("[INIT] Kernel logging initialized (/dev/kmsg)");
+    set_clock_from_rtc();
 
     mount_fstab_entries();
 

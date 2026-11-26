@@ -98,6 +98,33 @@ The future compositor (Phase 8) will use the same classification to pick its inp
 
 ---
 
+## Time and Time Zones
+
+### Hardware clock
+
+The PC's real-time clock (CMOS RTC, driver `rtc_cmos`) is exposed as `/dev/rtc0` (and the `/dev/rtc` symlink from `devd`'s rules). WinLinux keeps the RTC in **UTC**, like other Linux systems (a Windows dual-boot that keeps it in local time is not supported yet).
+
+Right after `/dev` is mounted, `init` calls `rtc_set_system_clock()` from [`init/rtc.c`](../init/rtc.c): it reads the RTC with the `RTC_RD_TIME` ioctl, validates every field and converts it with `timegm()` (`rtc_to_epoch()`; an impossible date such as February 30th or a year before 1970 is rejected instead of setting a bogus clock), then sets `CLOCK_REALTIME`. The result is logged:
+
+```
+[OK] System clock set from RTC: 2031-06-15 10:00:01 UTC
+```
+
+On x86 the kernel already initialises the clock from the CMOS RTC early in boot; doing it in `init` makes the clock correct on any RTC driver, and gives one log line to check. Writing the clock back to the RTC (after network time synchronisation) is left for Phase 12.
+
+### Time zones
+
+`musl` reads the local time zone from `/etc/localtime` (a TZif file) unless the `TZ` environment variable is set. [`scripts/install-zoneinfo.sh`](../scripts/install-zoneinfo.sh), run by both `make` and `make disk`, copies a curated list of ~25 zones (UTC and the main zones of Latin America, Spain, the US, Europe and Asia) from the build host's `tzdata` package into `/usr/share/zoneinfo/` and makes `/etc/localtime` a symlink to `UTC`. To change the zone:
+
+```bash
+ln -sf /usr/share/zoneinfo/America/Argentina/Buenos_Aires /etc/localtime
+date            # e.g. "Sun Jun 15 07:00:01 -03 2031"
+```
+
+On a disk boot the change persists. `date -u` always prints UTC.
+
+---
+
 ## Kernel headers for user space
 
 Programs that talk to kernel interfaces (`devd`'s netlink socket, and later input, keyboard and RTC ioctls) need the kernel's UAPI headers (`linux/*.h`). `musl-gcc` does not search `/usr/include`, and adding it would mix in glibc's headers, so [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh) creates `build/uapi/` with symlinks to only `linux/`, `asm/` and `asm-generic/` from the host's `linux-libc-dev` package (installed with `build-essential`). Builds pass `-isystem build/uapi`.
@@ -110,5 +137,7 @@ Programs that talk to kernel interfaces (`devd`'s netlink socket, and later inpu
 * [`tests/test_input.c`](../tests/test_input.c) (`make unit-test`): classification of synthetic keyboards, mice, absolute pointers, touchpads, touchscreens, pen tablets, gamepads and a power button (QEMU cannot emulate a touchpad, so this is where touchpads are tested).
 * [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `modprobe -n -d` on a fake module tree: name and alias resolution, dependency order, built-in and missing modules.
 * [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`), that `e1000` was autoloaded at boot and that `lsinput` lists the PS/2 keyboard and mouse; it hot-adds and removes a USB mouse (listed as `mouse`), then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded and `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear, then `device_del`s it and checks that both are gone.
+* [`tests/test_init_logic.c`](../tests/test_init_logic.c) (`make unit-test`): `rtc_to_epoch()` conversion, leap days and rejected out-of-range readings.
+* [`scripts/test-time.sh`](../scripts/test-time.sh) (`make test`): boots with QEMU's RTC at `2031-06-15T10:00:00` UTC and checks the `init` log line, `date -u`, the default `UTC` zone, and local time after pointing `/etc/localtime` at `Europe/Madrid` (`12:CEST`) and `America/Argentina/Buenos_Aires` (`07`, `-0300`).
 * [`scripts/boot-test.sh`](../scripts/boot-test.sh): `lsmod` shows `e1000`, `modprobe 8139too` loads a module by hand, and an unknown module is reported.
 * [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/winlinux-root` after booting from disk.

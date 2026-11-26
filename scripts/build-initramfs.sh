@@ -17,10 +17,10 @@ bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 
 echo "[1/4] Compiling init and devd..."
-musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" \
     "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" "$PROJECT_ROOT/init/rootdev.c" \
     "$PROJECT_ROOT/init/fstab.c" "$PROJECT_ROOT/init/persistlog.c" "$PROJECT_ROOT/init/zram.c" \
-    -o "$BUILD_DIR/init"
+    "$PROJECT_ROOT/init/rtc.c" -o "$BUILD_DIR/init"
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" -I"$PROJECT_ROOT/src/devd" \
     "$PROJECT_ROOT/src/devd/devd.c" "$PROJECT_ROOT/src/devd/uevent.c" "$PROJECT_ROOT/src/devd/rules.c" \
     "$PROJECT_ROOT/src/devd/blkprobe.c" "$PROJECT_ROOT/init/rootdev.c" -o "$BUILD_DIR/devd"
@@ -62,6 +62,7 @@ done
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
+bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$STAGE_DIR"
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

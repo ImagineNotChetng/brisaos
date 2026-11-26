@@ -13,6 +13,7 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | `/usr/bin` | Symlink `-> ../bin` | symlink |
 | `/usr/sbin` | Symlink `-> ../sbin` | symlink |
 | `/usr/lib` | Symlink `-> ../lib` | symlink |
+| `/usr/share/zoneinfo` | Time zone files; `/etc/localtime` links to one of them ([`docs/10`](10-devices.md#time-and-time-zones)) | `0755` |
 | `/etc` | Host-specific configuration (`hostname`, `fstab`, `services.d/`) | `0755` |
 | `/var` | Variable persistent data (`var/log/` for boot and kernel logs) | `0755` |
 | `/home` | User home directories | `0755` |

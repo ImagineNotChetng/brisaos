@@ -1,6 +1,7 @@
 #include "fstab.h"
 #include "persistlog.h"
 #include "rootdev.h"
+#include "rtc.h"
 #include "service.h"
 #include "zram.h"
 
@@ -437,7 +438,48 @@ static void test_zram_calc_and_header(void) {
     unlink(tmpfile);
 }
 
+static void test_rtc_to_epoch(void) {
+    struct rtc_time rt;
+    time_t t = 0;
+
+    memset(&rt, 0, sizeof(rt));
+    rt.tm_year = 70;
+    rt.tm_mday = 1;
+    assert(rtc_to_epoch(&rt, &t) == 0 && t == 0);
+
+    /* 2031-06-15 10:00:00 UTC */
+    rt.tm_year = 131;
+    rt.tm_mon = 5;
+    rt.tm_mday = 15;
+    rt.tm_hour = 10;
+    assert(rtc_to_epoch(&rt, &t) == 0 && t == 1939284000);
+
+    /* Leap day exists in 2028 but not in 2027. */
+    rt.tm_year = 128;
+    rt.tm_mon = 1;
+    rt.tm_mday = 29;
+    rt.tm_hour = 0;
+    assert(rtc_to_epoch(&rt, &t) == 0);
+    rt.tm_year = 127;
+    assert(rtc_to_epoch(&rt, &t) == -1);
+
+    /* Out-of-range fields from an unset or corrupt clock are rejected. */
+    rt.tm_year = 69;
+    rt.tm_mday = 1;
+    assert(rtc_to_epoch(&rt, &t) == -1);
+    rt.tm_year = 126;
+    rt.tm_mon = 12;
+    assert(rtc_to_epoch(&rt, &t) == -1);
+    rt.tm_mon = 0;
+    rt.tm_hour = 24;
+    assert(rtc_to_epoch(&rt, &t) == -1);
+    rt.tm_hour = 0;
+    rt.tm_mday = 0;
+    assert(rtc_to_epoch(&rt, &t) == -1);
+}
+
 int main(void) {
+    RUN_TEST(test_rtc_to_epoch);
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
     RUN_TEST(test_load_dir_sorting_and_filtering);

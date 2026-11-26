@@ -52,7 +52,7 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `umount` | [`umount.c`](../src/utils/umount.c) | `umount [-f] [-l] TARGET...`: unmounts filesystems via `umount2()` |
 | `dmesg` | [`dmesg.c`](../src/utils/dmesg.c) | `dmesg [-c] [-n LEVEL]`: reads/clears the kernel ring buffer via `klogctl()` |
 | `uname` | [`uname.c`](../src/utils/uname.c) | `uname [-asnrvm]`: prints system/kernel identification via `uname()` |
-| `date` | [`date.c`](../src/utils/date.c) | `date [-u] [+FORMAT]`: prints local or UTC (`-u`) time via `strftime()` |
+| `date` | [`date.c`](../src/utils/date.c) | `date [-u] [+FORMAT]`: prints local time (zone from `/etc/localtime` or `TZ`) or UTC (`-u`) via `strftime()` |
 | `sleep` | [`sleep.c`](../src/utils/sleep.c) | `sleep SECONDS`: sleeps (fractional seconds supported) via `nanosleep()` |
 | `clear` | [`clear.c`](../src/utils/clear.c) | Clears the terminal (`\033[2J\033[H`) |
 
