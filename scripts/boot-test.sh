@@ -181,6 +181,8 @@ check_command "ls /run" "tty1.pid"
 check_command "ls /run" "tty2.pid"
 check_command "ls /run" "tty3.pid"
 check_command "ls /run" "ttyS0.pid"
+check_command "ls /run" "devd.pid"
+check_command "ps" "/sbin/devd"
 
 printf 'exit\n' >&"$QIN"
 wait_for "[INIT] Service 'ttyS0'" "$STEP_TIMEOUT"

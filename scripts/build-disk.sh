@@ -24,7 +24,7 @@ UTILS=(
     dmesg uname date sleep clear
 )
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -42,6 +42,9 @@ cp "$BUILD_DIR/init" "$ROOTFS_DIR/sbin/init"
 chmod 0755 "$ROOTFS_DIR/sbin/init"
 ln -s sbin/init "$ROOTFS_DIR/init"
 
+cp "$BUILD_DIR/devd" "$ROOTFS_DIR/sbin/devd"
+chmod 0755 "$ROOTFS_DIR/sbin/devd"
+
 cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
 chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"
 ln -s e2fsck "$ROOTFS_DIR/sbin/fsck.ext4"
@@ -57,8 +60,9 @@ done
 
 cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
+cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$ROOTFS_DIR/etc/services.d/"
-chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/services.d/"*.conf
+chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/devd.rules" "$ROOTFS_DIR/etc/services.d/"*.conf
 
 if [ -f "$BUILD_DIR/bzImage" ]; then
     cp "$BUILD_DIR/bzImage" "$ROOTFS_DIR/boot/bzImage"

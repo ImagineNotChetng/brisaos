@@ -12,12 +12,17 @@ UTILS=(
 )
 
 mkdir -p "$BUILD_DIR"
+bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
+UAPI=(-isystem "$BUILD_DIR/uapi")
 
-echo "[1/4] Compiling init..."
+echo "[1/4] Compiling init and devd..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
     "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" "$PROJECT_ROOT/init/rootdev.c" \
     "$PROJECT_ROOT/init/fstab.c" "$PROJECT_ROOT/init/persistlog.c" "$PROJECT_ROOT/init/zram.c" \
     -o "$BUILD_DIR/init"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" -I"$PROJECT_ROOT/src/devd" \
+    "$PROJECT_ROOT/src/devd/devd.c" "$PROJECT_ROOT/src/devd/uevent.c" "$PROJECT_ROOT/src/devd/rules.c" \
+    "$PROJECT_ROOT/src/devd/blkprobe.c" "$PROJECT_ROOT/init/rootdev.c" -o "$BUILD_DIR/devd"
 
 echo "[2/4] Compiling shell and ${#UTILS[@]} core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -25,7 +30,7 @@ musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/exec.c" "$PROJECT_ROOT/src/shell/lineedit.c" -o "$BUILD_DIR/sh"
 
 for util in "${UTILS[@]}"; do
-    musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
+    musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
 done
 
 echo "[3/4] Preparing minimal root filesystem..."
@@ -39,6 +44,8 @@ ln -s ../lib "$STAGE_DIR/usr/lib"
 cp "$BUILD_DIR/init" "$STAGE_DIR/init"
 cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
 chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"
+cp "$BUILD_DIR/devd" "$STAGE_DIR/sbin/devd"
+chmod 0755 "$STAGE_DIR/sbin/devd"
 cp /sbin/e2fsck.static "$STAGE_DIR/sbin/e2fsck"
 chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
@@ -49,8 +56,9 @@ for util in "${UTILS[@]}"; do
 done
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
+cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$STAGE_DIR/etc/services.d/"
-chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/services.d/"*.conf
+chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/devd.rules" "$STAGE_DIR/etc/services.d/"*.conf
 
 echo "[4/4] Packaging initramfs.cpio.gz..."
 (cd "$STAGE_DIR" && find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$BUILD_DIR/initramfs.cpio.gz")

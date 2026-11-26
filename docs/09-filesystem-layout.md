@@ -19,7 +19,7 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | `/root` | Superuser home directory (`HOME=/root`) | `0700` |
 | `/boot` | Kernel and EFI system partition mount point (`/boot/efi`) | `0755` |
 | `/mnt` | Temporary manual mount point | `0755` |
-| `/dev` | Kernel `devtmpfs` device nodes (`/dev/pts`, `/dev/shm`) | `0755` |
+| `/dev` | Kernel `devtmpfs` device nodes (`/dev/pts`, `/dev/shm`), plus `/dev/disk/by-label`, `/dev/disk/by-uuid` and rule symlinks managed by `devd` ([`docs/10`](10-devices.md)) | `0755` |
 | `/proc` | Kernel `procfs` virtual filesystem | `0755` |
 | `/sys` | Kernel `sysfs` virtual filesystem | `0755` |
 | `/run` | Volatile runtime state (`tmpfs`, service PID files) | `0755` |

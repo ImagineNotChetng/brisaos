@@ -119,6 +119,11 @@ wait_for "/dev/zram0" "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /dev/zram0 swap active"
 
+printf 'ls /dev/disk/by-label\n' >&"$QIN"
+wait_for "winlinux-root" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] boot 1: devd created /dev/disk/by-label/winlinux-root"
+
 printf 'mkdir -p /var/lib && echo persist_v05_ok > /var/lib/persist_test && echo persist_written\n' >&"$QIN"
 wait_for "persist_written" "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"

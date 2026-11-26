@@ -44,6 +44,7 @@ This document explains how our operating system is structured internally and how
 2. **Kernel Initialization:** Linux detects the CPU, memory, and virtual devices (keyboard, mouse, display, storage).
 3. **First User Program (`PID 1`):** Once ready, the kernel executes `/init` inside the `initramfs`. If `/init` exits, the kernel panics and halts.
 4. **System Setup:** Our `/init` mounts essential kernel interfaces (`/proc`, `/sys`, `/dev`) and launches the shell or graphical compositor.
+5. **Devices:** The device manager `devd` replays and then follows kernel uevents to set up `/dev` ([`docs/10`](10-devices.md)).
 
 ---
 

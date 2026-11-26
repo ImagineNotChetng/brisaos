@@ -15,6 +15,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `init/` | PID 1 (`init.c`, `service.c`): mounts virtual filesystems, handles signals, reaps orphans, supervises `etc/services.d/` |
 | `src/shell/` | Built-in command shell (`shell.c`, `parser.c`, `exec.c`, `lineedit.c`) installed as `/bin/sh` |
 | `src/utils/` | Standalone static `musl` core utilities installed into `/bin` and `/sbin` |
+| `src/devd/` | Device manager daemon (`/sbin/devd`): kernel uevents, `/dev` nodes, permissions, symlinks |
 | `etc/` | Base system config (`hostname`, `services.d/`) copied into the initramfs |
 | `tests/` | Host-side C unit tests (`make unit-test`) |
 | `kernel/minimal.config` | Saved kernel configuration |
