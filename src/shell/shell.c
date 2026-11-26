@@ -11,11 +11,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 extern char **environ;
 
 #define HISTORY_MAX 256
+#define MAX_JOBS 64
+
+struct sh_job {
+    int id;
+    pid_t pgid;
+    pid_t last_pid;
+    char *cmd;
+    int running;
+};
 
 struct shell_state {
     int last_status;
@@ -23,7 +33,90 @@ struct shell_state {
     int power_sig;
     char *history[HISTORY_MAX];
     size_t history_count;
+    struct sh_job jobs[MAX_JOBS];
+    int next_job_id;
 };
+
+static volatile sig_atomic_t sigint_flag = 0;
+
+static void handle_sigint(int sig) {
+    (void)sig;
+    sigint_flag = 1;
+}
+
+static void setup_shell_signals(void) {
+    if (!isatty(STDIN_FILENO)) {
+        return;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_IGN;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGQUIT, &sa, NULL);
+    sigaction(SIGTSTP, &sa, NULL);
+    sigaction(SIGTTIN, &sa, NULL);
+    sigaction(SIGTTOU, &sa, NULL);
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sigint;
+    sigemptyset(&sa.sa_mask);
+    /* No SA_RESTART so Ctrl+C interrupts getline()/read() at the prompt. */
+    sigaction(SIGINT, &sa, NULL);
+
+    pid_t pid = getpid();
+    if (getpgrp() != pid) {
+        setpgid(0, 0);
+    }
+    tcsetpgrp(STDIN_FILENO, getpgrp());
+}
+
+static void add_bg_job(struct shell_state *state, pid_t pgid, pid_t last_pid, const char *cmd) {
+    for (size_t i = 0; i < MAX_JOBS; i++) {
+        if (!state->jobs[i].running) {
+            free(state->jobs[i].cmd);
+            state->jobs[i].id = ++state->next_job_id;
+            state->jobs[i].pgid = pgid;
+            state->jobs[i].last_pid = last_pid;
+            state->jobs[i].cmd = strdup(cmd ? cmd : "");
+            state->jobs[i].running = 1;
+            printf("[%d] %d\n", state->jobs[i].id, (int)last_pid);
+            fflush(stdout);
+            return;
+        }
+    }
+    printf("[bg] %d\n", (int)last_pid);
+}
+
+static void reap_bg_jobs(struct shell_state *state, int announce) {
+    while (1) {
+        int status = 0;
+        pid_t reaped = waitpid(-1, &status, WNOHANG);
+        if (reaped <= 0) {
+            break;
+        }
+        for (size_t i = 0; i < MAX_JOBS; i++) {
+            if (state->jobs[i].running && state->jobs[i].last_pid == reaped) {
+                state->jobs[i].running = 0;
+                if (announce) {
+                    printf("[%d] Done  %s\n", state->jobs[i].id,
+                           state->jobs[i].cmd ? state->jobs[i].cmd : "");
+                }
+                free(state->jobs[i].cmd);
+                state->jobs[i].cmd = NULL;
+                break;
+            }
+        }
+    }
+}
+
+static void free_bg_jobs(struct shell_state *state) {
+    for (size_t i = 0; i < MAX_JOBS; i++) {
+        free(state->jobs[i].cmd);
+        state->jobs[i].cmd = NULL;
+        state->jobs[i].running = 0;
+    }
+}
 
 static void history_add(struct shell_state *state, const char *line) {
     if (!line) {
@@ -79,6 +172,8 @@ static void cmd_help(void) {
     printf("  cd [dir]      - Change working directory\n");
     printf("  pwd           - Print working directory\n");
     printf("  history       - Show command history\n");
+    printf("  jobs          - List running background jobs\n");
+    printf("  fg [id]       - Bring a background job to foreground\n");
     printf("  export [K=V]  - Set or display environment variables\n");
     printf("  unset <VAR>   - Remove environment variables\n");
     printf("  env           - Print current environment variables\n");
@@ -339,11 +434,81 @@ static int cmd_exit(struct shell_state *state, size_t argc, char *const argv[]) 
     return (int)(code & 0xff);
 }
 
+static int cmd_jobs(struct shell_state *state) {
+    reap_bg_jobs(state, 0);
+    for (size_t i = 0; i < MAX_JOBS; i++) {
+        if (state->jobs[i].running) {
+            printf("[%d] Running (%d)  %s\n", state->jobs[i].id,
+                   (int)state->jobs[i].last_pid,
+                   state->jobs[i].cmd ? state->jobs[i].cmd : "");
+        }
+    }
+    return 0;
+}
+
+static int cmd_fg(struct shell_state *state, size_t argc, char *const argv[]) {
+    int target_id = -1;
+    if (argc > 1) {
+        target_id = atoi(argv[1]);
+    }
+
+    ssize_t idx = -1;
+    for (size_t i = 0; i < MAX_JOBS; i++) {
+        if (state->jobs[i].running) {
+            if (target_id < 0 || state->jobs[i].id == target_id) {
+                idx = (ssize_t)i;
+                if (target_id >= 0) {
+                    break;
+                }
+            }
+        }
+    }
+    if (idx < 0) {
+        fprintf(stderr, "[ERR] fg: no current job\n");
+        return 1;
+    }
+
+    pid_t pgid = state->jobs[idx].pgid;
+    pid_t pid = state->jobs[idx].last_pid;
+    int interactive = isatty(STDIN_FILENO);
+    pid_t shell_pgid = interactive ? getpgrp() : 0;
+
+    if (interactive) {
+        tcsetpgrp(STDIN_FILENO, pgid);
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            status = -1;
+            break;
+        }
+    }
+    if (interactive) {
+        tcsetpgrp(STDIN_FILENO, shell_pgid);
+    }
+
+    state->jobs[idx].running = 0;
+    free(state->jobs[idx].cmd);
+    state->jobs[idx].cmd = NULL;
+
+    if (status == -1) {
+        return 1;
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return 1;
+}
+
 static int is_builtin_cmd(const char *name) {
     static const char *const builtins[] = {
         "help", "clear", "mem", "uptime", "ls", "cat",
-        "cd", "pwd", "history", "env", "export", "unset",
-        "reboot", "poweroff", "exit",
+        "cd", "pwd", "history", "jobs", "fg",
+        "env", "export", "unset", "reboot", "poweroff", "exit",
     };
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
         if (strcmp(name, builtins[i]) == 0) {
@@ -388,6 +553,12 @@ static int run_builtin_cmd(const struct sh_cmd *cmd, void *userdata) {
     }
     if (strcmp(name, "history") == 0) {
         return cmd_history(state, cmd->argc, cmd->argv);
+    }
+    if (strcmp(name, "jobs") == 0) {
+        return cmd_jobs(state);
+    }
+    if (strcmp(name, "fg") == 0) {
+        return cmd_fg(state, cmd->argc, cmd->argv);
     }
     if (strcmp(name, "env") == 0) {
         return cmd_env();
@@ -442,8 +613,15 @@ static void eval_line(struct shell_state *state, const char *line) {
                 break;
             }
             if (pl.count > 0) {
+                int bg = (list.items[i].sep == SH_SEP_BG);
+                pid_t pgid = 0;
+                pid_t last_pid = 0;
                 state->last_status =
-                    sh_exec_pipeline(&pl, is_builtin_cmd, run_builtin_cmd, state);
+                    sh_exec_pipeline_ex(&pl, bg, &pgid, &last_pid,
+                                        is_builtin_cmd, run_builtin_cmd, state);
+                if (bg && last_pid > 0) {
+                    add_bg_job(state, pgid, last_pid, list.items[i].cmd_text);
+                }
             }
             sh_free_pipeline(&pl);
         }
@@ -466,14 +644,24 @@ int main(void) {
     size_t input_cap = 0;
     struct shell_state state = {0};
 
+    setup_shell_signals();
+
     printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
 
     while (!state.should_exit) {
+        reap_bg_jobs(&state, 1);
         printf("winlinux> ");
         fflush(stdout);
 
+        sigint_flag = 0;
         ssize_t nread = getline(&input, &input_cap, stdin);
         if (nread < 0) {
+            if (errno == EINTR && sigint_flag) {
+                sigint_flag = 0;
+                clearerr(stdin);
+                putchar('\n');
+                continue;
+            }
             break;
         }
 
@@ -481,6 +669,7 @@ int main(void) {
         eval_line(&state, input);
     }
 
+    free_bg_jobs(&state);
     history_free(&state);
     free(input);
     if (state.power_sig != 0) {

@@ -127,7 +127,7 @@ Goal: a usable command line that runs real programs.
 - [x] **3.6** Pipes (`|`) and redirection (`>`, `>>`, `<`, `2>`).
   *Done when:* `cat /proc/meminfo | grep Mem > /tmp/m` works and the boot test checks it.
 - [x] **3.7** Built-ins: `cd`, `pwd`, `exit [code]`, `history`; sequencing with `;`, `&&`, `||`.
-- [ ] **3.8** Job control basics: `Ctrl+C` interrupts the foreground program without killing the shell; background jobs with `&`.
+- [x] **3.8** Job control basics: `Ctrl+C` interrupts the foreground program without killing the shell; background jobs with `&`.
 - [ ] **3.9** Line editing: arrow keys, history navigation, `Tab` completion of commands and paths.
 - [ ] **3.10** Script execution: run a file of commands (`sh script.sh`) and `#!` scripts.
 - [ ] **3.11** Core utilities (own or chosen per 3.2): `ls`, `cat`, `echo`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `touch`, `ln`, `chmod`, `head`, `tail`, `grep`, `wc`, `ps`, `kill`, `free`, `df`, `du`, `mount`, `umount`, `dmesg`, `uname`, `date`, `sleep`, `clear`.

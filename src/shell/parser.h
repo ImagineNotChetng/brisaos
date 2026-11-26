@@ -33,7 +33,8 @@ enum sh_sep {
     SH_SEP_END = 0,
     SH_SEP_SEMI,
     SH_SEP_AND,
-    SH_SEP_OR
+    SH_SEP_OR,
+    SH_SEP_BG
 };
 
 struct sh_list_item {
@@ -47,7 +48,7 @@ struct sh_list {
 };
 
 /*
- * Splits a shell command line on unquoted ';', '&&', and '||' operators,
+ * Splits a shell command line on unquoted ';', '&', '&&', and '||' operators,
  * respecting quotes, backslash escapes, and '#' comments.
  * Returns 0 on success (caller frees with sh_free_list), or -1 on syntax error.
  */

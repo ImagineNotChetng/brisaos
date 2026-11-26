@@ -4,6 +4,7 @@
 #include "parser.h"
 
 #include <stddef.h>
+#include <sys/types.h>
 
 typedef int (*sh_builtin_check_fn)(const char *name);
 typedef int (*sh_builtin_run_fn)(const struct sh_cmd *cmd, void *userdata);
@@ -30,5 +31,14 @@ int sh_exec_external(char *const argv[]);
  */
 int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builtin,
                      sh_builtin_run_fn run_builtin, void *userdata);
+
+/*
+ * Extended pipeline execution supporting foreground/background job control.
+ * When background != 0, places children in a new process group, returns
+ * immediately without waiting, and writes pgid and last_pid if non-NULL.
+ */
+int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, pid_t *out_pgid,
+                        pid_t *out_last_pid, sh_builtin_check_fn is_builtin,
+                        sh_builtin_run_fn run_builtin, void *userdata);
 
 #endif

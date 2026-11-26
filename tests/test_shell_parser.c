@@ -209,9 +209,16 @@ static void test_list_splitting(void) {
     sh_free_list(&list);
 
     assert(sh_split_list("; echo a", &list, err, sizeof(err)) == -1);
+    assert(sh_split_list("& echo a", &list, err, sizeof(err)) == -1);
     assert(sh_split_list("echo a &&", &list, err, sizeof(err)) == -1);
     assert(sh_split_list("echo a || ", &list, err, sizeof(err)) == -1);
     assert(sh_split_list("echo a ;; echo b", &list, err, sizeof(err)) == -1);
+
+    assert(sh_split_list("sleep 1 & echo next &", &list, err, sizeof(err)) == 0);
+    assert(list.count == 2);
+    assert(list.items[0].sep == SH_SEP_BG);
+    assert(list.items[1].sep == SH_SEP_BG);
+    sh_free_list(&list);
 }
 
 int main(void) {

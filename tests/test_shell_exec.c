@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int tests_run = 0;
@@ -144,11 +145,29 @@ static void test_pipes_and_redirections(void) {
     rmdir(tmpdir);
 }
 
+static void test_background_exec(void) {
+    struct sh_pipeline pl;
+    char err[128];
+    assert(sh_parse_pipeline("sleep 0.1", &pl, NULL, err, sizeof(err)) == 0);
+
+    pid_t pgid = 0;
+    pid_t last_pid = 0;
+    assert(sh_exec_pipeline_ex(&pl, 1, &pgid, &last_pid, NULL, NULL, NULL) == 0);
+    assert(pgid > 0);
+    assert(last_pid == pgid);
+
+    int status = 0;
+    assert(waitpid(last_pid, &status, 0) == last_pid);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    sh_free_pipeline(&pl);
+}
+
 int main(void) {
     RUN_TEST(test_resolve_path);
     RUN_TEST(test_exec_external_status);
     RUN_TEST(test_last_status_expansion);
     RUN_TEST(test_pipes_and_redirections);
+    RUN_TEST(test_background_exec);
 
     printf("All %d shell exec unit tests passed.\n", tests_run);
     return 0;

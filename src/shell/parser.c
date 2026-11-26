@@ -723,6 +723,9 @@ int sh_split_list(const char *line, struct sh_list *out, char *errbuf, size_t er
         } else if (c == '&' && p[1] == '&') {
             sep = SH_SEP_AND;
             adv = 2;
+        } else if (c == '&') {
+            sep = SH_SEP_BG;
+            adv = 1;
         } else if (c == '|' && p[1] == '|') {
             sep = SH_SEP_OR;
             adv = 2;
@@ -730,10 +733,17 @@ int sh_split_list(const char *line, struct sh_list *out, char *errbuf, size_t er
 
         if (adv > 0) {
             if (!has_non_ws(seg_start, p)) {
-                set_err(errbuf, errbuf_sz,
-                        sep == SH_SEP_SEMI ? "unexpected ';'"
-                                           : (sep == SH_SEP_AND ? "unexpected '&&'"
-                                                                : "unexpected '||'"));
+                const char *msg = "unexpected operator";
+                if (sep == SH_SEP_SEMI) {
+                    msg = "unexpected ';'";
+                } else if (sep == SH_SEP_AND) {
+                    msg = "unexpected '&&'";
+                } else if (sep == SH_SEP_BG) {
+                    msg = "unexpected '&'";
+                } else if (sep == SH_SEP_OR) {
+                    msg = "unexpected '||'";
+                }
+                set_err(errbuf, errbuf_sz, msg);
                 goto fail;
             }
             if (list_push_item(out, &cap, seg_start, (size_t)(p - seg_start), sep) < 0) {

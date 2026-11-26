@@ -1,7 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "exec.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -196,22 +199,25 @@ static int run_single_builtin(const struct sh_cmd *cmd, sh_builtin_run_fn run_bu
     return rc;
 }
 
-int sh_exec_external(char *const argv[]) {
-    if (!argv || !argv[0]) {
-        return 127;
-    }
-    struct sh_cmd cmd = {0};
-    cmd.argv = (char **)argv;
-    while (argv[cmd.argc] != NULL) {
-        cmd.argc++;
-    }
-    struct sh_pipeline pl = { .cmds = &cmd, .count = 1 };
-    return sh_exec_pipeline(&pl, NULL, NULL, NULL);
+static void reset_job_signals(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
+    sigaction(SIGTSTP, &sa, NULL);
+    sigaction(SIGTTIN, &sa, NULL);
+    sigaction(SIGTTOU, &sa, NULL);
 }
 
-_Noreturn static void exec_pipeline_child(const struct sh_cmd *cmd, int in_fd, int out_fd,
-                                         int close_fd, sh_builtin_check_fn is_builtin,
-                                         sh_builtin_run_fn run_builtin, void *userdata) {
+_Noreturn static void exec_pipeline_child(const struct sh_cmd *cmd, pid_t pgid, int in_fd,
+                                          int out_fd, int close_fd,
+                                          sh_builtin_check_fn is_builtin,
+                                          sh_builtin_run_fn run_builtin, void *userdata) {
+    reset_job_signals();
+    setpgid(0, pgid);
+
     if (close_fd >= 0) {
         close(close_fd);
     }
@@ -251,13 +257,32 @@ _Noreturn static void exec_pipeline_child(const struct sh_cmd *cmd, int in_fd, i
     _exit((errno == EACCES || errno == EISDIR || errno == ENOEXEC) ? 126 : 127);
 }
 
+int sh_exec_external(char *const argv[]) {
+    if (!argv || !argv[0]) {
+        return 127;
+    }
+    struct sh_cmd cmd = {0};
+    cmd.argv = (char **)argv;
+    while (argv[cmd.argc] != NULL) {
+        cmd.argc++;
+    }
+    struct sh_pipeline pl = { .cmds = &cmd, .count = 1 };
+    return sh_exec_pipeline(&pl, NULL, NULL, NULL);
+}
+
 int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builtin,
                      sh_builtin_run_fn run_builtin, void *userdata) {
+    return sh_exec_pipeline_ex(pl, 0, NULL, NULL, is_builtin, run_builtin, userdata);
+}
+
+int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, pid_t *out_pgid,
+                        pid_t *out_last_pid, sh_builtin_check_fn is_builtin,
+                        sh_builtin_run_fn run_builtin, void *userdata) {
     if (!pl || pl->count == 0) {
         return 0;
     }
 
-    if (pl->count == 1 && is_builtin && run_builtin && pl->cmds[0].argc > 0 &&
+    if (!background && pl->count == 1 && is_builtin && run_builtin && pl->cmds[0].argc > 0 &&
         is_builtin(pl->cmds[0].argv[0])) {
         return run_single_builtin(&pl->cmds[0], run_builtin, userdata);
     }
@@ -267,6 +292,9 @@ int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builti
         return 1;
     }
 
+    int interactive = isatty(STDIN_FILENO);
+    pid_t shell_pgid = interactive ? getpgrp() : 0;
+    pid_t pgid = 0;
     int prev_read = -1;
     size_t spawned = 0;
     int setup_err = 0;
@@ -299,8 +327,16 @@ int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builti
         }
 
         if (pid == 0) {
-            exec_pipeline_child(cmd, prev_read, pipefd[1], pipefd[0],
+            exec_pipeline_child(cmd, pgid, prev_read, pipefd[1], pipefd[0],
                                 is_builtin, run_builtin, userdata);
+        }
+
+        if (pgid == 0) {
+            pgid = pid;
+        }
+        setpgid(pid, pgid);
+        if (!background && interactive && i == 0) {
+            tcsetpgrp(STDIN_FILENO, pgid);
         }
 
         pids[spawned++] = pid;
@@ -319,7 +355,19 @@ int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builti
         close(prev_read);
     }
 
+    if (background && !setup_err && spawned > 0) {
+        if (out_pgid) {
+            *out_pgid = pgid;
+        }
+        if (out_last_pid) {
+            *out_last_pid = pids[spawned - 1];
+        }
+        free(pids);
+        return 0;
+    }
+
     int last_rc = setup_err ? 1 : 0;
+    int killed_by_sigint = 0;
     for (size_t i = 0; i < spawned; i++) {
         int status = 0;
         while (waitpid(pids[i], &status, 0) < 0) {
@@ -330,7 +378,18 @@ int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builti
         }
         if (!setup_err && i == spawned - 1) {
             last_rc = (status == -1) ? 1 : wait_status_to_code(status);
+            if (status != -1 && WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+                killed_by_sigint = 1;
+            }
         }
+    }
+
+    if (interactive) {
+        tcsetpgrp(STDIN_FILENO, shell_pgid);
+    }
+    if (killed_by_sigint) {
+        putchar('\n');
+        fflush(stdout);
     }
 
     free(pids);
