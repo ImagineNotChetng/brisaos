@@ -31,7 +31,7 @@ WinLinux 1.0 is released when all of the following are true:
 | `v0.2` | 1. Developer & agent infrastructure | One-command build, automated boot test, CI ✅ |
 | `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly ✅ |
 | `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities ✅ |
-| `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root |
+| `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root ✅ |
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles |
 | `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM |
 | `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS |
@@ -137,7 +137,7 @@ Goal: a usable command line that runs real programs.
 
 ---
 
-## Phase 4: Persistent storage & root filesystem → `v0.5`
+## Phase 4: Persistent storage & root filesystem → `v0.5` ✅
 
 Goal: the system lives on a disk, not only in RAM.
 
@@ -150,7 +150,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **4.5** `/etc/fstab` (or equivalent) for additional mounts.
 - [x] **4.6** Persistent logs: kernel and init logs saved to `/var/log` across reboots, with rotation.
 - [x] **4.7** Swap or zram (decide; zram fits the low-RAM goal).
-- [ ] **4.8** Boot test runs against the disk image too.
+- [x] **4.8** Boot test runs against the disk image too.
   *Done when:* a file written before `poweroff` exists after the next boot.
 
 ---

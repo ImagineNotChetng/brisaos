@@ -58,5 +58,12 @@ When booted with `root=LABEL=...`, `root=UUID=...`, or `root=/dev/...` on the ke
 
 [`etc/fstab`](../etc/fstab) defines additional filesystems mounted by [`init/fstab.c`](../init/fstab.c) during boot (`devpts` on `/dev/pts`, `tmpfs` on `/dev/shm`, `/tmp`, `/run`, `/var/tmp`, and `/dev/vda1` on `/boot/efi` with `nofail` so RAM-only boots skip the missing disk ESP cleanly). Standard mount options (`ro`, `rw`, `nosuid`, `nodev`, `noexec`, `relatime`, `sync`, `nofail`, `defaults`) and filesystem-specific options (`mode=...`) are supported.
 
+## Verification
+
+* `make disk` builds `build/winlinux.img` from `rootfs/`.
+* `make run-disk` / `make run-disk-serial` boot `build/winlinux.img` in QEMU (`root=LABEL=winlinux-root rw`).
+* `make test` runs [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) (booting a copy of `build/winlinux.img` twice to verify `e2fsck`, ext4 `/`, `/etc/fstab` mounts, `/var/log` accumulation, `/dev/zram0` swap, and file persistence across `poweroff`) and [`scripts/test-fsck-ro.sh`](../scripts/test-fsck-ro.sh) (verifying read-only fallback on `e2fsck` errors).
+
+
 
 
