@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Usage: run-qemu.sh [window|serial]
-#   window (default): QEMU window; the console is the virtual screen (tty0).
-#   serial:           no window; the console is the serial port (ttyS0), attached
-#                     to this terminal. Exit QEMU with Ctrl+A then X.
+# Usage: run-qemu.sh [window|serial|disk|disk-serial]
+#   window (default): QEMU window; boots initramfs on tty0.
+#   serial:           no window; boots initramfs on serial port (ttyS0).
+#   disk:             QEMU window; boots GPT disk image (build/winlinux.img) on tty0.
+#   disk-serial:      no window; boots GPT disk image on serial port (ttyS0).
 set -e
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 MODE="${1:-window}"
+DISK_ARGS=()
 
 case "$MODE" in
     window)
@@ -18,8 +20,18 @@ case "$MODE" in
         DISPLAY_ARGS=(-nographic)
         CONSOLE="console=ttyS0"
         ;;
+    disk)
+        DISPLAY_ARGS=(-vga virtio)
+        DISK_ARGS=(-drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio")
+        CONSOLE="console=tty0 root=LABEL=winlinux-root rw"
+        ;;
+    disk-serial)
+        DISPLAY_ARGS=(-nographic)
+        DISK_ARGS=(-drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio")
+        CONSOLE="console=ttyS0 root=LABEL=winlinux-root rw"
+        ;;
     *)
-        echo "Usage: $0 [window|serial]" >&2
+        echo "Usage: $0 [window|serial|disk|disk-serial]" >&2
         exit 1
         ;;
 esac
@@ -37,5 +49,6 @@ exec qemu-system-x86_64 \
     -m 512M \
     -kernel "$BUILD_DIR/bzImage" \
     -initrd "$BUILD_DIR/initramfs.cpio.gz" \
+    "${DISK_ARGS[@]}" \
     "${DISPLAY_ARGS[@]}" \
     -append "$CONSOLE"

@@ -44,3 +44,13 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | `p1` | `2048..67583` | `32 MiB` | EFI System Partition (`FAT32`) | `WINLINUXEFI` |
 | `p2` | `67584..260095` | `94 MiB` | Linux filesystem (`ext4`) | `winlinux-root` (`49a8d8e6-7c3b-4d21-9b1f-100000000001`) |
 
+## Booting from Disk (`switch_root`)
+
+When booted with `root=LABEL=...`, `root=UUID=...`, or `root=/dev/...` on the kernel command line (for example via `make run-disk` or `make run-disk-serial`), the early `initramfs` stage in [`init/init.c`](../init/init.c) and [`init/rootdev.c`](../init/rootdev.c):
+
+1. Mounts `/proc`, `/sys`, and `/dev` in the `initramfs`.
+2. Reads `root=` from `/proc/cmdline` and scans `/sys/class/block` ext4 superblocks to locate the matching partition.
+3. Mounts the ext4 root partition at `/newroot`, unmounts `/proc` and `/sys`, moves `/dev` into `/newroot/dev`, frees `initramfs` files, `chroot`s into `/newroot`, and `execv()`s `/sbin/init`.
+4. On shutdown (`poweroff` / `reboot`), `init` unmounts virtual filesystems and remounts `/` read-only (`MS_REMOUNT | MS_RDONLY`) before calling `reboot()`.
+
+

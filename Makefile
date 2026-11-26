@@ -3,11 +3,11 @@ INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
-C_SOURCES    := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
+C_SOURCES    := init/init.c init/service.c init/rootdev.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
-SOURCES      := $(C_SOURCES) init/service.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
+SOURCES      := $(C_SOURCES) init/service.h init/rootdev.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
-.PHONY: all kernel disk run run-serial unit-test test check clean
+.PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
 all: $(INITRAMFS)
 
@@ -32,10 +32,16 @@ run: $(INITRAMFS)
 run-serial: $(INITRAMFS)
 	bash scripts/run-qemu.sh serial
 
+run-disk: $(DISK_IMG)
+	bash scripts/run-qemu.sh disk
+
+run-disk-serial: $(DISK_IMG)
+	bash scripts/run-qemu.sh disk-serial
+
 # Host unit tests for init and shell logic that do not require PID 1.
 unit-test: $(INITRAMFS)
 	mkdir -p $(BUILD_DIR)
-	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
+	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c init/rootdev.c -o $(BUILD_DIR)/test_init_logic
 	./$(BUILD_DIR)/test_init_logic
 	musl-gcc -static -Wall -Wextra -Werror -O2 -Isrc/shell tests/test_shell_parser.c src/shell/parser.c -o $(BUILD_DIR)/test_shell_parser
 	./$(BUILD_DIR)/test_shell_parser
@@ -47,8 +53,9 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_utils
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
-test: unit-test
+test: unit-test $(DISK_IMG)
 	bash scripts/boot-test.sh
+	bash scripts/test-disk-boot.sh
 	bash scripts/test-orphan-reap.sh
 	bash scripts/test-signals.sh
 	bash scripts/test-shutdown.sh

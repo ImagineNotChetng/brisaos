@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
 
+#include "rootdev.h"
 #include "service.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -14,6 +16,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -558,8 +561,155 @@ static void supervise_services(void) {
     }
 }
 
+/* Returns 1 if PID 1 is currently running on the in-memory initramfs root. */
+static int is_initramfs_root(void) {
+    struct stat st;
+    if (stat("/", &st) < 0) {
+        return 0;
+    }
+    return major(st.st_dev) == 0;
+}
+
+/* Recursively deletes initramfs files before switch_root without crossing mounts. */
+static void cleanup_initramfs_dir(const char *dir_path, dev_t root_dev, int depth) {
+    if (depth >= 16) {
+        return;
+    }
+
+    DIR *d = opendir(dir_path);
+    if (!d) {
+        return;
+    }
+
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+
+        char child[512];
+        int n;
+        if (strcmp(dir_path, "/") == 0) {
+            n = snprintf(child, sizeof(child), "/%s", ent->d_name);
+        } else {
+            n = snprintf(child, sizeof(child), "%s/%s", dir_path, ent->d_name);
+        }
+        if (n <= 0 || (size_t)n >= sizeof(child)) {
+            continue;
+        }
+        if (strcmp(child, "/newroot") == 0) {
+            continue;
+        }
+
+        struct stat st;
+        if (lstat(child, &st) < 0 || st.st_dev != root_dev) {
+            continue;
+        }
+
+        if (S_ISDIR(st.st_mode)) {
+            cleanup_initramfs_dir(child, root_dev, depth + 1);
+            rmdir(child);
+        } else {
+            unlink(child);
+        }
+    }
+
+    closedir(d);
+}
+
+/* Reads root=<spec> from /proc/cmdline; returns 1 if present, 0 otherwise. */
+static int read_cmdline_root(char *out, size_t out_sz) {
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (!f) {
+        return 0;
+    }
+    char cmdline[1024];
+    size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
+    fclose(f);
+    cmdline[n] = '\0';
+    return cmdline_get_root(cmdline, out, out_sz) == 1;
+}
+
+/* Mounts the requested disk rootfs and switch_root's PID 1 into it. */
+static void try_switch_root(const char *root_spec) {
+    char dev_path[256];
+    init_log("[INIT] Resolving root=%s...", root_spec);
+    if (resolve_root_device(root_spec, dev_path, sizeof(dev_path), 5000) < 0) {
+        init_log("[ERR] Root device '%s' not found", root_spec);
+        return;
+    }
+
+    ensure_dir("/newroot", 0755);
+    if (mount(dev_path, "/newroot", "ext4", 0, NULL) < 0) {
+        init_log("[ERR] Failed to mount %s on /newroot: %s", dev_path, strerror(errno));
+        return;
+    }
+
+    const char *target_init = NULL;
+    if (access("/newroot/sbin/init", X_OK) == 0) {
+        target_init = "/sbin/init";
+    } else if (access("/newroot/init", X_OK) == 0) {
+        target_init = "/init";
+    } else {
+        init_log("[ERR] No executable /sbin/init or /init found on %s", dev_path);
+        umount("/newroot");
+        return;
+    }
+
+    init_log("[INIT] Switching root to %s (ext4)...", dev_path);
+    fflush(stdout);
+
+    if (kmsg_fd >= 0) {
+        close(kmsg_fd);
+        kmsg_fd = -1;
+    }
+
+    umount("/proc");
+    umount("/sys");
+    if (mount("/dev", "/newroot/dev", NULL, MS_MOVE, NULL) < 0) {
+        umount2("/dev", MNT_DETACH);
+    }
+
+    struct stat root_st;
+    if (stat("/", &root_st) == 0) {
+        cleanup_initramfs_dir("/", root_st.st_dev, 0);
+    }
+
+    if (chdir("/newroot") < 0 ||
+        mount(".", "/", NULL, MS_MOVE, NULL) < 0 ||
+        chroot(".") < 0 ||
+        chdir("/") < 0) {
+        mount_fs("proc", "/proc", "proc", 0, NULL);
+        mount_fs("sysfs", "/sys", "sysfs", 0, NULL);
+        mount_fs("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+        open_kmsg();
+        init_log("[ERR] switch_root failed: %s", strerror(errno));
+        return;
+    }
+
+    char *const new_argv[] = {(char *)target_init, NULL};
+    execv(target_init, new_argv);
+
+    mount_fs("proc", "/proc", "proc", 0, NULL);
+    mount_fs("sysfs", "/sys", "sysfs", 0, NULL);
+    mount_fs("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+    open_kmsg();
+    init_log("[ERR] execv(%s) after switch_root failed: %s", target_init, strerror(errno));
+}
+
 int main(void) {
     setup_signals();
+
+    if (is_initramfs_root()) {
+        mount("proc", "/proc", "proc", 0, NULL);
+        char root_spec[128];
+        if (read_cmdline_root(root_spec, sizeof(root_spec))) {
+            mount("sysfs", "/sys", "sysfs", 0, NULL);
+            mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+            open_kmsg();
+            try_switch_root(root_spec);
+        }
+    }
 
     printf("\n");
     printf("========================================\n");

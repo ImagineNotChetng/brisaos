@@ -1,7 +1,9 @@
+#include "rootdev.h"
 #include "service.h"
 
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,6 +260,48 @@ static void test_restart_policy_and_backoff(void) {
     assert(service_next_wakeup_ms(svcs, 2) == -1);
 }
 
+static void test_cmdline_and_ext4_super(void) {
+    char root[128];
+
+    assert(cmdline_get_root("console=ttyS0 quiet", root, sizeof(root)) == 0);
+    assert(cmdline_get_root("console=ttyS0 root=LABEL=winlinux-root rw", root, sizeof(root)) == 1);
+    assert(strcmp(root, "LABEL=winlinux-root") == 0);
+    assert(cmdline_get_root("root=UUID=49a8d8e6-7c3b-4d21-9b1f-100000000001", root, sizeof(root)) == 1);
+    assert(strcmp(root, "UUID=49a8d8e6-7c3b-4d21-9b1f-100000000001") == 0);
+    assert(cmdline_get_root("root=LABEL=too_long", root, 8) == -1);
+
+    char tmpfile[] = "/tmp/winlinux_ext4_XXXXXX";
+    int fd = mkstemp(tmpfile);
+    assert(fd >= 0);
+
+    unsigned char img[2048];
+    memset(img, 0, sizeof(img));
+    img[1024 + 0x38] = 0x53;
+    img[1024 + 0x39] = 0xEF;
+    const unsigned char raw_uuid[16] = {
+        0x49, 0xa8, 0xd8, 0xe6, 0x7c, 0x3b, 0x4d, 0x21,
+        0x9b, 0x1f, 0x10, 0x00, 0x00, 0x00, 0x00, 0x01
+    };
+    memcpy(img + 1024 + 0x68, raw_uuid, 16);
+    memcpy(img + 1024 + 0x78, "winlinux-root", 13);
+    assert(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img));
+
+    char uuid[37];
+    char label[17];
+    assert(ext4_read_super_ids(fd, uuid, label) == 0);
+    assert(strcmp(uuid, "49a8d8e6-7c3b-4d21-9b1f-100000000001") == 0);
+    assert(strcmp(label, "winlinux-root") == 0);
+
+    /* Corrupt magic should be rejected. */
+    img[1024 + 0x38] = 0x00;
+    assert(lseek(fd, 0, SEEK_SET) == 0);
+    assert(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img));
+    assert(ext4_read_super_ids(fd, uuid, label) == -1);
+
+    close(fd);
+    unlink(tmpfile);
+}
+
 int main(void) {
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
@@ -265,6 +309,7 @@ int main(void) {
     RUN_TEST(test_split_args);
     RUN_TEST(test_dependencies_and_cycles);
     RUN_TEST(test_restart_policy_and_backoff);
+    RUN_TEST(test_cmdline_and_ext4_super);
 
     printf("All %d init unit tests passed.\n", tests_run);
     return 0;

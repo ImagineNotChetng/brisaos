@@ -15,7 +15,8 @@ mkdir -p "$BUILD_DIR"
 
 echo "[1/4] Compiling init..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
-    "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" -o "$BUILD_DIR/init"
+    "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" "$PROJECT_ROOT/init/rootdev.c" \
+    -o "$BUILD_DIR/init"
 
 echo "[2/4] Compiling shell and ${#UTILS[@]} core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
