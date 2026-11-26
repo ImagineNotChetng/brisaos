@@ -1,19 +1,35 @@
+#define _GNU_SOURCE
+
+#include "service.h"
+
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t sigchld_received = 0;
 static volatile sig_atomic_t pending_shutdown_sig = 0;
 static int kmsg_fd = -1;
+
+static const int ignored_signals[] = {
+    SIGHUP,
+    SIGPIPE,
+    SIGQUIT,
+    SIGTSTP,
+    SIGTTIN,
+    SIGTTOU,
+};
 
 /* Opens /dev/kmsg for writing kernel-ring-buffer log records. */
 static void open_kmsg(void) {
@@ -54,14 +70,14 @@ static void init_log(const char *fmt, ...) {
     }
 }
 
-static const int ignored_signals[] = {
-    SIGHUP,
-    SIGPIPE,
-    SIGQUIT,
-    SIGTSTP,
-    SIGTTIN,
-    SIGTTOU,
-};
+/* Returns monotonic clock time in milliseconds. */
+static long long monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) {
+        return 0;
+    }
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+}
 
 /* Marks that at least one child process changed state. */
 static void handle_sigchld(int sig) {
@@ -85,7 +101,7 @@ static void setup_signals(void) {
     sigemptyset(&sa.sa_mask);
     for (size_t i = 0; i < sizeof(ignored_signals) / sizeof(ignored_signals[0]); i++) {
         if (sigaction(ignored_signals[i], &sa, NULL) < 0) {
-            printf("[ERR] sigaction(ignore %d) failed: %s\n", ignored_signals[i], strerror(errno));
+            init_log("[ERR] sigaction(ignore %d) failed: %s", ignored_signals[i], strerror(errno));
         }
     }
 
@@ -94,7 +110,7 @@ static void setup_signals(void) {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_NOCLDSTOP;
     if (sigaction(SIGCHLD, &sa, NULL) < 0) {
-        printf("[ERR] sigaction(SIGCHLD) failed: %s\n", strerror(errno));
+        init_log("[ERR] sigaction(SIGCHLD) failed: %s", strerror(errno));
     }
 
     memset(&sa, 0, sizeof(sa));
@@ -103,13 +119,13 @@ static void setup_signals(void) {
     const int shutdown_sigs[] = {SIGTERM, SIGUSR1, SIGUSR2, SIGINT};
     for (size_t i = 0; i < sizeof(shutdown_sigs) / sizeof(shutdown_sigs[0]); i++) {
         if (sigaction(shutdown_sigs[i], &sa, NULL) < 0) {
-            printf("[ERR] sigaction(%d) failed: %s\n", shutdown_sigs[i], strerror(errno));
+            init_log("[ERR] sigaction(%d) failed: %s", shutdown_sigs[i], strerror(errno));
         }
     }
 
     /* Route Ctrl+Alt+Del to PID 1 as SIGINT instead of an immediate hard reset. */
     if (reboot(RB_DISABLE_CAD) < 0) {
-        printf("[ERR] reboot(RB_DISABLE_CAD) failed: %s\n", strerror(errno));
+        init_log("[ERR] reboot(RB_DISABLE_CAD) failed: %s", strerror(errno));
     }
 }
 
@@ -121,6 +137,35 @@ static void reset_child_signals(void) {
     sigemptyset(&sa.sa_mask);
     for (size_t i = 0; i < sizeof(ignored_signals) / sizeof(ignored_signals[0]); i++) {
         sigaction(ignored_signals[i], &sa, NULL);
+    }
+}
+
+/* Writes a supervised service PID file into /run/<name>.pid when available. */
+static void write_pid_file(const char *name, pid_t pid) {
+    char path[128];
+    int n = snprintf(path, sizeof(path), "/run/%s.pid", name);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
+        return;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        return;
+    }
+    char buf[32];
+    int blen = snprintf(buf, sizeof(buf), "%d\n", (int)pid);
+    if (blen > 0) {
+        ssize_t written = write(fd, buf, (size_t)blen);
+        (void)written;
+    }
+    close(fd);
+}
+
+/* Removes a supervised service PID file from /run/<name>.pid. */
+static void remove_pid_file(const char *name) {
+    char path[128];
+    int n = snprintf(path, sizeof(path), "/run/%s.pid", name);
+    if (n > 0 && (size_t)n < sizeof(path)) {
+        unlink(path);
     }
 }
 
@@ -162,7 +207,7 @@ static int wait_for_children_exit(int max_ms) {
 static void unmount_filesystems(void) {
     FILE *f = fopen("/proc/mounts", "r");
     if (!f) {
-        printf("[ERR] Could not open /proc/mounts for unmount: %s\n", strerror(errno));
+        init_log("[ERR] Could not open /proc/mounts for unmount: %s", strerror(errno));
         return;
     }
 
@@ -201,8 +246,20 @@ static void unmount_filesystems(void) {
     }
 }
 
+/* Notifies running supervised services before global SIGTERM/SIGKILL. */
+static void stop_services(struct service_runtime *services, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (services[i].state == SVC_RUNNING && services[i].pid > 0) {
+            init_log("[INIT] Stopping service '%s' (PID %d)...", services[i].def.name,
+                     services[i].pid);
+            kill(services[i].pid, SIGTERM);
+            remove_pid_file(services[i].def.name);
+        }
+    }
+}
+
 /* Executes the clean shutdown sequence and poweroff/reboot for a PID 1 signal. */
-static void handle_pending_shutdown(int sig) {
+static void handle_pending_shutdown(int sig, struct service_runtime *services, size_t count) {
     int reboot_cmd = RB_POWER_OFF;
 
     putchar('\n');
@@ -226,6 +283,8 @@ static void handle_pending_shutdown(int sig) {
     default:
         return;
     }
+
+    stop_services(services, count);
 
     init_log("[INIT] Sending SIGTERM to all processes...");
     kill(-1, SIGTERM);
@@ -253,19 +312,84 @@ static void handle_pending_shutdown(int sig) {
     pending_shutdown_sig = 0;
 }
 
-/* Reaps all exited children without blocking; reports whether tracked_pid exited. */
-static int reap_children(pid_t tracked_pid, int *tracked_status) {
-    int tracked_exited = 0;
+/* Launches a single service child process, optionally bound to a tty device. */
+static void start_service(struct service_runtime *svc, const sigset_t *child_mask) {
+    char exec_buf[SVC_EXEC_MAX];
+    char *argv[SVC_ARGS_MAX];
+
+    if (service_split_args(svc->def.exec, exec_buf, sizeof(exec_buf), argv, SVC_ARGS_MAX) < 0) {
+        init_log("[ERR] Invalid exec line for service '%s'", svc->def.name);
+        svc->state = SVC_DONE;
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        init_log("[ERR] fork() failed for service '%s': %s", svc->def.name, strerror(errno));
+        svc->state = SVC_BACKOFF;
+        svc->backoff_ms = service_next_backoff_ms(svc->backoff_ms, 0);
+        svc->next_start_ms = monotonic_ms() + svc->backoff_ms;
+        return;
+    }
+
+    if (pid == 0) {
+        reset_child_signals();
+        sigprocmask(SIG_SETMASK, child_mask, NULL);
+        if (kmsg_fd >= 0) {
+            close(kmsg_fd);
+        }
+
+        if (svc->def.tty[0] != '\0') {
+            setsid();
+            int fd = open(svc->def.tty, O_RDWR);
+            if (fd < 0) {
+                _exit(126);
+            }
+            ioctl(fd, TIOCSCTTY, 1);
+            dup2(fd, STDIN_FILENO);
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            if (fd > STDERR_FILENO) {
+                close(fd);
+            }
+        }
+
+        execv(argv[0], argv);
+        _exit(127);
+    }
+
+    svc->pid = pid;
+    svc->state = SVC_RUNNING;
+    svc->started_at_ms = monotonic_ms();
+    write_pid_file(svc->def.name, pid);
+    init_log("[INIT] Started service '%s' (PID %d)", svc->def.name, pid);
+}
+
+/* Reaps all exited children without blocking and updates matching service states. */
+static void reap_children_supervisor(struct service_runtime *services, size_t count) {
     sigchld_received = 0;
 
     while (1) {
         int status = 0;
         pid_t reaped = waitpid(-1, &status, WNOHANG);
         if (reaped > 0) {
-            if (reaped == tracked_pid) {
-                *tracked_status = status;
-                tracked_exited = 1;
-            } else {
+            int matched = 0;
+            for (size_t i = 0; i < count; i++) {
+                if (services[i].pid == reaped) {
+                    matched = 1;
+                    remove_pid_file(services[i].def.name);
+                    service_on_exit(&services[i], status, monotonic_ms());
+                    if (services[i].state == SVC_BACKOFF) {
+                        init_log("[INIT] Service '%s' (PID %d) exited (status %d), restarting in %dms",
+                                 services[i].def.name, reaped, status, services[i].backoff_ms);
+                    } else {
+                        init_log("[INIT] Service '%s' (PID %d) exited (status %d), stopped",
+                                 services[i].def.name, reaped, status);
+                    }
+                    break;
+                }
+            }
+            if (!matched) {
                 init_log("[INIT] Reaped orphan child PID %d (status %d)", reaped, status);
             }
             continue;
@@ -279,24 +403,22 @@ static int reap_children(pid_t tracked_pid, int *tracked_status) {
         if (errno == ECHILD) {
             break;
         }
-        printf("[ERR] waitpid() failed: %s\n", strerror(errno));
+        init_log("[ERR] waitpid() failed: %s", strerror(errno));
         break;
     }
-
-    return tracked_exited;
 }
 
 /* Creates a directory if it does not already exist. */
 static void ensure_dir(const char *path, mode_t mode) {
     if (mkdir(path, mode) < 0 && errno != EEXIST) {
-        printf("[ERR] Failed to create %s: %s\n", path, strerror(errno));
+        init_log("[ERR] Failed to create %s: %s", path, strerror(errno));
     }
 }
 
 /* Creates a symbolic link if it does not already exist. */
 static void ensure_symlink(const char *target, const char *linkpath) {
     if (symlink(target, linkpath) < 0 && errno != EEXIST) {
-        printf("[ERR] Failed to symlink %s -> %s: %s\n", linkpath, target, strerror(errno));
+        init_log("[ERR] Failed to symlink %s -> %s: %s", linkpath, target, strerror(errno));
     }
 }
 
@@ -345,7 +467,7 @@ static void configure_environment(void) {
 static void print_memory_summary(void) {
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) {
-        printf("[ERR] Could not open /proc/meminfo\n");
+        init_log("[ERR] Could not open /proc/meminfo");
         return;
     }
 
@@ -359,8 +481,24 @@ static void print_memory_summary(void) {
     fclose(f);
 }
 
-/* Spawns /bin/sh as a child process and reaps all exiting children while waiting. */
-static void run_shell(void) {
+/* Loads /etc/services.d unit files (or falls back to /bin/sh) and supervises them forever. */
+static void supervise_services(void) {
+    struct service_runtime services[SVC_MAX_SERVICES];
+    size_t count = 0;
+
+    if (service_load_dir("/etc/services.d", services, SVC_MAX_SERVICES, &count) < 0 || count == 0) {
+        memset(&services[0], 0, sizeof(services[0]));
+        snprintf(services[0].def.name, sizeof(services[0].def.name), "sh");
+        snprintf(services[0].def.exec, sizeof(services[0].def.exec), "/bin/sh");
+        services[0].def.restart = RESTART_ALWAYS;
+        services[0].state = SVC_STOPPED;
+        services[0].pid = -1;
+        count = 1;
+        init_log("[INIT] No /etc/services.d units found; using fallback /bin/sh");
+    } else if (service_has_cycle(services, count)) {
+        init_log("[ERR] Dependency cycle detected in /etc/services.d");
+    }
+
     sigset_t block_mask, old_mask;
     sigemptyset(&block_mask);
     sigaddset(&block_mask, SIGCHLD);
@@ -369,53 +507,55 @@ static void run_shell(void) {
     sigaddset(&block_mask, SIGUSR2);
     sigaddset(&block_mask, SIGINT);
     if (sigprocmask(SIG_BLOCK, &block_mask, &old_mask) < 0) {
-        printf("[ERR] sigprocmask() failed: %s\n", strerror(errno));
-        sleep(1);
-        return;
+        init_log("[ERR] sigprocmask() failed: %s", strerror(errno));
+        while (1) {
+            pause();
+        }
     }
 
-    if (pending_shutdown_sig) {
-        int sig = pending_shutdown_sig;
-        sigprocmask(SIG_SETMASK, &old_mask, NULL);
-        handle_pending_shutdown(sig);
-        return;
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        sigprocmask(SIG_SETMASK, &old_mask, NULL);
-        printf("[ERR] fork() failed: %s\n", strerror(errno));
-        sleep(1);
-        return;
-    }
-
-    if (pid == 0) {
-        reset_child_signals();
-        sigprocmask(SIG_SETMASK, &old_mask, NULL);
-        char *argv[] = {"/bin/sh", NULL};
-        execv("/bin/sh", argv);
-        printf("[ERR] Failed to start /bin/sh: %s\n", strerror(errno));
-        _exit(1);
-    }
-
-    int status = 0;
-    sigchld_received = 1;
     while (1) {
         if (pending_shutdown_sig) {
             int sig = pending_shutdown_sig;
             sigprocmask(SIG_SETMASK, &old_mask, NULL);
-            handle_pending_shutdown(sig);
-            return;
+            handle_pending_shutdown(sig, services, count);
+            sigprocmask(SIG_BLOCK, &block_mask, &old_mask);
+            continue;
         }
-        if (sigchld_received && reap_children(pid, &status)) {
-            break;
-        }
-        sigsuspend(&old_mask);
-    }
-    sigprocmask(SIG_SETMASK, &old_mask, NULL);
 
-    putchar('\n');
-    init_log("[INIT] Shell exited (status %d). Restarting...", status);
+        if (sigchld_received) {
+            reap_children_supervisor(services, count);
+        }
+
+        long long now = monotonic_ms();
+        int progressed = 1;
+        while (progressed) {
+            progressed = 0;
+            for (size_t i = 0; i < count; i++) {
+                if (services[i].state == SVC_STOPPED && service_deps_ready(services, count, i)) {
+                    start_service(&services[i], &old_mask);
+                    progressed = 1;
+                } else if (services[i].state == SVC_BACKOFF && now >= services[i].next_start_ms) {
+                    start_service(&services[i], &old_mask);
+                    progressed = 1;
+                }
+            }
+        }
+
+        long long next_wakeup = service_next_wakeup_ms(services, count);
+        struct timespec ts;
+        struct timespec *ts_ptr = NULL;
+        if (next_wakeup >= 0) {
+            long long delay_ms = next_wakeup - monotonic_ms();
+            if (delay_ms <= 0) {
+                continue;
+            }
+            ts.tv_sec = (time_t)(delay_ms / 1000);
+            ts.tv_nsec = (long)((delay_ms % 1000) * 1000000L);
+            ts_ptr = &ts;
+        }
+
+        ppoll(NULL, 0, ts_ptr, &old_mask);
+    }
 }
 
 int main(void) {
@@ -455,11 +595,8 @@ int main(void) {
     fflush(stdout);
 
     /*
-     * PID 1 must never exit; keep respawning our shell cleanly.
+     * PID 1 must never exit; supervise configured services forever.
      */
-    while (1) {
-        run_shell();
-    }
-
+    supervise_services();
     return 0;
 }

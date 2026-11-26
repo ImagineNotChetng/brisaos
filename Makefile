@@ -1,8 +1,8 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-C_SOURCES := init/init.c src/shell/shell.c
-TEST_SOURCES := tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c
-SOURCES   := $(C_SOURCES) etc/hostname scripts/build-initramfs.sh
+C_SOURCES := init/init.c init/service.c src/shell/shell.c
+TEST_SOURCES := tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c
+SOURCES   := $(C_SOURCES) init/service.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
 .PHONY: all kernel run run-serial test check clean
 
@@ -31,10 +31,11 @@ test: $(INITRAMFS)
 	bash scripts/test-shutdown.sh
 	bash scripts/test-kmsg.sh
 	bash scripts/test-env.sh
+	bash scripts/test-supervisor.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
-	for f in $(C_SOURCES) $(TEST_SOURCES); do gcc -fanalyzer -Wall -Wextra -Werror -O2 -c "$$f" -o /dev/null || exit 1; done
+	for f in $(C_SOURCES) $(TEST_SOURCES); do gcc -fanalyzer -Wall -Wextra -Werror -O2 -Iinit -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

@@ -8,19 +8,21 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 mkdir -p "$BUILD_DIR"
 
 echo "[1/4] Compiling init..."
-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/init/init.c" -o "$BUILD_DIR/init"
+gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
+    "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" -o "$BUILD_DIR/init"
 
 echo "[2/4] Compiling shell..."
 gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/shell/shell.c" -o "$BUILD_DIR/sh"
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR"/{bin,dev,etc,proc,root,run,sys,tmp}
+mkdir -p "$STAGE_DIR"/{bin,dev,etc/services.d,proc,root,run,sys,tmp}
 cp "$BUILD_DIR/init" "$STAGE_DIR/init"
 cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
+cp "$PROJECT_ROOT/etc/services.d/"*.conf "$STAGE_DIR/etc/services.d/"
 chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"
-chmod 0644 "$STAGE_DIR/etc/hostname"
+chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/services.d/"*.conf
 
 echo "[4/4] Packaging initramfs.cpio.gz..."
 (cd "$STAGE_DIR" && find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$BUILD_DIR/initramfs.cpio.gz")
