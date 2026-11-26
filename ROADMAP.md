@@ -89,7 +89,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
 
 - [x] **2.1** Reap all children: handle `SIGCHLD` and call `waitpid(-1, ..., WNOHANG)` in a loop so orphans never become zombies.
   *Done when:* a test program that leaves orphans produces no `Z` state entries in `/proc/*/stat`.
-- [ ] **2.2** Signal handling for PID 1: ignore or handle signals deliberately; `SIGTERM`/`SIGUSR1`/`SIGUSR2` trigger reboot/poweroff paths; `Ctrl+Alt+Del` (`SIGINT` via `reboot(RB_DISABLE_CAD)`) handled.
+- [x] **2.2** Signal handling for PID 1: ignore or handle signals deliberately; `SIGTERM`/`SIGUSR1`/`SIGUSR2` trigger reboot/poweroff paths; `Ctrl+Alt+Del` (`SIGINT` via `reboot(RB_DISABLE_CAD)`) handled.
   *Done when:* each signal produces the documented action in the boot test.
 - [ ] **2.3** Clean shutdown sequence: send `SIGTERM` to all processes, wait, `SIGKILL` the rest, `sync`, unmount filesystems (reverse order), then `reboot()`. Move `reboot`/`poweroff` from the shell to ask init to do this.
   *Done when:* poweroff after writing to a disk (Phase 4) loses no data and filesystems are unmounted cleanly.
