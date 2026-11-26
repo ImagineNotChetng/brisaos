@@ -16,6 +16,8 @@ This document describes how WinLinux discovers hardware and exposes it to user s
    * **`add`** with a `DEVNAME`: creates `/dev/<DEVNAME>` with `mknod()` if `devtmpfs` has not already done it (parent directories included), applies the first matching rule (owner, mode, symlink) and, for block devices, creates `/dev/disk/by-label/<LABEL>` and `/dev/disk/by-uuid/<UUID>` links. Prints `[OK] devd: Added /dev/<name>` for real (non-coldplug) events.
    * **`remove`**: deletes the rule symlink and the `/dev/disk/by-*` links that point to the device, removes the node if it is still there, and prints `[OK] devd: Removed /dev/<name>`.
 
+For block devices, `add` also identifies the filesystem and, for removable drives, mounts it (see [USB Storage](#usb-storage-automount)); `remove` unmounts it first.
+
 The kernel's `devtmpfs` (mounted on `/dev` by `init`) already creates and removes most nodes by itself; `devd` adds what `devtmpfs` cannot: permissions, symlinks, filesystem links and (see below) actions such as module loading and automounting.
 
 ### Filesystem identification
@@ -68,6 +70,19 @@ Options: `-q` (no "not found" message), `-v` (print each loaded module), `-n` (d
 ### Autoloading
 
 For every `add` uevent that carries `MODALIAS` and whose device has no driver yet (`/sys<DEVPATH>/driver` missing), `devd` runs `/sbin/modprobe -q -- <MODALIAS>` and waits for it. Because coldplug replays all devices, this also loads drivers for hardware present at boot: in QEMU, `e1000` is loaded for the default network card. When a USB disk is hot-plugged, its USB interface's alias loads `usb_storage`, which then makes the kernel create `/dev/sda`.
+
+---
+
+## USB Storage (Automount)
+
+When a block device appears (hot-plugged, or already present at boot and replayed by coldplug) and holds an ext2/3/4 or FAT filesystem, `devd` mounts it if it is **removable**: its `DEVPATH` is below a USB controller (`/usb` in the path), or the disk's sysfs `removable` attribute is `1`. Internal disks (VirtIO, SATA, NVMe) are never automounted; they belong in `/etc/fstab`.
+
+* **Mount point:** `/media/<LABEL>` (label sanitised as for `/dev/disk/by-label`), or `/media/<device>` (e.g. `/media/sdb1`) when the filesystem has no label or another drive with the same label is already mounted there. `devd` creates the directory.
+* **Options:** `nosuid,nodev` (programs on a stick cannot gain privileges or expose device nodes); FAT is mounted with `utf8` so non-ASCII file names work.
+* **Log:** `[OK] devd: Mounted /dev/sda on /media/WLUSB (ext4)`.
+* **Removal:** on the `remove` event, every `/media/...` mount of that device is detached (`umount2(MNT_DETACH)`, since the device is already gone), its directory is removed and `[OK] devd: Unmounted /media/WLUSB` is printed. On `poweroff`, `init` unmounts `/media` mounts like any other.
+
+Both whole-disk filesystems (a "superfloppy" stick) and partitioned sticks work: each partition is a separate block device with its own `add` event. There is no filesystem check before mounting a removable drive yet, and NTFS/exFAT are not supported by the kernel configuration.
 
 ---
 
@@ -165,10 +180,10 @@ Programs that talk to kernel interfaces (`devd`'s netlink socket, and later inpu
 * [`tests/test_devd.c`](../tests/test_devd.c) (`make unit-test`): uevent parsing (including synthetic and `libudev` messages), rule parsing and matching, and ext4/FAT probing on synthetic images.
 * [`tests/test_input.c`](../tests/test_input.c) (`make unit-test`): classification of synthetic keyboards, mice, absolute pointers, touchpads, touchscreens, pen tablets, gamepads and a power button (QEMU cannot emulate a touchpad, so this is where touchpads are tested).
 * [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `modprobe -n -d` on a fake module tree: name and alias resolution, dependency order, built-in and missing modules.
-* [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`), that `e1000` was autoloaded at boot and that `lsinput` lists the PS/2 keyboard and mouse; it hot-adds and removes a USB mouse (listed as `mouse`), then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded and `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear, then `device_del`s it and checks that both are gone.
+* [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`), that `e1000` was autoloaded at boot and that `lsinput` lists the PS/2 keyboard and mouse; it hot-adds and removes a USB mouse (listed as `mouse`), then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded, `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear and the ext4 filesystem is mounted on `/media/WLUSB` (`nosuid,nodev`, file readable); it adds a second, MBR-partitioned FAT32 stick and writes a file to `/media/WLFAT`; then `device_del`s both and checks that the mounts, mount points, nodes and links are gone.
 * [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `loadkeys -t` parses the three layouts (48 keys each, `ñ`, `€`, dead keys, AltGr symbols) and rejects a malformed file.
 * [`scripts/test-keymap.sh`](../scripts/test-keymap.sh) (`make test`): checks the boot-time `us` layout, loads `es`, `latam` and `us` and reads the kernel table back with `loadkeys -d`, and types real key presses into `tty1` with the QEMU monitor's `sendkey`: with `es`, `echo ñé > /tmp/k` (including a dead acute accent) writes `ñé`; with `latam`, `AltGr+Q` types `@`.
 * [`tests/test_init_logic.c`](../tests/test_init_logic.c) (`make unit-test`): `rtc_to_epoch()` conversion, leap days and rejected out-of-range readings.
 * [`scripts/test-time.sh`](../scripts/test-time.sh) (`make test`): boots with QEMU's RTC at `2031-06-15T10:00:00` UTC and checks the `init` log line, `date -u`, the default `UTC` zone, and local time after pointing `/etc/localtime` at `Europe/Madrid` (`12:CEST`) and `America/Argentina/Buenos_Aires` (`07`, `-0300`).
 * [`scripts/boot-test.sh`](../scripts/boot-test.sh): `lsmod` shows `e1000`, `modprobe 8139too` loads a module by hand, and an unknown module is reported.
-* [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/winlinux-root` after booting from disk.
+* [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/winlinux-root` after booting from disk, and on the second boot a FAT stick attached before power-on is automounted on `/media/BOOTUSB`.

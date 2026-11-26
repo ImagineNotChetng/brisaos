@@ -10,6 +10,7 @@
 #include <linux/netlink.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -18,6 +19,7 @@
 
 #define RULES_PATH "/etc/devd.rules"
 #define MODPROBE_PATH "/sbin/modprobe"
+#define MEDIA_DIR "/media"
 #define DISK_ID_DIRS_COUNT 2
 
 static const char *const disk_id_dirs[DISK_ID_DIRS_COUNT] = {
@@ -113,26 +115,26 @@ static void apply_rule(const char *devname, const char *path) {
     }
 }
 
-/* Adds /dev/disk/by-label and by-uuid links for a block device holding a known filesystem. */
-static void link_disk_ids(const char *devname, const char *path) {
+/* Identifies the filesystem on a block device node. Returns 0 if one was found. */
+static int probe_block(const char *path, struct blk_info *info) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        return;
+        return -1;
     }
-    struct blk_info info;
-    int found = blkprobe_fd(fd, &info);
+    int found = blkprobe_fd(fd, info);
     close(fd);
-    if (found < 0) {
-        return;
-    }
+    return found;
+}
 
+/* Adds /dev/disk/by-label and by-uuid links for a block device holding a known filesystem. */
+static void link_disk_ids(const char *devname, const struct blk_info *info) {
     char target[160], linkpath[192], name[64];
     snprintf(target, sizeof(target), "../../%s", devname);
-    if (blkprobe_safe_name(info.label, name, sizeof(name)) > 0) {
+    if (blkprobe_safe_name(info->label, name, sizeof(name)) > 0) {
         snprintf(linkpath, sizeof(linkpath), "%s/%s", disk_id_dirs[0], name);
         make_symlink(target, linkpath);
     }
-    if (blkprobe_safe_name(info.uuid, name, sizeof(name)) > 0) {
+    if (blkprobe_safe_name(info->uuid, name, sizeof(name)) > 0) {
         snprintf(linkpath, sizeof(linkpath), "%s/%s", disk_id_dirs[1], name);
         make_symlink(target, linkpath);
     }
@@ -157,6 +159,83 @@ static void unlink_disk_ids(const char *devname) {
     }
 }
 
+/* Returns 1 if a block device sits on a USB bus or its disk is marked removable. */
+static int is_removable(const struct uevent *ev) {
+    if (strstr(ev->devpath, "/usb") != NULL) {
+        return 1;
+    }
+    char attr[320];
+    int partition = strcmp(ev->devtype, "partition") == 0;
+    snprintf(attr, sizeof(attr), "/sys%s/%sremovable", ev->devpath, partition ? "../" : "");
+    FILE *f = fopen(attr, "r");
+    if (!f) {
+        return 0;
+    }
+    int c = fgetc(f);
+    fclose(f);
+    return c == '1';
+}
+
+/* Returns 1 if path is a mount point (on a different device than its parent MEDIA_DIR). */
+static int is_media_mountpoint(const char *path) {
+    struct stat st, parent;
+    return stat(path, &st) == 0 && stat(MEDIA_DIR, &parent) == 0 && st.st_dev != parent.st_dev;
+}
+
+/* Mounts a removable filesystem on /media/<label> (or /media/<devname>). */
+static void automount(const char *devname, const char *path, const struct blk_info *info) {
+    char name[128], mp[192];
+    if (blkprobe_safe_name(info->label, name, sizeof(name)) == 0) {
+        snprintf(name, sizeof(name), "%s", devname);
+    }
+    if (mkdir(MEDIA_DIR, 0755) < 0 && errno != EEXIST) {
+        printf("[ERR] devd: mkdir %s failed: %s\n", MEDIA_DIR, strerror(errno));
+        return;
+    }
+    snprintf(mp, sizeof(mp), "%s/%s", MEDIA_DIR, name);
+    if (is_media_mountpoint(mp)) {
+        /* Another drive with the same label is mounted there: use the device name. */
+        snprintf(mp, sizeof(mp), "%s/%s", MEDIA_DIR, devname);
+    }
+    if (mkdir(mp, 0755) < 0 && errno != EEXIST) {
+        printf("[ERR] devd: mkdir %s failed: %s\n", mp, strerror(errno));
+        return;
+    }
+    const char *opts = strcmp(info->fstype, "vfat") == 0 ? "utf8" : NULL;
+    if (mount(path, mp, info->fstype, MS_NOSUID | MS_NODEV, opts) < 0) {
+        printf("[ERR] devd: mount %s on %s failed: %s\n", path, mp, strerror(errno));
+        rmdir(mp);
+        return;
+    }
+    printf("[OK] devd: Mounted %s on %s (%s)\n", path, mp, info->fstype);
+}
+
+/* Lazily unmounts every /media mount of the device node path and removes its directory. */
+static void auto_unmount(const char *path) {
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) {
+        return;
+    }
+    char targets[8][256];
+    int count = 0;
+    char line[640], src[256], target[256];
+    while (count < 8 && fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "%255s %255s", src, target) == 2 && strcmp(src, path) == 0 &&
+            strncmp(target, MEDIA_DIR "/", sizeof(MEDIA_DIR)) == 0) {
+            snprintf(targets[count++], sizeof(targets[0]), "%s", target);
+        }
+    }
+    fclose(f);
+    for (int i = 0; i < count; i++) {
+        if (umount2(targets[i], MNT_DETACH) < 0) {
+            printf("[ERR] devd: umount %s failed: %s\n", targets[i], strerror(errno));
+            continue;
+        }
+        rmdir(targets[i]);
+        printf("[OK] devd: Unmounted %s\n", targets[i]);
+    }
+}
+
 /* Runs "modprobe -q <MODALIAS>" for a device that has no driver bound yet. */
 static void load_modalias(const struct uevent *ev) {
     char driver[300];
@@ -177,7 +256,9 @@ static void load_modalias(const struct uevent *ev) {
     }
 }
 
-/* Handles an "add" uevent: driver module, device node, permissions and symlinks. */
+/* Handles an "add" uevent: driver module, device node, permissions, symlinks and, for
+ * removable drives, automounting.
+ */
 static void handle_add(const struct uevent *ev) {
     if (ev->modalias[0] != '\0') {
         load_modalias(ev);
@@ -189,11 +270,15 @@ static void handle_add(const struct uevent *ev) {
     snprintf(path, sizeof(path), "/dev/%s", ev->devname);
     ensure_node(ev, path);
     apply_rule(ev->devname, path);
-    if (strcmp(ev->subsystem, "block") == 0) {
-        link_disk_ids(ev->devname, path);
-    }
     if (!ev->synthetic) {
         printf("[OK] devd: Added %s\n", path);
+    }
+    struct blk_info info;
+    if (strcmp(ev->subsystem, "block") == 0 && probe_block(path, &info) == 0) {
+        link_disk_ids(ev->devname, &info);
+        if (is_removable(ev)) {
+            automount(ev->devname, path, &info);
+        }
     }
 }
 
@@ -213,6 +298,7 @@ static void handle_remove(const struct uevent *ev) {
         remove_symlink_if(linkpath, target);
     }
     if (strcmp(ev->subsystem, "block") == 0) {
+        auto_unmount(path);
         unlink_disk_ids(ev->devname);
     }
     if (unlink(path) < 0 && errno != ENOENT) {

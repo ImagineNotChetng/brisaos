@@ -36,7 +36,7 @@ done
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
+mkdir -p "$STAGE_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,media,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
 chmod 0700 "$STAGE_DIR/root"
 chmod 1777 "$STAGE_DIR/tmp" "$STAGE_DIR/var/tmp"
 ln -s ../bin "$STAGE_DIR/usr/bin"

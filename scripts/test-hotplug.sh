@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Boots the initramfs with an empty USB (xHCI) controller, then uses the QEMU monitor
-# (multiplexed on stdio: Ctrl-A c) to hot-add and hot-remove a USB disk, and checks that
-# devd creates and removes its device node and /dev/disk/by-label link.
+# (multiplexed on stdio: Ctrl-A c) to hot-add and hot-remove USB devices, and checks that
+# devd loads their drivers, creates and removes device nodes and /dev/disk/by-label links,
+# and automounts USB drives under /media.
 set -u
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 LOG="$BUILD_DIR/test-hotplug.log"
 USB_IMG="$BUILD_DIR/test-usb.img"
+FAT_IMG="$BUILD_DIR/test-usb-fat.img"
 BOOT_TIMEOUT=180
 STEP_TIMEOUT=30
 
@@ -15,16 +17,24 @@ VM_PID=""
 WORK="$(mktemp -d)"
 cleanup() {
     [ -n "$VM_PID" ] && kill "$VM_PID" 2>/dev/null
-    rm -rf "$WORK" "$USB_IMG"
+    rm -rf "$WORK" "$USB_IMG" "$FAT_IMG"
 }
 trap cleanup EXIT
 
-# A small ext4 "USB stick" labelled WLUSB with one known file.
+# A small unpartitioned ext4 "USB stick" labelled WLUSB with one known file.
 mkdir -p "$WORK/usb"
 echo "usb_hello_ok" > "$WORK/usb/hello.txt"
 rm -f "$USB_IMG"
 truncate -s 8M "$USB_IMG"
 /sbin/mkfs.ext4 -q -F -L WLUSB -d "$WORK/usb" "$USB_IMG"
+
+# A typical stick: MBR partition table with one FAT32 partition labelled WLFAT.
+rm -f "$FAT_IMG"
+truncate -s 40M "$FAT_IMG"
+printf 'label: dos\nstart=2048, type=c\n' | sfdisk -q "$FAT_IMG"
+truncate -s 39M "$WORK/fat.img"
+/sbin/mkfs.vfat -F 32 -n WLFAT "$WORK/fat.img" >/dev/null
+dd if="$WORK/fat.img" of="$FAT_IMG" bs=512 seek=2048 conv=notrunc status=none
 
 ACCEL_ARGS=()
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -37,6 +47,7 @@ coproc QEMU {
         -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
         -device qemu-xhci,id=xhci \
         -drive "if=none,id=usbstick,format=raw,file=$USB_IMG" \
+        -drive "if=none,id=usbfat,format=raw,file=$FAT_IMG" \
         -nographic -append "console=ttyS0" 2>&1
 }
 VM_PID=$QEMU_PID
@@ -124,19 +135,35 @@ check_command "lsinput | grep 'QEMU USB Mouse' || echo mouse_gone" "mouse_gone"
 monitor "device_add usb-storage,bus=xhci.0,drive=usbstick,id=usbdisk"
 wait_for "[OK] devd: Added /dev/sda" "$STEP_TIMEOUT"
 echo "[PASS] hot-added USB disk created /dev/sda"
+wait_for "[OK] devd: Mounted /dev/sda on /media/WLUSB (ext4)" "$STEP_TIMEOUT"
+echo "[PASS] USB disk automounted on /media/WLUSB"
 printf '\n' >&"$QIN"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 check_command "ls -l /dev/sda" "brw-rw----"
 check_command "lsmod" "usb_storage"
 check_command "ls /dev/disk/by-label" "WLUSB"
+check_command "cat /media/WLUSB/hello.txt" "usb_hello_ok"
+check_command "cat /proc/mounts" "/dev/sda /media/WLUSB ext4 rw,nosuid,nodev"
+
+monitor "device_add usb-storage,bus=xhci.0,drive=usbfat,id=usbfatdisk"
+wait_for "[OK] devd: Mounted /dev/sdb1 on /media/WLFAT (vfat)" "$STEP_TIMEOUT"
+echo "[PASS] partitioned FAT32 USB stick automounted on /media/WLFAT"
+printf '\n' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo fat_write_ok > /media/WLFAT/note.txt && cat /media/WLFAT/note.txt" "fat_write_ok"
 
 monitor "device_del usbdisk"
+wait_for "[OK] devd: Unmounted /media/WLUSB" "$STEP_TIMEOUT"
 wait_for "[OK] devd: Removed /dev/sda" "$STEP_TIMEOUT"
-echo "[PASS] hot-removed USB disk removed /dev/sda"
+echo "[PASS] hot-removed USB disk was unmounted and /dev/sda removed"
+monitor "device_del usbfatdisk"
+wait_for "[OK] devd: Unmounted /media/WLFAT" "$STEP_TIMEOUT"
 printf '\n' >&"$QIN"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 check_command "ls /dev/sda || echo usb_gone" "usb_gone"
 check_command "ls /dev/disk/by-label/WLUSB || echo label_gone" "label_gone"
+check_command "grep /media /proc/mounts || echo no_media_mounts" "no_media_mounts"
+check_command "ls /media/WLUSB || echo mountpoint_gone" "mountpoint_gone"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

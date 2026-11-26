@@ -163,7 +163,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **5.3** Input device discovery: list keyboards, mice and touchpads under `/dev/input` with their capabilities.
 - [x] **5.4** Time: read RTC at boot, set system clock, time zones (`/etc/localtime`), `date` shows local time.
 - [x] **5.5** Keyboard layouts on the text console (at least US and Spanish/Latin American).
-- [ ] **5.6** USB storage: automount removable drives under a known path.
+- [x] **5.6** USB storage: automount removable drives under a known path.
 - [ ] **5.7** Trim `kernel/minimal.config`: remove unused drivers, measure boot time and `bzImage` size before/after.
   *Done when:* size and boot-time numbers are recorded in `docs/02`.
 - [ ] **5.8** Document devices in `docs/10-devices.md`.

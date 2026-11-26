@@ -32,7 +32,7 @@ fi
 
 echo "[1/4] Populating rootfs/..."
 rm -rf "$ROOTFS_DIR"
-mkdir -p "$ROOTFS_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
+mkdir -p "$ROOTFS_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,media,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
 chmod 0700 "$ROOTFS_DIR/root"
 chmod 1777 "$ROOTFS_DIR/tmp" "$ROOTFS_DIR/var/tmp"
 ln -s ../bin "$ROOTFS_DIR/usr/bin"
