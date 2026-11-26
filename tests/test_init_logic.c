@@ -1,0 +1,271 @@
+#include "service.h"
+
+#include <assert.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int tests_run = 0;
+
+#define RUN_TEST(fn)                                                                               \
+    do {                                                                                           \
+        fn();                                                                                      \
+        tests_run++;                                                                               \
+        printf("[PASS] %s\n", #fn);                                                                \
+    } while (0)
+
+/* Writes text content to dir/name. */
+static void write_unit(const char *dir, const char *name, const char *content) {
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/%s", dir, name);
+    assert(n > 0 && (size_t)n < sizeof(path));
+
+    FILE *f = fopen(path, "w");
+    assert(f != NULL);
+    fputs(content, f);
+    fclose(f);
+}
+
+/* Produces a real kernel waitpid() status for exit_code or fatal signal sig. */
+static int real_wait_status(int exit_code, int sig) {
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        if (sig != 0) {
+            raise(sig);
+        }
+        _exit(exit_code);
+    }
+    int status = 0;
+    pid_t waited = waitpid(pid, &status, 0);
+    assert(waited == pid);
+    return status;
+}
+
+static void test_parse_valid_and_defaults(void) {
+    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    write_unit(tmpdir, "alpha.conf",
+               "# comment\n"
+               "\n"
+               "  exec = /bin/sh -i  \n"
+               "tty = /dev/tty2\n"
+               "restart = on-failure\n"
+               "after = syslog  udevd \n");
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/alpha.conf", tmpdir);
+    struct service_def def;
+    assert(service_parse_file(path, &def) == 0);
+    assert(strcmp(def.name, "alpha") == 0);
+    assert(strcmp(def.exec, "/bin/sh -i") == 0);
+    assert(strcmp(def.tty, "/dev/tty2") == 0);
+    assert(def.restart == RESTART_ON_FAILURE);
+    assert(def.after_count == 2);
+    assert(strcmp(def.after[0], "syslog") == 0);
+    assert(strcmp(def.after[1], "udevd") == 0);
+
+    /* Explicit name override and default restart=always */
+    write_unit(tmpdir, "beta.conf", "name=custom_beta\nexec=/bin/worker\n");
+    snprintf(path, sizeof(path), "%s/beta.conf", tmpdir);
+    assert(service_parse_file(path, &def) == 0);
+    assert(strcmp(def.name, "custom_beta") == 0);
+    assert(def.restart == RESTART_ALWAYS);
+    assert(def.tty[0] == '\0');
+    assert(def.after_count == 0);
+
+    snprintf(path, sizeof(path), "%s/alpha.conf", tmpdir);
+    unlink(path);
+    snprintf(path, sizeof(path), "%s/beta.conf", tmpdir);
+    unlink(path);
+    rmdir(tmpdir);
+}
+
+static void test_parse_invalid_cases(void) {
+    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    char path[512];
+    struct service_def def;
+
+    /* Missing file */
+    snprintf(path, sizeof(path), "%s/missing.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+
+    /* Missing exec */
+    write_unit(tmpdir, "noexec.conf", "tty=/dev/tty1\nrestart=always\n");
+    snprintf(path, sizeof(path), "%s/noexec.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+    unlink(path);
+
+    /* Invalid restart policy */
+    write_unit(tmpdir, "badrestart.conf", "exec=/bin/sh\nrestart=sometimes\n");
+    snprintf(path, sizeof(path), "%s/badrestart.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+    unlink(path);
+
+    /* Unknown key */
+    write_unit(tmpdir, "badkey.conf", "exec=/bin/sh\nunknown=1\n");
+    snprintf(path, sizeof(path), "%s/badkey.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+    unlink(path);
+
+    /* Malformed line without '=' */
+    write_unit(tmpdir, "noeq.conf", "exec=/bin/sh\njust_a_token\n");
+    snprintf(path, sizeof(path), "%s/noeq.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+    unlink(path);
+
+    rmdir(tmpdir);
+}
+
+static void test_load_dir_sorting_and_filtering(void) {
+    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    write_unit(tmpdir, "z_svc.conf", "exec=/bin/z\n");
+    write_unit(tmpdir, "a_svc.conf", "exec=/bin/a\n");
+    write_unit(tmpdir, "broken.conf", "restart=always\n");
+    write_unit(tmpdir, "ignore.txt", "exec=/bin/ignored\n");
+
+    struct service_runtime list[SVC_MAX_SERVICES];
+    size_t count = 0;
+    assert(service_load_dir(tmpdir, list, SVC_MAX_SERVICES, &count) == 0);
+    assert(count == 2);
+    assert(strcmp(list[0].def.name, "a_svc") == 0);
+    assert(strcmp(list[1].def.name, "z_svc") == 0);
+    assert(list[0].state == SVC_STOPPED);
+    assert(list[0].pid == -1);
+
+    char path[512];
+    const char *files[] = {"z_svc.conf", "a_svc.conf", "broken.conf", "ignore.txt"};
+    for (size_t i = 0; i < 4; i++) {
+        snprintf(path, sizeof(path), "%s/%s", tmpdir, files[i]);
+        unlink(path);
+    }
+    rmdir(tmpdir);
+
+    assert(service_load_dir("/nonexistent_winlinux_dir", list, SVC_MAX_SERVICES, &count) == -1);
+    assert(count == 0);
+}
+
+static void test_split_args(void) {
+    char buf[128];
+    char *argv[8];
+
+    int argc = service_split_args("  /bin/sh   -i  --login ", buf, sizeof(buf), argv, 8);
+    assert(argc == 3);
+    assert(strcmp(argv[0], "/bin/sh") == 0);
+    assert(strcmp(argv[1], "-i") == 0);
+    assert(strcmp(argv[2], "--login") == 0);
+    assert(argv[3] == NULL);
+
+    assert(service_split_args("   ", buf, sizeof(buf), argv, 8) == -1);
+    assert(service_split_args("/bin/a b c", buf, sizeof(buf), argv, 3) == -1);
+}
+
+static void test_dependencies_and_cycles(void) {
+    struct service_runtime list[3];
+    memset(list, 0, sizeof(list));
+
+    snprintf(list[0].def.name, SVC_NAME_MAX, "db");
+    snprintf(list[1].def.name, SVC_NAME_MAX, "api");
+    snprintf(list[1].def.after[0], SVC_NAME_MAX, "db");
+    list[1].def.after_count = 1;
+    snprintf(list[2].def.name, SVC_NAME_MAX, "web");
+    snprintf(list[2].def.after[0], SVC_NAME_MAX, "api");
+    snprintf(list[2].def.after[1], SVC_NAME_MAX, "missing_optional");
+    list[2].def.after_count = 2;
+
+    assert(service_has_cycle(list, 3) == 0);
+    assert(service_deps_ready(list, 3, 0) == 1);
+    assert(service_deps_ready(list, 3, 1) == 0);
+
+    list[0].state = SVC_RUNNING;
+    assert(service_deps_ready(list, 3, 1) == 1);
+    assert(service_deps_ready(list, 3, 2) == 0);
+
+    list[1].state = SVC_DONE;
+    assert(service_deps_ready(list, 3, 2) == 1);
+
+    /* Introduce cycle db -> web -> api -> db */
+    snprintf(list[0].def.after[0], SVC_NAME_MAX, "web");
+    list[0].def.after_count = 1;
+    assert(service_has_cycle(list, 3) == 1);
+}
+
+static void test_restart_policy_and_backoff(void) {
+    int st_ok = real_wait_status(0, 0);
+    int st_err = real_wait_status(2, 0);
+    int st_sig = real_wait_status(0, SIGKILL);
+
+    assert(service_should_restart(RESTART_ALWAYS, st_ok) == 1);
+    assert(service_should_restart(RESTART_ALWAYS, st_err) == 1);
+    assert(service_should_restart(RESTART_ALWAYS, st_sig) == 1);
+
+    assert(service_should_restart(RESTART_ON_FAILURE, st_ok) == 0);
+    assert(service_should_restart(RESTART_ON_FAILURE, st_err) == 1);
+    assert(service_should_restart(RESTART_ON_FAILURE, st_sig) == 1);
+
+    assert(service_should_restart(RESTART_NEVER, st_ok) == 0);
+    assert(service_should_restart(RESTART_NEVER, st_err) == 0);
+    assert(service_should_restart(RESTART_NEVER, st_sig) == 0);
+
+    /* Exponential backoff on repeated fast crashes (< SVC_STABLE_UPTIME_MS). */
+    assert(service_next_backoff_ms(0, 100) == 1000);
+    assert(service_next_backoff_ms(1000, 100) == 2000);
+    assert(service_next_backoff_ms(2000, 100) == 4000);
+    assert(service_next_backoff_ms(4000, 100) == 8000);
+    assert(service_next_backoff_ms(8000, 100) == 16000);
+    assert(service_next_backoff_ms(16000, 100) == 30000);
+    assert(service_next_backoff_ms(30000, 100) == 30000);
+
+    /* Stable uptime resets backoff back to minimum. */
+    assert(service_next_backoff_ms(16000, SVC_STABLE_UPTIME_MS) == SVC_BACKOFF_MIN_MS);
+
+    /* service_on_exit & service_next_wakeup_ms */
+    struct service_runtime svcs[2];
+    memset(svcs, 0, sizeof(svcs));
+    svcs[0].def.restart = RESTART_ALWAYS;
+    svcs[0].state = SVC_RUNNING;
+    svcs[0].pid = 100;
+    svcs[0].started_at_ms = 5000;
+
+    svcs[1].def.restart = RESTART_ON_FAILURE;
+    svcs[1].state = SVC_RUNNING;
+    svcs[1].pid = 101;
+    svcs[1].started_at_ms = 5000;
+
+    service_on_exit(&svcs[0], st_err, 5200);
+    assert(svcs[0].state == SVC_BACKOFF);
+    assert(svcs[0].pid == -1);
+    assert(svcs[0].backoff_ms == 1000);
+    assert(svcs[0].next_start_ms == 6200);
+    assert(svcs[0].restart_count == 1);
+
+    service_on_exit(&svcs[1], st_ok, 5500);
+    assert(svcs[1].state == SVC_DONE);
+    assert(svcs[1].pid == -1);
+
+    assert(service_next_wakeup_ms(svcs, 2) == 6200);
+    svcs[0].state = SVC_RUNNING;
+    assert(service_next_wakeup_ms(svcs, 2) == -1);
+}
+
+int main(void) {
+    RUN_TEST(test_parse_valid_and_defaults);
+    RUN_TEST(test_parse_invalid_cases);
+    RUN_TEST(test_load_dir_sorting_and_filtering);
+    RUN_TEST(test_split_args);
+    RUN_TEST(test_dependencies_and_cycles);
+    RUN_TEST(test_restart_policy_and_backoff);
+
+    printf("All %d init unit tests passed.\n", tests_run);
+    return 0;
+}

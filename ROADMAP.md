@@ -105,7 +105,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* killing a supervised service restarts it; the boot test covers it.
 - [x] **2.9** Multiple consoles: a login shell on `tty1`–`tty3` (switch with `Alt+F1..F3`) and on `ttyS0`.
   *Done when:* each console has an independent shell.
-- [ ] **2.10** Unit tests for init logic that does not need PID 1 (parsing service files, backoff timing).
+- [x] **2.10** Unit tests for init logic that does not need PID 1 (parsing service files, backoff timing).
   *Done when:* `make test` also runs these tests.
 - [ ] **2.11** Document the new init in `docs/07-init-services.md`.
 

@@ -1,10 +1,10 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 C_SOURCES := init/init.c init/service.c src/shell/shell.c
-TEST_SOURCES := tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
+TEST_SOURCES := tests/test_init_logic.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
 SOURCES   := $(C_SOURCES) init/service.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
-.PHONY: all kernel run run-serial test check clean
+.PHONY: all kernel run run-serial unit-test test check clean
 
 all: $(INITRAMFS)
 
@@ -23,8 +23,14 @@ run: $(INITRAMFS)
 run-serial: $(INITRAMFS)
 	bash scripts/run-qemu.sh serial
 
-# Boots headless, drives the shell over serial and runs integration tests.
-test: $(INITRAMFS)
+# Host unit tests for init logic that does not require PID 1.
+unit-test:
+	mkdir -p $(BUILD_DIR)
+	gcc -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
+	./$(BUILD_DIR)/test_init_logic
+
+# Runs host unit tests, headless boot test and QEMU integration tests.
+test: unit-test $(INITRAMFS)
 	bash scripts/boot-test.sh
 	bash scripts/test-orphan-reap.sh
 	bash scripts/test-signals.sh
