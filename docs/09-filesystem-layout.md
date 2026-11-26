@@ -50,7 +50,8 @@ When booted with `root=LABEL=...`, `root=UUID=...`, or `root=/dev/...` on the ke
 
 1. Mounts `/proc`, `/sys`, and `/dev` in the `initramfs`.
 2. Reads `root=` from `/proc/cmdline` and scans `/sys/class/block` ext4 superblocks to locate the matching partition.
-3. Mounts the ext4 root partition at `/newroot`, unmounts `/proc` and `/sys`, moves `/dev` into `/newroot/dev`, frees `initramfs` files, `chroot`s into `/newroot`, and `execv()`s `/sbin/init`.
-4. On shutdown (`poweroff` / `reboot`), `init` unmounts virtual filesystems and remounts `/` read-only (`MS_REMOUNT | MS_RDONLY`) before calling `reboot()`.
+3. Runs `/sbin/e2fsck -p <dev>` (static `e2fsck`) before mounting. Exit codes `0` (clean) or `1`/`2` (repaired) mount read-write (unless `ro` is set on the kernel command line); any error (`>= 4`) or signal failure logs `[ERR]` and falls back to mounting `/` read-only (`MS_RDONLY`).
+4. Mounts the ext4 root partition at `/newroot`, unmounts `/proc` and `/sys`, moves `/dev` into `/newroot/dev`, frees `initramfs` files, `chroot`s into `/newroot`, and `execv()`s `/sbin/init`.
+5. On shutdown (`poweroff` / `reboot`), `init` unmounts virtual filesystems and remounts `/` read-only (`MS_REMOUNT | MS_RDONLY`) before calling `reboot()`.
 
 

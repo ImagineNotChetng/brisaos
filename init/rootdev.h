@@ -8,6 +8,18 @@
  */
 int cmdline_get_root(const char *cmdline, char *out, size_t out_sz);
 
+/* Returns 1 if whitespace-delimited flag exists in cmdline, 0 otherwise. */
+int cmdline_has_flag(const char *cmdline, const char *flag);
+
+enum fsck_result {
+    FSCK_OK = 0,
+    FSCK_REPAIRED = 1,
+    FSCK_FAILED = 2
+};
+
+/* Maps waitpid() exit status from e2fsck -p to an fsck_result. */
+enum fsck_result fsck_interpret_status(int wait_status);
+
 /* Reads ext4 superblock UUID and volume label from an open block/image fd.
  * Returns 0 on valid ext4 superblock, -1 otherwise.
  */

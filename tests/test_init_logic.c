@@ -302,6 +302,21 @@ static void test_cmdline_and_ext4_super(void) {
     unlink(tmpfile);
 }
 
+static void test_cmdline_flag_and_fsck_status(void) {
+    assert(cmdline_has_flag("console=ttyS0 root=LABEL=winlinux-root rw", "rw") == 1);
+    assert(cmdline_has_flag("console=ttyS0 ro", "ro") == 1);
+    assert(cmdline_has_flag("console=ttyS0 root=LABEL=ro", "ro") == 0);
+    assert(cmdline_has_flag("", "ro") == 0);
+
+    assert(fsck_interpret_status(real_wait_status(0, 0)) == FSCK_OK);
+    assert(fsck_interpret_status(real_wait_status(1, 0)) == FSCK_REPAIRED);
+    assert(fsck_interpret_status(real_wait_status(2, 0)) == FSCK_REPAIRED);
+    assert(fsck_interpret_status(real_wait_status(4, 0)) == FSCK_FAILED);
+    assert(fsck_interpret_status(real_wait_status(8, 0)) == FSCK_FAILED);
+    assert(fsck_interpret_status(real_wait_status(127, 0)) == FSCK_FAILED);
+    assert(fsck_interpret_status(real_wait_status(0, SIGKILL)) == FSCK_FAILED);
+}
+
 int main(void) {
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
@@ -310,6 +325,7 @@ int main(void) {
     RUN_TEST(test_dependencies_and_cycles);
     RUN_TEST(test_restart_policy_and_backoff);
     RUN_TEST(test_cmdline_and_ext4_super);
+    RUN_TEST(test_cmdline_flag_and_fsck_status);
 
     printf("All %d init unit tests passed.\n", tests_run);
     return 0;

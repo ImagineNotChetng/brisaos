@@ -35,16 +35,18 @@ wait_for() {
     BUF=${BUF#*"$pattern"}
 }
 
-wait_for "[INIT] Switching root to /dev/vda2 (ext4)..." "$BOOT_TIMEOUT"
+wait_for "[OK] Filesystem check passed (/dev/vda2)" "$BOOT_TIMEOUT"
+echo "[PASS] e2fsck passed before mounting root"
+wait_for "[INIT] Switching root to /dev/vda2 (ext4)..." "$STEP_TIMEOUT"
 echo "[PASS] initramfs resolved LABEL=winlinux-root and switched root"
 wait_for "Boot Successful" "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] disk /sbin/init reached shell prompt"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
-wait_for "/ ext4" "$STEP_TIMEOUT"
+wait_for "/ ext4 rw," "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
-echo "[PASS] / is mounted as ext4"
+echo "[PASS] / is mounted as ext4 (rw)"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Remounted / read-only" "$STEP_TIMEOUT"

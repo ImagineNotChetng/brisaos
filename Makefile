@@ -56,6 +56,7 @@ unit-test: $(INITRAMFS)
 test: unit-test $(DISK_IMG)
 	bash scripts/boot-test.sh
 	bash scripts/test-disk-boot.sh
+	bash scripts/test-fsck-ro.sh
 	bash scripts/test-orphan-reap.sh
 	bash scripts/test-signals.sh
 	bash scripts/test-shutdown.sh

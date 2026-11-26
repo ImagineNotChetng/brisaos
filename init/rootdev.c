@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define EXT4_SUPER_OFFSET 1024
@@ -48,6 +49,46 @@ int cmdline_get_root(const char *cmdline, char *out, size_t out_sz) {
 
     out[0] = '\0';
     return 0;
+}
+
+int cmdline_has_flag(const char *cmdline, const char *flag) {
+    if (!cmdline || !flag || flag[0] == '\0') {
+        return 0;
+    }
+
+    size_t flag_len = strlen(flag);
+    const char *p = cmdline;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        const char *start = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+            p++;
+        }
+        size_t tok_len = (size_t)(p - start);
+        if (tok_len == flag_len && strncmp(start, flag, flag_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+enum fsck_result fsck_interpret_status(int wait_status) {
+    if (!WIFEXITED(wait_status)) {
+        return FSCK_FAILED;
+    }
+    int code = WEXITSTATUS(wait_status);
+    if (code == 0) {
+        return FSCK_OK;
+    }
+    if (code == 1 || code == 2) {
+        return FSCK_REPAIRED;
+    }
+    return FSCK_FAILED;
 }
 
 int ext4_read_super_ids(int fd, char uuid_out[37], char label_out[17]) {

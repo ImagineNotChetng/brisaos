@@ -617,21 +617,53 @@ static void cleanup_initramfs_dir(const char *dir_path, dev_t root_dev, int dept
     closedir(d);
 }
 
-/* Reads root=<spec> from /proc/cmdline; returns 1 if present, 0 otherwise. */
-static int read_cmdline_root(char *out, size_t out_sz) {
+/* Reads /proc/cmdline into out; returns 0 on success, -1 on failure. */
+static int read_proc_cmdline(char *out, size_t out_sz) {
     FILE *f = fopen("/proc/cmdline", "r");
     if (!f) {
-        return 0;
+        out[0] = '\0';
+        return -1;
     }
-    char cmdline[1024];
-    size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
+    size_t n = fread(out, 1, out_sz - 1, f);
     fclose(f);
-    cmdline[n] = '\0';
-    return cmdline_get_root(cmdline, out, out_sz) == 1;
+    out[n] = '\0';
+    return 0;
+}
+
+/* Runs /sbin/e2fsck -p on dev_path before mounting it. */
+static enum fsck_result run_fsck_ext4(const char *dev_path) {
+    if (access("/sbin/e2fsck", X_OK) != 0) {
+        init_log("[ERR] /sbin/e2fsck not found; skipping check");
+        return FSCK_FAILED;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        init_log("[ERR] fork() for e2fsck failed: %s", strerror(errno));
+        return FSCK_FAILED;
+    }
+
+    if (pid == 0) {
+        reset_child_signals();
+        if (kmsg_fd >= 0) {
+            close(kmsg_fd);
+        }
+        char *const argv[] = {"/sbin/e2fsck", "-p", (char *)dev_path, NULL};
+        execv("/sbin/e2fsck", argv);
+        _exit(127);
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return FSCK_FAILED;
+        }
+    }
+    return fsck_interpret_status(status);
 }
 
 /* Mounts the requested disk rootfs and switch_root's PID 1 into it. */
-static void try_switch_root(const char *root_spec) {
+static void try_switch_root(const char *root_spec, int force_ro) {
     char dev_path[256];
     init_log("[INIT] Resolving root=%s...", root_spec);
     if (resolve_root_device(root_spec, dev_path, sizeof(dev_path), 5000) < 0) {
@@ -639,10 +671,26 @@ static void try_switch_root(const char *root_spec) {
         return;
     }
 
+    unsigned long mount_flags = force_ro ? MS_RDONLY : 0;
+    enum fsck_result fsck_rc = run_fsck_ext4(dev_path);
+    if (fsck_rc == FSCK_OK) {
+        init_log("[OK] Filesystem check passed (%s)", dev_path);
+    } else if (fsck_rc == FSCK_REPAIRED) {
+        init_log("[INIT] Filesystem check repaired errors (%s)", dev_path);
+    } else {
+        init_log("[ERR] Filesystem check failed (%s); mounting read-only", dev_path);
+        mount_flags |= MS_RDONLY;
+    }
+
     ensure_dir("/newroot", 0755);
-    if (mount(dev_path, "/newroot", "ext4", 0, NULL) < 0) {
-        init_log("[ERR] Failed to mount %s on /newroot: %s", dev_path, strerror(errno));
-        return;
+    if (mount(dev_path, "/newroot", "ext4", mount_flags, NULL) < 0) {
+        if (!(mount_flags & MS_RDONLY) &&
+            mount(dev_path, "/newroot", "ext4", mount_flags | MS_RDONLY, NULL) == 0) {
+            init_log("[ERR] Read-write mount failed; fell back to read-only (%s)", dev_path);
+        } else {
+            init_log("[ERR] Failed to mount %s on /newroot: %s", dev_path, strerror(errno));
+            return;
+        }
     }
 
     const char *target_init = NULL;
@@ -702,12 +750,14 @@ int main(void) {
 
     if (is_initramfs_root()) {
         mount("proc", "/proc", "proc", 0, NULL);
+        char cmdline[1024];
         char root_spec[128];
-        if (read_cmdline_root(root_spec, sizeof(root_spec))) {
+        if (read_proc_cmdline(cmdline, sizeof(cmdline)) == 0 &&
+            cmdline_get_root(cmdline, root_spec, sizeof(root_spec)) == 1) {
             mount("sysfs", "/sys", "sysfs", 0, NULL);
             mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
             open_kmsg();
-            try_switch_root(root_spec);
+            try_switch_root(root_spec, cmdline_has_flag(cmdline, "ro"));
         }
     }
 

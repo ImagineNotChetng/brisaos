@@ -146,7 +146,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **4.2** Disk image tooling: `make disk` creates a GPT disk image with an EFI partition and an ext4 root partition, populated from `rootfs/`.
 - [x] **4.3** Boot from disk: initramfs finds the root partition (by UUID/label from the kernel command line), mounts it and `switch_root`s into it.
   *Done when:* after boot, `/` is the ext4 partition (check `/proc/mounts`).
-- [ ] **4.4** Filesystem check at boot (`fsck` before mounting read-write) and read-only fallback on errors.
+- [x] **4.4** Filesystem check at boot (`fsck` before mounting read-write) and read-only fallback on errors.
 - [ ] **4.5** `/etc/fstab` (or equivalent) for additional mounts.
 - [ ] **4.6** Persistent logs: kernel and init logs saved to `/var/log` across reboots, with rotation.
 - [ ] **4.7** Swap or zram (decide; zram fits the low-RAM goal).

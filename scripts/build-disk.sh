@@ -42,6 +42,11 @@ cp "$BUILD_DIR/init" "$ROOTFS_DIR/sbin/init"
 chmod 0755 "$ROOTFS_DIR/sbin/init"
 ln -s sbin/init "$ROOTFS_DIR/init"
 
+cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
+chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"
+ln -s e2fsck "$ROOTFS_DIR/sbin/fsck.ext4"
+ln -s /proc/mounts "$ROOTFS_DIR/etc/mtab"
+
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
 
