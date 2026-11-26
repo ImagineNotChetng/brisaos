@@ -184,6 +184,7 @@ check_command "ls /run" "ttyS0.pid"
 check_command "ls /run" "devd.pid"
 check_command "ps" "/sbin/devd"
 check_command "lsmod" "e1000"
+check_command "lsinput" "AT Translated Set 2 keyboard"
 check_command "modprobe 8139too && lsmod" "8139too"
 check_command "modprobe no_such_module_xyz" "modprobe: module 'no_such_module_xyz' not found"
 

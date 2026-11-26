@@ -71,6 +71,33 @@ For every `add` uevent that carries `MODALIAS` and whose device has no driver ye
 
 ---
 
+## Input Devices
+
+The kernel exposes every keyboard, mouse, touchpad, touchscreen and joystick as an **evdev** node `/dev/input/eventN` (`CONFIG_INPUT_EVDEV`); `devd` sets them to `0640` (`input/*` rule). [`src/utils/lsinput.c`](../src/utils/lsinput.c) (`lsinput [DIR]`, default `/dev/input`) opens each `event*` node, reads its name (`EVIOCGNAME`) and capability bitmaps (`EVIOCGBIT` for event types, keys, relative and absolute axes; `EVIOCGPROP` for properties) and prints one line per device:
+
+```
+DEVICE               TYPE         NAME                                 CAPABILITIES
+/dev/input/event1    keyboard     AT Translated Set 2 keyboard         KEY MSC LED REP (keys=152 rel=0 abs=0)
+/dev/input/event2    mouse        ImExPS/2 Generic Explorer Mouse      KEY REL (keys=5 rel=4 abs=0)
+/dev/input/event3    mouse        QEMU QEMU USB Mouse                  KEY REL MSC (keys=5 rel=4 abs=0)
+```
+
+The type comes from `input_classify()` in [`src/utils/input_class.h`](../src/utils/input_class.h), the same approach as udev's `input_id` (a device can have several types, e.g. `keyboard,mouse`):
+
+| Type | Capabilities |
+| :--- | :--- |
+| `keyboard` | `EV_KEY` with `KEY_Q`, `KEY_A`, `KEY_Z`, `KEY_SPACE` and `KEY_ENTER` |
+| `mouse` | `REL_X` + `REL_Y` + `BTN_LEFT`, or an absolute pointer (`ABS_X` + `ABS_Y` + `BTN_LEFT`, e.g. QEMU's `usb-tablet`) |
+| `touchpad` | `ABS_X` + `ABS_Y` + `BTN_TOOL_FINGER`, without `INPUT_PROP_DIRECT` |
+| `touchscreen` | `ABS_X` + `ABS_Y` + `BTN_TOUCH` (direct touch) |
+| `tablet` | `ABS_X` + `ABS_Y` + `BTN_TOOL_PEN` or `BTN_STYLUS` |
+| `joystick` | `ABS_X` + `ABS_Y` + `BTN_TRIGGER` or `BTN_A` |
+| `other` | anything else (e.g. the ACPI power button) |
+
+The future compositor (Phase 8) will use the same classification to pick its input devices.
+
+---
+
 ## Kernel headers for user space
 
 Programs that talk to kernel interfaces (`devd`'s netlink socket, and later input, keyboard and RTC ioctls) need the kernel's UAPI headers (`linux/*.h`). `musl-gcc` does not search `/usr/include`, and adding it would mix in glibc's headers, so [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh) creates `build/uapi/` with symlinks to only `linux/`, `asm/` and `asm-generic/` from the host's `linux-libc-dev` package (installed with `build-essential`). Builds pass `-isystem build/uapi`.
@@ -80,7 +107,8 @@ Programs that talk to kernel interfaces (`devd`'s netlink socket, and later inpu
 ## Tests
 
 * [`tests/test_devd.c`](../tests/test_devd.c) (`make unit-test`): uevent parsing (including synthetic and `libudev` messages), rule parsing and matching, and ext4/FAT probing on synthetic images.
+* [`tests/test_input.c`](../tests/test_input.c) (`make unit-test`): classification of synthetic keyboards, mice, absolute pointers, touchpads, touchscreens, pen tablets, gamepads and a power button (QEMU cannot emulate a touchpad, so this is where touchpads are tested).
 * [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `modprobe -n -d` on a fake module tree: name and alias resolution, dependency order, built-in and missing modules.
-* [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`) and that `e1000` was autoloaded at boot, then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded and `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear, then `device_del`s it and checks that both are gone.
+* [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`), that `e1000` was autoloaded at boot and that `lsinput` lists the PS/2 keyboard and mouse; it hot-adds and removes a USB mouse (listed as `mouse`), then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded and `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear, then `device_del`s it and checks that both are gone.
 * [`scripts/boot-test.sh`](../scripts/boot-test.sh): `lsmod` shows `e1000`, `modprobe 8139too` loads a module by hand, and an unknown module is reported.
 * [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/winlinux-root` after booting from disk.

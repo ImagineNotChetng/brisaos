@@ -4,8 +4,8 @@ DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
-TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c
-SOURCES      := $(C_SOURCES) init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab etc/devd.rules $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/uapi-headers.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c
+SOURCES      := $(C_SOURCES) src/utils/input_class.h init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab etc/devd.rules $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/uapi-headers.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
@@ -53,6 +53,8 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_utils
 	musl-gcc -static -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Iinit -Isrc/devd tests/test_devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c init/rootdev.c -o $(BUILD_DIR)/test_devd
 	./$(BUILD_DIR)/test_devd
+	musl-gcc -static -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Isrc/utils tests/test_input.c -o $(BUILD_DIR)/test_input
+	./$(BUILD_DIR)/test_input
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(DISK_IMG)
@@ -71,7 +73,7 @@ test: unit-test $(DISK_IMG)
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
 	bash scripts/uapi-headers.sh
-	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Iinit -Isrc/shell -Isrc/devd -c "$$f" -o /dev/null || exit 1; done
+	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

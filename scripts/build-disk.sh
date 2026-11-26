@@ -21,7 +21,7 @@ ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod
+    dmesg uname date sleep clear lsmod lsinput
 )
 SBIN_UTILS=(modprobe)
 
