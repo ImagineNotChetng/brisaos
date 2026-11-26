@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -241,9 +242,24 @@ static int reap_children(pid_t tracked_pid, int *tracked_status) {
     return tracked_exited;
 }
 
+/* Creates a directory if it does not already exist. */
+static void ensure_dir(const char *path, mode_t mode) {
+    if (mkdir(path, mode) < 0 && errno != EEXIST) {
+        printf("[ERR] Failed to create %s: %s\n", path, strerror(errno));
+    }
+}
+
+/* Creates a symbolic link if it does not already exist. */
+static void ensure_symlink(const char *target, const char *linkpath) {
+    if (symlink(target, linkpath) < 0 && errno != EEXIST) {
+        printf("[ERR] Failed to symlink %s -> %s: %s\n", linkpath, target, strerror(errno));
+    }
+}
+
 /* Mounts a virtual kernel filesystem, treating an already-mounted target as success. */
-static void mount_fs(const char *source, const char *target, const char *fstype) {
-    if (mount(source, target, fstype, 0, NULL) == 0) {
+static void mount_fs(const char *source, const char *target, const char *fstype,
+                     unsigned long flags, const char *data) {
+    if (mount(source, target, fstype, flags, data) == 0) {
         printf("[OK] Mounted %s on %s (%s)\n", source, target, fstype);
     } else if (errno == EBUSY) {
         printf("[OK] %s already mounted by kernel\n", target);
@@ -337,9 +353,24 @@ int main(void) {
     printf("   Running our own /init as PID %d      \n", getpid());
     printf("========================================\n\n");
 
-    mount_fs("proc", "/proc", "proc");
-    mount_fs("sysfs", "/sys", "sysfs");
-    mount_fs("devtmpfs", "/dev", "devtmpfs");
+    mount_fs("proc", "/proc", "proc", 0, NULL);
+    mount_fs("sysfs", "/sys", "sysfs", 0, NULL);
+    mount_fs("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+
+    ensure_dir("/dev/pts", 0755);
+    ensure_dir("/dev/shm", 01777);
+    ensure_dir("/tmp", 01777);
+    ensure_dir("/run", 0755);
+
+    mount_fs("devpts", "/dev/pts", "devpts", 0, "mode=0620");
+    mount_fs("tmpfs", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+    mount_fs("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+    mount_fs("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+
+    ensure_symlink("/proc/self/fd", "/dev/fd");
+    ensure_symlink("/proc/self/fd/0", "/dev/stdin");
+    ensure_symlink("/proc/self/fd/1", "/dev/stdout");
+    ensure_symlink("/proc/self/fd/2", "/dev/stderr");
 
     print_memory_summary();
     fflush(stdout);

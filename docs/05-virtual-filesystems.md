@@ -20,3 +20,15 @@ Unlike normal folders on a hard drive, `/proc`, `/sys`, and `/dev` do not store 
 3. **`/dev` (`devtmpfs`)**
    * Exposes device nodes such as `/dev/console`, `/dev/tty0`, `/dev/dri/card0` (GPU), and `/dev/input/event*` (keyboard and mouse).
    * When booting directly into an `initramfs`, the kernel does not auto-mount `devtmpfs` onto `/dev`, so our `/init` mounts it explicitly. If the kernel (or an earlier stage) already mounted `/dev`, `mount()` returns `EBUSY`, which our `mount_fs()` helper also handles cleanly as a success.
+
+---
+
+## Additional Virtual Mounts and Standard Symlinks
+
+After mounting `/proc`, `/sys`, and `/dev`, [`init/init.c`](../init/init.c) sets up:
+
+* **`/dev/pts` (`devpts`)**: pseudo-terminal slave devices for interactive terminals (`mode=0620`).
+* **`/dev/shm` (`tmpfs`)**: POSIX shared memory (`nosuid,nodev,mode=1777`).
+* **`/tmp` (`tmpfs`)**: temporary files (`nosuid,nodev,mode=1777`).
+* **`/run` (`tmpfs`)**: runtime state files and PID files (`nosuid,nodev,mode=0755`).
+* **Standard descriptor symlinks**: `/dev/fd` → `/proc/self/fd`, `/dev/stdin` → `/proc/self/fd/0`, `/dev/stdout` → `/proc/self/fd/1`, and `/dev/stderr` → `/proc/self/fd/2`.

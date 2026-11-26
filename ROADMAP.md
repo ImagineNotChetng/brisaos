@@ -93,7 +93,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* each signal produces the documented action in the boot test.
 - [x] **2.3** Clean shutdown sequence: send `SIGTERM` to all processes, wait, `SIGKILL` the rest, `sync`, unmount filesystems (reverse order), then `reboot()`. Move `reboot`/`poweroff` from the shell to ask init to do this.
   *Done when:* poweroff after writing to a disk (Phase 4) loses no data and filesystems are unmounted cleanly.
-- [ ] **2.4** Extra mounts: `devpts` on `/dev/pts`, `tmpfs` on `/tmp`, `/run`, `/dev/shm`; create `/dev/stdin|stdout|stderr` symlinks.
+- [x] **2.4** Extra mounts: `devpts` on `/dev/pts`, `tmpfs` on `/tmp`, `/run`, `/dev/shm`; create `/dev/stdin|stdout|stderr` symlinks.
   *Done when:* the mounts appear in `/proc/mounts` at every boot.
 - [ ] **2.5** Logging: init writes its messages to `/dev/kmsg` (visible in `dmesg`) as well as the console.
   *Done when:* `[INIT]` messages appear in the kernel log.
