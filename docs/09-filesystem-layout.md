@@ -33,4 +33,14 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 
 ## Implementation
 
-[`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) creates this FHS tree in the initramfs staging directory so both the early RAM boot environment and future disk root filesystems share the same layout.
+[`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) creates this FHS tree in the initramfs staging directory so both the early RAM boot environment and disk root filesystems share the same layout.
+
+## Disk Image Layout (`make disk`)
+
+[`scripts/build-disk.sh`](../scripts/build-disk.sh) populates `rootfs/` using the layout above (including `/sbin/init`, `/init -> sbin/init`, `/bin/sh`, core utilities, `/etc/`, and `/boot/bzImage` when built) and packages a 128 MiB GPT disk image at `build/winlinux.img` without requiring `sudo` or loop mounts:
+
+| Partition | Sectors (`512` B) | Size | GPT Type / Format | Label / UUID |
+| :--- | :--- | :--- | :--- | :--- |
+| `p1` | `2048..67583` | `32 MiB` | EFI System Partition (`FAT32`) | `WINLINUXEFI` |
+| `p2` | `67584..260095` | `94 MiB` | Linux filesystem (`ext4`) | `winlinux-root` (`49a8d8e6-7c3b-4d21-9b1f-100000000001`) |
+

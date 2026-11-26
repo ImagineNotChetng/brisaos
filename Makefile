@@ -1,18 +1,25 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
+DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
 SOURCES      := $(C_SOURCES) init/service.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
-.PHONY: all kernel run run-serial unit-test test check clean
+.PHONY: all kernel disk run run-serial unit-test test check clean
 
 all: $(INITRAMFS)
 
 # Rebuild the initramfs whenever a source file or the packaging script changes.
 $(INITRAMFS): $(SOURCES)
 	bash scripts/build-initramfs.sh
+
+# Populates rootfs/ and creates a GPT disk image (EFI + ext4 root).
+disk: $(DISK_IMG)
+
+$(DISK_IMG): $(INITRAMFS) scripts/build-disk.sh
+	bash scripts/build-disk.sh
 
 # Downloads, verifies and builds the pinned kernel into build/bzImage (takes minutes).
 kernel:
@@ -56,4 +63,5 @@ check:
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(UTIL_BINS) $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -rf rootfs

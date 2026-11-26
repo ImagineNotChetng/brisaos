@@ -15,7 +15,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential musl-tools flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
+            build-essential musl-tools flex bison bc libelf-dev libssl-dev cpio qemu-system-x86 \
+            dosfstools e2fsck-static e2fsprogs
 
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis
