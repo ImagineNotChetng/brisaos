@@ -16,3 +16,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | # | Decision | Status |
 | :--- | :--- | :--- |
 | [0001](0001-use-linux-kernel.md) | Use the official Linux kernel instead of writing our own | Accepted |
+| [0002](0002-service-model.md) | Service definition model for PID 1 supervisor | Accepted |

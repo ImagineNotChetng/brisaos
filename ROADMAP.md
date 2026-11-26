@@ -99,7 +99,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* `[INIT]` messages appear in the kernel log.
 - [x] **2.6** Hostname and basic environment: set hostname from `/etc/hostname`; set `PATH`, `HOME`, `TERM` for children.
   *Done when:* `/proc/sys/kernel/hostname` matches the file.
-- [ ] **2.7** **[DECISION]** Service model: how services are described (simple text unit files in `/etc/services.d/`?), dependencies, restart policy.
+- [x] **2.7** **[DECISION]** Service model: how services are described (simple text unit files in `/etc/services.d/`?), dependencies, restart policy.
   *Done when:* decision recorded in `docs/decisions/`.
 - [ ] **2.8** Service supervisor: start services from their definitions, restart on crash with backoff, stop them on shutdown. The shell becomes one service (`getty`-like on `tty1` and `ttyS0`).
   *Done when:* killing a supervised service restarts it; the boot test covers it.
