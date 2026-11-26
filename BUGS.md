@@ -25,3 +25,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** `sh_readline_fd()` ignored the return value of `lb_ensure(&lb, 64)` and `lb_ensure()` checked `needed <= lb->cap` without checking `lb->data != NULL`, allowing GCC 13's static analyzer to trace an unchecked OOM path with `lb.data == NULL` into `lb_insert()`.
 - **Fix:** Check `lb_ensure(&lb, 64)` failure early in `sh_readline_fd()`, require `lb->data != NULL` in `lb_ensure()` fast path, and guard `!lb->data` in `lb_set()`, `lb_insert()`, and `lb_delete_range()`.
 - **Status:** Fixed
+
+## BUG-004: GCC 13 `-fanalyzer` on CI (`ubuntu-24.04`) reported `analyzer-file-leak` on `f != stdin` in `tail.c`
+
+- **Found in:** GitHub Actions CI (`ubuntu-24.04`, run `45876608202`)
+- **Symptom:** `make check` failed with `[-Werror=analyzer-file-leak]` at `if (f != stdin) fclose(f);` in `src/utils/tail.c`.
+- **Cause:** Because musl defines `stdin` as an external symbol (`extern FILE *const stdin`), GCC 13 `-fanalyzer` did not prove `fopen(...) != stdin` and assumed the `fclose(f)` branch could be skipped.
+- **Fix:** Replaced `f == stdin ? stdin : fopen(...)` / `if (f != stdin)` in `tail.c`, `head.c`, `grep.c`, and `wc.c` with explicit `stdin` vs `fopen(...)` + unconditional `fclose(f)` branches.
+- **Status:** Fixed

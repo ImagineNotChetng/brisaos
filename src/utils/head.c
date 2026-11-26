@@ -54,19 +54,24 @@ int main(int argc, char **argv) {
     int multi = (argc - idx) > 1;
     int rc = 0;
     for (int i = idx; i < argc; i++) {
-        FILE *f = strcmp(argv[i], "-") == 0 ? stdin : fopen(argv[i], "r");
-        if (!f) {
-            fprintf(stderr, "head: %s: %s\n", argv[i], strerror(errno));
-            rc = 1;
-            continue;
-        }
+        int is_stdin = (strcmp(argv[i], "-") == 0);
         if (multi) {
-            printf("==> %s <==\n", strcmp(argv[i], "-") == 0 ? "standard input" : argv[i]);
+            printf("==> %s <==\n", is_stdin ? "standard input" : argv[i]);
         }
-        if (head_stream(f, count) != 0) {
-            rc = 1;
-        }
-        if (f != stdin) {
+        if (is_stdin) {
+            if (head_stream(stdin, count) != 0) {
+                rc = 1;
+            }
+        } else {
+            FILE *f = fopen(argv[i], "r");
+            if (!f) {
+                fprintf(stderr, "head: %s: %s\n", argv[i], strerror(errno));
+                rc = 1;
+                continue;
+            }
+            if (head_stream(f, count) != 0) {
+                rc = 1;
+            }
             fclose(f);
         }
         if (multi && i + 1 < argc) {

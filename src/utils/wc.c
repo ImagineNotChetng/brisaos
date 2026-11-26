@@ -99,17 +99,21 @@ int main(int argc, char **argv) {
     int rc = 0;
 
     for (int i = idx; i < argc; i++) {
-        FILE *f = strcmp(argv[i], "-") == 0 ? stdin : fopen(argv[i], "rb");
-        if (!f) {
-            fprintf(stderr, "wc: %s: %s\n", argv[i], strerror(errno));
-            rc = 1;
-            continue;
-        }
         unsigned long long l = 0, w = 0, c = 0;
-        if (wc_stream(f, &l, &w, &c) != 0) {
-            rc = 1;
-        }
-        if (f != stdin) {
+        if (strcmp(argv[i], "-") == 0) {
+            if (wc_stream(stdin, &l, &w, &c) != 0) {
+                rc = 1;
+            }
+        } else {
+            FILE *f = fopen(argv[i], "rb");
+            if (!f) {
+                fprintf(stderr, "wc: %s: %s\n", argv[i], strerror(errno));
+                rc = 1;
+                continue;
+            }
+            if (wc_stream(f, &l, &w, &c) != 0) {
+                rc = 1;
+            }
             fclose(f);
         }
         tot_l += l;

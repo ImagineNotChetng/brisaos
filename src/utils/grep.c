@@ -144,14 +144,16 @@ int main(int argc, char **argv) {
     } else {
         int show_label = (argc - idx) > 1;
         for (; idx < argc; idx++) {
-            FILE *f = strcmp(argv[idx], "-") == 0 ? stdin : fopen(argv[idx], "r");
-            if (!f) {
-                fprintf(stderr, "grep: %s: %s\n", argv[idx], strerror(errno));
-                had_err = 1;
-                continue;
-            }
-            grep_stream(f, argv[idx], show_label, &opts, &re, pattern, &any_match);
-            if (f != stdin) {
+            if (strcmp(argv[idx], "-") == 0) {
+                grep_stream(stdin, "(standard input)", show_label, &opts, &re, pattern, &any_match);
+            } else {
+                FILE *f = fopen(argv[idx], "r");
+                if (!f) {
+                    fprintf(stderr, "grep: %s: %s\n", argv[idx], strerror(errno));
+                    had_err = 1;
+                    continue;
+                }
+                grep_stream(f, argv[idx], show_label, &opts, &re, pattern, &any_match);
                 fclose(f);
             }
             if (opts.quiet && any_match) {
