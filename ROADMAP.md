@@ -97,7 +97,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* the mounts appear in `/proc/mounts` at every boot.
 - [x] **2.5** Logging: init writes its messages to `/dev/kmsg` (visible in `dmesg`) as well as the console.
   *Done when:* `[INIT]` messages appear in the kernel log.
-- [ ] **2.6** Hostname and basic environment: set hostname from `/etc/hostname`; set `PATH`, `HOME`, `TERM` for children.
+- [x] **2.6** Hostname and basic environment: set hostname from `/etc/hostname`; set `PATH`, `HOME`, `TERM` for children.
   *Done when:* `/proc/sys/kernel/hostname` matches the file.
 - [ ] **2.7** **[DECISION]** Service model: how services are described (simple text unit files in `/etc/services.d/`?), dependencies, restart policy.
   *Done when:* decision recorded in `docs/decisions/`.

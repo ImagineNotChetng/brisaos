@@ -3,6 +3,7 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
@@ -311,6 +312,35 @@ static void mount_fs(const char *source, const char *target, const char *fstype,
     }
 }
 
+/* Sets the kernel hostname from /etc/hostname (fallback: "winlinux"). */
+static void configure_hostname(void) {
+    char hostname[65] = "winlinux";
+    FILE *f = fopen("/etc/hostname", "r");
+    if (f) {
+        char buf[65];
+        if (fgets(buf, sizeof(buf), f)) {
+            buf[strcspn(buf, " \t\r\n")] = '\0';
+            if (buf[0] != '\0') {
+                snprintf(hostname, sizeof(hostname), "%s", buf);
+            }
+        }
+        fclose(f);
+    }
+
+    if (sethostname(hostname, strlen(hostname)) == 0) {
+        init_log("[OK] Hostname set to '%s'", hostname);
+    } else {
+        init_log("[ERR] sethostname(%s) failed: %s", hostname, strerror(errno));
+    }
+}
+
+/* Sets the baseline environment variables inherited by all child processes. */
+static void configure_environment(void) {
+    setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
+    setenv("HOME", "/root", 1);
+    setenv("TERM", "linux", 1);
+}
+
 /* Reads the first three lines of /proc/meminfo to verify procfs and inspect RAM. */
 static void print_memory_summary(void) {
     FILE *f = fopen("/proc/meminfo", "r");
@@ -417,6 +447,9 @@ int main(void) {
     ensure_symlink("/proc/self/fd/0", "/dev/stdin");
     ensure_symlink("/proc/self/fd/1", "/dev/stdout");
     ensure_symlink("/proc/self/fd/2", "/dev/stderr");
+
+    configure_hostname();
+    configure_environment();
 
     print_memory_summary();
     fflush(stdout);

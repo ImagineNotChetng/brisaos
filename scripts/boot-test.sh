@@ -65,6 +65,7 @@ check_command "cat /proc/mounts" "/tmp tmpfs"
 check_command "cat /proc/mounts" "/run tmpfs"
 check_command "cat /proc/mounts" "/dev/shm tmpfs"
 check_command "ls /dev" "stdin"
+check_command "cat /proc/sys/kernel/hostname" "winlinux"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Sending SIGTERM to all processes..." "$STEP_TIMEOUT"

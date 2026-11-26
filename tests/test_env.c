@@ -1,0 +1,50 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/reboot.h>
+#include <unistd.h>
+
+/* Verifies that PID 1 configures /proc/sys/kernel/hostname and child env vars. */
+int main(void) {
+    int ok = 1;
+
+    char hostname[65] = {0};
+    FILE *f = fopen("/proc/sys/kernel/hostname", "r");
+    if (!f || !fgets(hostname, sizeof(hostname), f)) {
+        printf("[FAIL] Cannot read /proc/sys/kernel/hostname\n");
+        ok = 0;
+    } else {
+        hostname[strcspn(hostname, "\r\n")] = '\0';
+        if (strcmp(hostname, "winlinux") != 0) {
+            printf("[FAIL] Unexpected hostname '%s'\n", hostname);
+            ok = 0;
+        }
+    }
+    if (f) {
+        fclose(f);
+    }
+
+    const char *path = getenv("PATH");
+    const char *home = getenv("HOME");
+    const char *term = getenv("TERM");
+    if (!path || strcmp(path, "/bin:/sbin:/usr/bin:/usr/sbin") != 0) {
+        printf("[FAIL] Unexpected PATH='%s'\n", path ? path : "(null)");
+        ok = 0;
+    }
+    if (!home || strcmp(home, "/root") != 0) {
+        printf("[FAIL] Unexpected HOME='%s'\n", home ? home : "(null)");
+        ok = 0;
+    }
+    if (!term || strcmp(term, "linux") != 0) {
+        printf("[FAIL] Unexpected TERM='%s'\n", term ? term : "(null)");
+        ok = 0;
+    }
+
+    if (ok) {
+        printf("[PASS] Hostname and child environment verified\n");
+    }
+    fflush(stdout);
+    sync();
+    reboot(RB_POWER_OFF);
+    return ok ? 0 : 1;
+}
