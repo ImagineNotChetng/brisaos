@@ -1,6 +1,27 @@
 # Devices and Hardware
 
-This document describes how WinLinux discovers hardware and exposes it to user space: the device manager (`devd`), its rules, and the tests that cover hotplug.
+This document describes how WinLinux discovers hardware and exposes it to user space (roadmap Phase 5, milestone `v0.6`): the device manager `devd`, kernel modules, input devices, the clock and time zones, console keyboard layouts and USB storage.
+
+## Overview
+
+| Component | Installed as | Configuration | Section |
+| :--- | :--- | :--- | :--- |
+| Device manager | `/sbin/devd` (service `devd`) | `/etc/devd.rules` | [Device Manager](#device-manager-devd) |
+| Module loader | `/sbin/modprobe`, `/bin/lsmod` | `/lib/modules/<release>/` | [Kernel Modules](#kernel-modules) |
+| USB automount | part of `devd` | mounts under `/media` | [USB Storage](#usb-storage-automount) |
+| Input listing | `/bin/lsinput` | none | [Input Devices](#input-devices) |
+| Clock from RTC | part of `init` | none (RTC kept in UTC) | [Time and Time Zones](#time-and-time-zones) |
+| Time zone | `musl` + `/usr/share/zoneinfo` | `/etc/localtime` | [Time and Time Zones](#time-and-time-zones) |
+| Keyboard layout | `/bin/loadkeys` (service `keymap`) | `/etc/keymap`, `/usr/share/keymaps/*.map` | [Keyboard Layouts](#keyboard-layouts-text-console) |
+
+What happens at boot, in order:
+
+1. The kernel probes built-in drivers and creates the first nodes in `devtmpfs`; x86 also initialises the clock from the CMOS RTC.
+2. `init` mounts `/dev`, sets the system clock from `/dev/rtc0` and later starts its services in name order: `devd`, `keymap`, then the consoles.
+3. `devd` binds its uevent socket and runs **coldplug**: every existing device is replayed as an `add` event, so it gets the same treatment as a hot-plugged one: its driver module is loaded by `MODALIAS` (e.g. `e1000` for QEMU's network card), its permissions and symlinks are applied, and a USB stick already plugged in is mounted.
+4. `keymap` loads the layout from `/etc/keymap` and exits.
+
+After boot, plugging or unplugging hardware produces new kernel uevents that `devd` handles the same way, printing `[OK] devd: Added ...` / `Removed ...` / `Mounted ...` / `Unmounted ...` on the console.
 
 ---
 
@@ -169,7 +190,18 @@ The VTs run in UTF-8 mode, so these characters reach programs as UTF-8; the shel
 
 ---
 
-## Kernel headers for user space
+## Known Limitations and Future Work
+
+* **Permissions:** all device rules use `root:root` until users and groups exist (Phase 12); then `input/*` and `sd*` can go to groups such as `input` and `disk`.
+* **Network interfaces** appear as uevents too, but `devd` does not configure them; that is the network manager's job (Phase 6).
+* **Removable drives** are mounted without a filesystem check and only ext2/3/4 and FAT are recognised (no exFAT or NTFS). There is no "safely remove" command yet: unplugging detaches the mount lazily, so unsynced writes can be lost.
+* **Keyboard layouts** apply to the text consoles only; the graphical session (Phase 8) will handle layouts itself.
+* **Clock:** the RTC is read at boot but never written back; this matters once network time exists (Phase 12).
+* Modules are loaded only by `MODALIAS` or by name; there is no blacklist or option file (`/etc/modprobe.d`) yet.
+
+---
+
+## Kernel Headers for User Space
 
 Programs that talk to kernel interfaces (`devd`'s netlink socket, and later input, keyboard and RTC ioctls) need the kernel's UAPI headers (`linux/*.h`). `musl-gcc` does not search `/usr/include`, and adding it would mix in glibc's headers, so [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh) creates `build/uapi/` with symlinks to only `linux/`, `asm/` and `asm-generic/` from the host's `linux-libc-dev` package (installed with `build-essential`). Builds pass `-isystem build/uapi`.
 

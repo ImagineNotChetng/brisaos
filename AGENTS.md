@@ -8,7 +8,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** kernel + robust `init` supervisor + full `/bin/sh` + core utilities (`src/utils/`) booting in QEMU, with static analysis, unit tests, automated boot test, and CI (roadmap Phases 0–3 done, milestone `v0.4`). No graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** kernel + robust `init` supervisor + full `/bin/sh` + core utilities (`src/utils/`), booting from an ext4 disk or the initramfs in QEMU, with a device manager (`devd`: hotplug, module autoload, USB automount), RTC time and time zones, and console keyboard layouts; static analysis, unit tests, automated boot and integration tests, and CI (roadmap Phases 0–5 done, milestone `v0.6`). No networking or graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
@@ -23,7 +23,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `Makefile` | Entry point for every build, run and test command (see below) |
 | `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` (includes `unit-test`) on every push and PR |
 | `docs/decisions/` | Architecture decision records |
-| `scripts/` | `build-kernel.sh` (`make kernel`), `build-initramfs.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`), QEMU integration tests (`test-*.sh`) |
+| `scripts/` | `build-kernel.sh` (`make kernel`, also builds `build/modules`), `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`), QEMU integration tests (`test-*.sh`), helpers (`uapi-headers.sh`, `install-zoneinfo.sh`), `measure-boot.sh` (size and boot time) |
 | `docs/` | One numbered doc per component, in English |
 | `BUGS.md` | Log of bugs discovered during development and their resolution status |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
@@ -43,7 +43,7 @@ make check       # musl-gcc static analyzer (-fanalyzer -Werror) on all C and te
 make clean       # removes generated binaries, initramfs, and test outputs under build/ (keeps build/bzImage)
 ```
 
-`make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
+`make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` and the XZ-compressed modules in `build/modules/` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
 
 ## Working principles
 
@@ -76,7 +76,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
   ```bash
   make check && make && make test   # all must succeed (make test also runs unit-test)
   ```
-  (run `make kernel` first if `build/bzImage` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
+  (run `make kernel` first if `build/bzImage` or `build/modules` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
 - When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
 - After pushing any non-documentation change (skip for pure doc updates), CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same commands: you must inspect the GitHub Actions run for that commit using `gh` (e.g., `gh run list --commit <sha>` and `gh run watch <id> --exit-status`, in foreground or background). If CI fails, diagnose the failure and keep fixing until CI passes.
 

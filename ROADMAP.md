@@ -32,7 +32,7 @@ WinLinux 1.0 is released when all of the following are true:
 | `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly ✅ |
 | `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities ✅ |
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root ✅ |
-| `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles |
+| `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles ✅ |
 | `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM |
 | `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS |
 | `v0.9` | 8. Compositor & window system | Multiple client windows composited and usable |
@@ -155,7 +155,7 @@ Goal: the system lives on a disk, not only in RAM.
 
 ---
 
-## Phase 5: Devices & hardware → `v0.6`
+## Phase 5: Devices & hardware → `v0.6` ✅
 
 - [x] **5.1** Device manager daemon: listen to kernel uevents (netlink), create/remove `/dev` nodes and symlinks, set permissions.
   *Done when:* hot-adding a virtual USB disk in QEMU creates its device node.
@@ -166,7 +166,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **5.6** USB storage: automount removable drives under a known path.
 - [x] **5.7** Trim `kernel/minimal.config`: remove unused drivers, measure boot time and `bzImage` size before/after.
   *Done when:* size and boot-time numbers are recorded in `docs/02`.
-- [ ] **5.8** Document devices in `docs/10-devices.md`.
+- [x] **5.8** Document devices in `docs/10-devices.md`.
 
 ---
 
