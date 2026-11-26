@@ -28,7 +28,12 @@ done
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR"/{bin,dev,etc/services.d,proc,root,run,sys,tmp}
+mkdir -p "$STAGE_DIR"/{bin,boot,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log}
+chmod 0700 "$STAGE_DIR/root"
+chmod 1777 "$STAGE_DIR/tmp"
+ln -s ../bin "$STAGE_DIR/usr/bin"
+ln -s ../sbin "$STAGE_DIR/usr/sbin"
+ln -s ../lib "$STAGE_DIR/usr/lib"
 cp "$BUILD_DIR/init" "$STAGE_DIR/init"
 cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
 chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"

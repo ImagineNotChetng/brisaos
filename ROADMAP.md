@@ -141,7 +141,7 @@ Goal: a usable command line that runs real programs.
 
 Goal: the system lives on a disk, not only in RAM.
 
-- [ ] **4.1** **[DECISION]** Filesystem hierarchy: standard FHS (`/bin`, `/etc`, `/usr`, `/home`...) or a custom layout (e.g. Windows-like `/System`, `/Users`) with compatibility links.
+- [x] **4.1** **[DECISION]** Filesystem hierarchy: standard FHS (`/bin`, `/etc`, `/usr`, `/home`...) or a custom layout (e.g. Windows-like `/System`, `/Users`) with compatibility links.
   *Done when:* decision recorded and documented in `docs/09-filesystem-layout.md`.
 - [ ] **4.2** Disk image tooling: `make disk` creates a GPT disk image with an EFI partition and an ext4 root partition, populated from `rootfs/`.
 - [ ] **4.3** Boot from disk: initramfs finds the root partition (by UUID/label from the kernel command line), mounts it and `switch_root`s into it.

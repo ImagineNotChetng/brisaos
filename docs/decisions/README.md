@@ -19,3 +19,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0002](0002-service-model.md) | Service definition model for PID 1 supervisor | Accepted |
 | [0003](0003-c-library.md) | C library for static user-space binaries (`musl`) | Accepted |
 | [0004](0004-core-utilities.md) | Core utilities strategy (own minimal C programs) | Accepted |
+| [0005](0005-filesystem-hierarchy.md) | Root filesystem hierarchy | Accepted |
