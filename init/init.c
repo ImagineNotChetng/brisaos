@@ -1,5 +1,7 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -10,6 +12,46 @@
 
 static volatile sig_atomic_t sigchld_received = 0;
 static volatile sig_atomic_t pending_shutdown_sig = 0;
+static int kmsg_fd = -1;
+
+/* Opens /dev/kmsg for writing kernel-ring-buffer log records. */
+static void open_kmsg(void) {
+    if (kmsg_fd >= 0) {
+        return;
+    }
+    kmsg_fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+}
+
+/* Logs a formatted line to stdout and, when available, /dev/kmsg. */
+static void init_log(const char *fmt, ...) {
+    char msg[512];
+    va_list ap;
+
+    va_start(ap, fmt);
+    int len = vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+
+    if (len <= 0) {
+        return;
+    }
+    if ((size_t)len >= sizeof(msg)) {
+        len = (int)(sizeof(msg) - 1);
+    }
+
+    fputs(msg, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+
+    if (kmsg_fd >= 0) {
+        char kbuf[528];
+        int klen = snprintf(kbuf, sizeof(kbuf), "<7>%s\n", msg);
+        if (klen > 0) {
+            size_t total = (size_t)klen < sizeof(kbuf) ? (size_t)klen : sizeof(kbuf) - 1;
+            ssize_t written = write(kmsg_fd, kbuf, total);
+            (void)written;
+        }
+    }
+}
 
 static const int ignored_signals[] = {
     SIGHUP,
@@ -143,17 +185,17 @@ static void unmount_filesystems(void) {
         if (strcmp(target, "/") == 0) {
             if (strcmp(fstype, "rootfs") != 0 &&
                 mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL) == 0) {
-                printf("[INIT] Remounted / read-only\n");
+                init_log("[INIT] Remounted / read-only");
             }
             continue;
         }
 
         if (umount(target) == 0) {
-            printf("[INIT] Unmounted %s\n", target);
+            init_log("[INIT] Unmounted %s", target);
         } else if (errno == EBUSY && umount2(target, MNT_DETACH) == 0) {
-            printf("[INIT] Detached busy mount %s\n", target);
+            init_log("[INIT] Detached busy mount %s", target);
         } else {
-            printf("[ERR] Failed to unmount %s: %s\n", target, strerror(errno));
+            init_log("[ERR] Failed to unmount %s: %s", target, strerror(errno));
         }
     }
 }
@@ -162,34 +204,33 @@ static void unmount_filesystems(void) {
 static void handle_pending_shutdown(int sig) {
     int reboot_cmd = RB_POWER_OFF;
 
+    putchar('\n');
     switch (sig) {
     case SIGTERM:
-        printf("\n[INIT] Received SIGTERM: powering off...\n");
+        init_log("[INIT] Received SIGTERM: powering off...");
         reboot_cmd = RB_POWER_OFF;
         break;
     case SIGUSR1:
-        printf("\n[INIT] Received SIGUSR1: powering off...\n");
+        init_log("[INIT] Received SIGUSR1: powering off...");
         reboot_cmd = RB_POWER_OFF;
         break;
     case SIGUSR2:
-        printf("\n[INIT] Received SIGUSR2: rebooting...\n");
+        init_log("[INIT] Received SIGUSR2: rebooting...");
         reboot_cmd = RB_AUTOBOOT;
         break;
     case SIGINT:
-        printf("\n[INIT] Received SIGINT (Ctrl+Alt+Del): rebooting...\n");
+        init_log("[INIT] Received SIGINT (Ctrl+Alt+Del): rebooting...");
         reboot_cmd = RB_AUTOBOOT;
         break;
     default:
         return;
     }
 
-    printf("[INIT] Sending SIGTERM to all processes...\n");
-    fflush(stdout);
+    init_log("[INIT] Sending SIGTERM to all processes...");
     kill(-1, SIGTERM);
 
     if (!wait_for_children_exit(2000)) {
-        printf("[INIT] Sending SIGKILL to remaining processes...\n");
-        fflush(stdout);
+        init_log("[INIT] Sending SIGKILL to remaining processes...");
         kill(-1, SIGKILL);
         wait_for_children_exit(500);
     }
@@ -198,13 +239,16 @@ static void handle_pending_shutdown(int sig) {
     unmount_filesystems();
     sync();
 
-    printf("[INIT] %s...\n", reboot_cmd == RB_AUTOBOOT ? "Rebooting" : "Powering off");
-    fflush(stdout);
+    init_log("[INIT] %s...", reboot_cmd == RB_AUTOBOOT ? "Rebooting" : "Powering off");
+    if (kmsg_fd >= 0) {
+        close(kmsg_fd);
+        kmsg_fd = -1;
+    }
     reboot(reboot_cmd);
 
     /* Only reached if reboot() fails; PID 1 must never exit. */
-    printf("[ERR] reboot() failed: %s\n", strerror(errno));
-    fflush(stdout);
+    open_kmsg();
+    init_log("[ERR] reboot() failed: %s", strerror(errno));
     pending_shutdown_sig = 0;
 }
 
@@ -221,8 +265,7 @@ static int reap_children(pid_t tracked_pid, int *tracked_status) {
                 *tracked_status = status;
                 tracked_exited = 1;
             } else {
-                printf("[INIT] Reaped orphan child PID %d (status %d)\n", reaped, status);
-                fflush(stdout);
+                init_log("[INIT] Reaped orphan child PID %d (status %d)", reaped, status);
             }
             continue;
         }
@@ -260,11 +303,11 @@ static void ensure_symlink(const char *target, const char *linkpath) {
 static void mount_fs(const char *source, const char *target, const char *fstype,
                      unsigned long flags, const char *data) {
     if (mount(source, target, fstype, flags, data) == 0) {
-        printf("[OK] Mounted %s on %s (%s)\n", source, target, fstype);
+        init_log("[OK] Mounted %s on %s (%s)", source, target, fstype);
     } else if (errno == EBUSY) {
-        printf("[OK] %s already mounted by kernel\n", target);
+        init_log("[OK] %s already mounted by kernel", target);
     } else {
-        printf("[ERR] Failed to mount %s on %s: %s\n", source, target, strerror(errno));
+        init_log("[ERR] Failed to mount %s on %s: %s", source, target, strerror(errno));
     }
 }
 
@@ -341,7 +384,8 @@ static void run_shell(void) {
     }
     sigprocmask(SIG_SETMASK, &old_mask, NULL);
 
-    printf("\n[INIT] Shell exited (status %d). Restarting...\n", status);
+    putchar('\n');
+    init_log("[INIT] Shell exited (status %d). Restarting...", status);
 }
 
 int main(void) {
@@ -356,6 +400,8 @@ int main(void) {
     mount_fs("proc", "/proc", "proc", 0, NULL);
     mount_fs("sysfs", "/sys", "sysfs", 0, NULL);
     mount_fs("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+    open_kmsg();
+    init_log("[INIT] Kernel logging initialized (/dev/kmsg)");
 
     ensure_dir("/dev/pts", 0755);
     ensure_dir("/dev/shm", 01777);
