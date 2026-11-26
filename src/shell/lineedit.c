@@ -19,7 +19,7 @@ struct line_buf {
 };
 
 static int lb_ensure(struct line_buf *lb, size_t needed) {
-    if (needed <= lb->cap) {
+    if (lb->data && needed <= lb->cap) {
         return 0;
     }
     size_t new_cap = lb->cap == 0 ? 64 : lb->cap;
@@ -37,7 +37,7 @@ static int lb_ensure(struct line_buf *lb, size_t needed) {
 
 static int lb_set(struct line_buf *lb, const char *s) {
     size_t slen = s ? strlen(s) : 0;
-    if (lb_ensure(lb, slen + 1) < 0) {
+    if (lb_ensure(lb, slen + 1) < 0 || !lb->data) {
         return -1;
     }
     if (slen > 0) {
@@ -53,7 +53,7 @@ static int lb_insert(struct line_buf *lb, const char *s, size_t n) {
     if (n == 0) {
         return 0;
     }
-    if (lb_ensure(lb, lb->len + n + 1) < 0) {
+    if (lb_ensure(lb, lb->len + n + 1) < 0 || !lb->data) {
         return -1;
     }
     memmove(lb->data + lb->pos + n, lb->data + lb->pos, lb->len - lb->pos + 1);
@@ -64,7 +64,7 @@ static int lb_insert(struct line_buf *lb, const char *s, size_t n) {
 }
 
 static void lb_delete_range(struct line_buf *lb, size_t start, size_t end) {
-    if (start >= end || end > lb->len) {
+    if (!lb->data || start >= end || end > lb->len) {
         return;
     }
     size_t del = end - start;
@@ -449,10 +449,13 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
     }
 
     struct line_buf lb = {0};
-    lb_ensure(&lb, 64);
-    if (lb.data) {
-        lb.data[0] = '\0';
+    if (lb_ensure(&lb, 64) < 0 || !lb.data) {
+        if (is_tty) {
+            tcsetattr(in_fd, TCSAFLUSH, &orig_termios);
+        }
+        return NULL;
     }
+    lb.data[0] = '\0';
 
     size_t hist_idx = history_count;
     char *saved_draft = NULL;

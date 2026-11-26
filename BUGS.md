@@ -17,3 +17,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** `sh_exec_pipeline_ex()` in `src/shell/exec.c` checked `isatty(STDIN_FILENO)` to decide whether to call `tcsetpgrp()`. When `sh script.sh` ran non-interactively on a TTY, it did not run `setup_shell_signals()` (so `SIGTTOU` remained `SIG_DFL`), yet `sh_exec_pipeline_ex()` saw `isatty(STDIN_FILENO) == 1`, handed the TTY foreground process group to its child (`echo`), and then got stopped with `SIGTTOU` when calling `tcsetpgrp()` to reclaim the TTY.
 - **Fix:** Pass an explicit `job_control` flag into `sh_exec_pipeline_ex()` enabled only when the shell is running interactively with `setup_shell_signals()` active.
 - **Status:** Fixed (`3.10`)
+
+## BUG-003: GCC 13 `-fanalyzer` on CI (`ubuntu-24.04`) failed in `src/shell/lineedit.c` (`lb_insert`)
+
+- **Found in:** GitHub Actions CI (`ubuntu-24.04`, runs `45872169470`..`45875524483`) after Phase 3 (`3.9`)
+- **Symptom:** `make check` failed with `[-Werror=analyzer-null-argument]` in `lb_insert()` (`memmove(lb->data + ...)`), even though GCC 15 locally in WSL passed.
+- **Cause:** `sh_readline_fd()` ignored the return value of `lb_ensure(&lb, 64)` and `lb_ensure()` checked `needed <= lb->cap` without checking `lb->data != NULL`, allowing GCC 13's static analyzer to trace an unchecked OOM path with `lb.data == NULL` into `lb_insert()`.
+- **Fix:** Check `lb_ensure(&lb, 64)` failure early in `sh_readline_fd()`, require `lb->data != NULL` in `lb_ensure()` fast path, and guard `!lb->data` in `lb_set()`, `lb_insert()`, and `lb_delete_range()`.
+- **Status:** Fixed
