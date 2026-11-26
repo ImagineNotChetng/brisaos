@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "exec.h"
+#include "lineedit.h"
 #include "parser.h"
 
 #include <ctype.h>
@@ -504,14 +505,17 @@ static int cmd_fg(struct shell_state *state, size_t argc, char *const argv[]) {
     return 1;
 }
 
+static const char *const builtin_names[] = {
+    "help", "clear", "mem", "uptime", "ls", "cat",
+    "cd", "pwd", "history", "jobs", "fg",
+    "env", "export", "unset", "reboot", "poweroff", "exit",
+};
+
+#define BUILTIN_COUNT (sizeof(builtin_names) / sizeof(builtin_names[0]))
+
 static int is_builtin_cmd(const char *name) {
-    static const char *const builtins[] = {
-        "help", "clear", "mem", "uptime", "ls", "cat",
-        "cd", "pwd", "history", "jobs", "fg",
-        "env", "export", "unset", "reboot", "poweroff", "exit",
-    };
-    for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
-        if (strcmp(name, builtins[i]) == 0) {
+    for (size_t i = 0; i < BUILTIN_COUNT; i++) {
+        if (strcmp(name, builtin_names[i]) == 0) {
             return 1;
         }
     }
@@ -643,30 +647,35 @@ int main(void) {
     char *input = NULL;
     size_t input_cap = 0;
     struct shell_state state = {0};
+    int interactive = isatty(STDIN_FILENO);
 
     setup_shell_signals();
 
-    printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
+    if (interactive) {
+        printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
+    }
 
     while (!state.should_exit) {
-        reap_bg_jobs(&state, 1);
-        printf("winlinux> ");
-        fflush(stdout);
+        reap_bg_jobs(&state, interactive);
 
-        sigint_flag = 0;
-        ssize_t nread = getline(&input, &input_cap, stdin);
-        if (nread < 0) {
-            if (errno == EINTR && sigint_flag) {
-                sigint_flag = 0;
-                clearerr(stdin);
-                putchar('\n');
-                continue;
+        if (interactive) {
+            char *line = sh_readline_fd(STDIN_FILENO, STDOUT_FILENO, "winlinux> ",
+                                        state.history, state.history_count,
+                                        builtin_names, BUILTIN_COUNT);
+            if (!line) {
+                break;
             }
-            break;
+            history_add(&state, line);
+            eval_line(&state, line);
+            free(line);
+        } else {
+            ssize_t nread = getline(&input, &input_cap, stdin);
+            if (nread < 0) {
+                break;
+            }
+            history_add(&state, input);
+            eval_line(&state, input);
         }
-
-        history_add(&state, input);
-        eval_line(&state, input);
     }
 
     free_bg_jobs(&state);

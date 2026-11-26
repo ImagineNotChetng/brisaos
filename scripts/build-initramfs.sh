@@ -14,7 +14,7 @@ musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
 echo "[2/4] Compiling shell and utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
-    "$PROJECT_ROOT/src/shell/exec.c" -o "$BUILD_DIR/sh"
+    "$PROJECT_ROOT/src/shell/exec.c" "$PROJECT_ROOT/src/shell/lineedit.c" -o "$BUILD_DIR/sh"
 musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/utils/echo.c" -o "$BUILD_DIR/echo"
 musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/utils/grep.c" -o "$BUILD_DIR/grep"
 musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/src/utils/sleep.c" -o "$BUILD_DIR/sleep"
