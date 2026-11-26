@@ -62,6 +62,8 @@ check_command "mem" "MemTotal:"
 check_command "ls /proc" "meminfo"
 
 printf 'poweroff\n' >&"$QIN"
+wait_for "[INIT] Sending SIGTERM to all processes..." "$STEP_TIMEOUT"
+wait_for "[INIT] Unmounted /proc" "$STEP_TIMEOUT"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
 for _ in $(seq "$STEP_TIMEOUT"); do
     kill -0 "$VM_PID" 2>/dev/null || break

@@ -91,7 +91,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* a test program that leaves orphans produces no `Z` state entries in `/proc/*/stat`.
 - [x] **2.2** Signal handling for PID 1: ignore or handle signals deliberately; `SIGTERM`/`SIGUSR1`/`SIGUSR2` trigger reboot/poweroff paths; `Ctrl+Alt+Del` (`SIGINT` via `reboot(RB_DISABLE_CAD)`) handled.
   *Done when:* each signal produces the documented action in the boot test.
-- [ ] **2.3** Clean shutdown sequence: send `SIGTERM` to all processes, wait, `SIGKILL` the rest, `sync`, unmount filesystems (reverse order), then `reboot()`. Move `reboot`/`poweroff` from the shell to ask init to do this.
+- [x] **2.3** Clean shutdown sequence: send `SIGTERM` to all processes, wait, `SIGKILL` the rest, `sync`, unmount filesystems (reverse order), then `reboot()`. Move `reboot`/`poweroff` from the shell to ask init to do this.
   *Done when:* poweroff after writing to a disk (Phase 4) loses no data and filesystems are unmounted cleanly.
 - [ ] **2.4** Extra mounts: `devpts` on `/dev/pts`, `tmpfs` on `/tmp`, `/run`, `/dev/shm`; create `/dev/stdin|stdout|stderr` symlinks.
   *Done when:* the mounts appear in `/proc/mounts` at every boot.

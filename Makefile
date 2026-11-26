@@ -1,7 +1,7 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 C_SOURCES := init/init.c src/shell/shell.c
-TEST_SOURCES := tests/test_orphan_reap.c tests/test_signals.c
+TEST_SOURCES := tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c
 SOURCES   := $(C_SOURCES) scripts/build-initramfs.sh
 
 .PHONY: all kernel run run-serial test check clean
@@ -28,6 +28,7 @@ test: $(INITRAMFS)
 	bash scripts/boot-test.sh
 	bash scripts/test-orphan-reap.sh
 	bash scripts/test-signals.sh
+	bash scripts/test-shutdown.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:

@@ -1,7 +1,7 @@
 #include <dirent.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -131,15 +131,15 @@ int main(void) {
         } else if (strcmp(cmd, "cat") == 0) {
             cmd_cat(arg);
         } else if (strcmp(cmd, "reboot") == 0) {
-            printf("Rebooting...\n");
+            printf("Requesting reboot...\n");
             fflush(stdout);
-            sync();
-            reboot(RB_AUTOBOOT);
+            kill(1, SIGUSR2);
+            break;
         } else if (strcmp(cmd, "poweroff") == 0) {
-            printf("Powering off...\n");
+            printf("Requesting poweroff...\n");
             fflush(stdout);
-            sync();
-            reboot(RB_POWER_OFF);
+            kill(1, SIGTERM);
+            break;
         } else if (strcmp(cmd, "exit") == 0) {
             break;
         } else {

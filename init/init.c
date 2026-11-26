@@ -80,7 +80,84 @@ static void reset_child_signals(void) {
     }
 }
 
-/* Executes the poweroff or reboot action associated with a PID 1 signal. */
+/* Reaps any remaining child processes; returns 1 if all children are gone. */
+static int reap_all_nonblocking(void) {
+    while (1) {
+        int status = 0;
+        pid_t reaped = waitpid(-1, &status, WNOHANG);
+        if (reaped > 0) {
+            continue;
+        }
+        if (reaped == 0) {
+            return 0;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == ECHILD) {
+            return 1;
+        }
+        return 1;
+    }
+}
+
+/* Waits up to max_ms milliseconds for all child processes to exit. */
+static int wait_for_children_exit(int max_ms) {
+    int elapsed = 0;
+    while (elapsed < max_ms) {
+        if (reap_all_nonblocking()) {
+            return 1;
+        }
+        usleep(50000);
+        elapsed += 50;
+    }
+    return reap_all_nonblocking();
+}
+
+/* Unmounts all mounted filesystems (except /) in reverse mount order. */
+static void unmount_filesystems(void) {
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) {
+        printf("[ERR] Could not open /proc/mounts for unmount: %s\n", strerror(errno));
+        return;
+    }
+
+    char targets[64][256];
+    char fstypes[64][64];
+    size_t count = 0;
+    char line[512];
+
+    while (fgets(line, sizeof(line), f) && count < 64) {
+        char dev[128];
+        if (sscanf(line, "%127s %255s %63s", dev, targets[count], fstypes[count]) == 3) {
+            count++;
+        }
+    }
+    fclose(f);
+
+    for (size_t i = count; i > 0; i--) {
+        const char *target = targets[i - 1];
+        const char *fstype = fstypes[i - 1];
+
+        if (strcmp(target, "/") == 0) {
+            if (strcmp(fstype, "rootfs") != 0 &&
+                mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL) == 0) {
+                printf("[INIT] Remounted / read-only\n");
+            }
+            continue;
+        }
+
+        if (umount(target) == 0) {
+            printf("[INIT] Unmounted %s\n", target);
+        } else if (errno == EBUSY && umount2(target, MNT_DETACH) == 0) {
+            printf("[INIT] Detached busy mount %s\n", target);
+        } else {
+            printf("[ERR] Failed to unmount %s: %s\n", target, strerror(errno));
+        }
+    }
+}
+
+/* Executes the clean shutdown sequence and poweroff/reboot for a PID 1 signal. */
 static void handle_pending_shutdown(int sig) {
     int reboot_cmd = RB_POWER_OFF;
 
@@ -105,8 +182,23 @@ static void handle_pending_shutdown(int sig) {
         return;
     }
 
+    printf("[INIT] Sending SIGTERM to all processes...\n");
     fflush(stdout);
+    kill(-1, SIGTERM);
+
+    if (!wait_for_children_exit(2000)) {
+        printf("[INIT] Sending SIGKILL to remaining processes...\n");
+        fflush(stdout);
+        kill(-1, SIGKILL);
+        wait_for_children_exit(500);
+    }
+
     sync();
+    unmount_filesystems();
+    sync();
+
+    printf("[INIT] %s...\n", reboot_cmd == RB_AUTOBOOT ? "Rebooting" : "Powering off");
+    fflush(stdout);
     reboot(reboot_cmd);
 
     /* Only reached if reboot() fails; PID 1 must never exit. */
