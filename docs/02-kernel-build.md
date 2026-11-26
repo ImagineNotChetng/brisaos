@@ -68,4 +68,32 @@ The options in [Configuration Choices](#configuration-choices) were originally e
 
 Change `KERNEL_VERSION` and `KERNEL_SHA256` in `scripts/build-kernel.sh` (take the checksum from `https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc`), run `make kernel`, save the updated `.config` as above, and make sure `make test` passes.
 
-*(In the future, we can trim unused drivers from `minimal.config` to shrink `bzImage` further and speed up boot time even more.)*
+---
+
+## Trimmed Options (roadmap 5.7)
+
+On top of moving optional drivers to modules (option 6 above), these were **disabled** because nothing on a modern x86_64 desktop or in QEMU uses them (`olddefconfig` then dropped the options that depended on them):
+
+| Removed | Why |
+| :--- | :--- |
+| `NFS_FS`, `ROOT_NFS` (with `SUNRPC`, `LOCKD`) | Network filesystems / network root; WinLinux boots from a local disk |
+| `NET_9P` (with `9P_FS`) | QEMU host folder sharing; not used |
+| `PCCARD` (PCMCIA, CardBus, Yenta) | Laptop card slots obsolete since ~2010 |
+| `AGP` (with `AGP_INTEL`, `AGP_AMD64`) | Pre-PCIe graphics bus (`INTEL_GTT`, needed by `i915`, became a module with it) |
+| `PATA_AMD`, `PATA_OLDPIIX`, `PATA_SCH` | Legacy parallel-IDE controllers (`ATA_PIIX`, used by QEMU's IDE/CD-ROM, and AHCI stay) |
+| `MACINTOSH_DRIVERS`, `EEEPC_LAPTOP`, `HW_RANDOM_VIA` | Hardware-specific drivers for Apple, Asus Eee PC and VIA CPUs |
+| `FTRACE`, `KPROBES`, `BLK_DEV_IO_TRACE`, `SCHEDSTATS`, `DEBUG_STACK_USAGE`, `ACPI_DEBUG` | Kernel tracing and debugging aids with run-time cost; `DEBUG_STACK_USAGE` also printed "used greatest stack depth" lines on the console |
+
+Deliberately **kept** although unused today: `NETFILTER` (firewall, task 6.7), SELinux/audit (security model, Phase 13), device-mapper (disk encryption/LVM), `ISO9660_FS` (installer ISO, Phase 14), and the input menus for joysticks, tablets and touchscreens.
+
+## Size and Boot Time
+
+Measured with [`scripts/measure-boot.sh`](../scripts/measure-boot.sh) (`bash scripts/measure-boot.sh [runs]`): average of 5 headless initramfs boots in QEMU with KVM (512 MiB, serial console) on the development machine (WSL2). *Kernel* is the kernel's own timestamp of `Run /init as init process`; *prompt* is wall-clock time from starting QEMU to the first `winlinux> ` prompt (includes QEMU start-up, firmware, kernel, `init`, `devd` coldplug and module loading).
+
+| Configuration | `bzImage` (bytes) | Modules (bytes) | `initramfs.cpio.gz` (bytes) | Kernel → `/init` | QEMU start → prompt |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `v0.5` (before Phase 5, all drivers built in) | 14,566,400 | — | 1,758,823 | 1.571 s | 3.259 s |
+| After 5.2 (optional drivers as XZ modules) | 11,420,672 | 3,557,391 | 4,973,578 | 1.154 s | 2.736 s |
+| After 5.7 (unused options removed) | **9,491,456** | 3,267,442 | 4,711,166 | **1.037 s** | **2.461 s** |
+
+Overall `bzImage` shrank by 35% and the kernel reaches `/init` 34% sooner. The initramfs grew because it now carries the modules, `devd`, keymaps and time zones; only the modules a machine needs are ever loaded into kernel memory.

@@ -53,7 +53,7 @@ Drivers that are needed to boot and reach the root filesystem stay **built into*
 | Sound | the whole ALSA stack (`snd`, `snd-pcm`, `snd-hda-intel`, ...) |
 | Wi-Fi stack | `cfg80211`, `mac80211` |
 
-This took `bzImage` from 14,566,400 to 11,420,672 bytes.
+This took `bzImage` from 14,566,400 to 11,420,672 bytes; trimming unused options (task 5.7) brought it to 9,491,456 (see [`docs/02`](02-kernel-build.md#size-and-boot-time)).
 
 Modules are compressed with XZ (`CONFIG_MODULE_COMPRESS_XZ`) and the kernel decompresses them itself (`CONFIG_MODULE_DECOMPRESS`): the whole tree is about 3 MiB instead of 19 MiB. `make kernel` installs them into `build/modules/<release>/` (via `modules_install`, which also runs the host's `depmod` to generate `modules.dep` and `modules.alias`); `make` and `make disk` copy `kernel/`, `modules.dep`, `modules.alias` and `modules.builtin` to `/lib/modules/<release>/`.
 
