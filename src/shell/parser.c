@@ -606,3 +606,193 @@ void sh_free_pipeline(struct sh_pipeline *pl) {
     pl->cmds = NULL;
     pl->count = 0;
 }
+
+static int list_push_item(struct sh_list *out, size_t *cap, const char *start, size_t len,
+                          enum sh_sep sep) {
+    char *copy = malloc(len + 1);
+    if (!copy) {
+        return -1;
+    }
+    memcpy(copy, start, len);
+    copy[len] = '\0';
+
+    if (out->count >= *cap) {
+        size_t new_cap = *cap == 0 ? 4 : (*cap) * 2;
+        struct sh_list_item *tmp = realloc(out->items, new_cap * sizeof(*tmp));
+        if (!tmp) {
+            free(copy);
+            return -1;
+        }
+        out->items = tmp;
+        *cap = new_cap;
+    }
+    out->items[out->count].cmd_text = copy;
+    out->items[out->count].sep = sep;
+    out->count++;
+    return 0;
+}
+
+static int has_non_ws(const char *start, const char *end) {
+    for (const char *q = start; q < end; q++) {
+        if (!is_ws(*q)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int sh_split_list(const char *line, struct sh_list *out, char *errbuf, size_t errbuf_sz) {
+    if (!line || !out) {
+        set_err(errbuf, errbuf_sz, "invalid argument");
+        return -1;
+    }
+
+    out->items = NULL;
+    out->count = 0;
+    if (errbuf && errbuf_sz > 0) {
+        errbuf[0] = '\0';
+    }
+
+    size_t cap = 0;
+    const char *seg_start = line;
+    const char *p = line;
+    int in_squote = 0;
+    int in_dquote = 0;
+    int seg_has_word = 0;
+
+    while (*p != '\0') {
+        char c = *p;
+
+        if (in_squote) {
+            if (c == '\'') {
+                in_squote = 0;
+            }
+            p++;
+            continue;
+        }
+
+        if (in_dquote) {
+            if (c == '\\') {
+                if (p[1] == '\0') {
+                    set_err(errbuf, errbuf_sz, "unclosed double quote");
+                    goto fail;
+                }
+                p += 2;
+                continue;
+            }
+            if (c == '"') {
+                in_dquote = 0;
+            }
+            p++;
+            continue;
+        }
+
+        if (c == '\\') {
+            if (p[1] == '\0') {
+                set_err(errbuf, errbuf_sz, "trailing backslash");
+                goto fail;
+            }
+            seg_has_word = 1;
+            p += 2;
+            continue;
+        }
+
+        if (c == '\'') {
+            in_squote = 1;
+            seg_has_word = 1;
+            p++;
+            continue;
+        }
+
+        if (c == '"') {
+            in_dquote = 1;
+            seg_has_word = 1;
+            p++;
+            continue;
+        }
+
+        if (c == '#' && !seg_has_word) {
+            break;
+        }
+
+        enum sh_sep sep = SH_SEP_END;
+        size_t adv = 0;
+        if (c == ';') {
+            sep = SH_SEP_SEMI;
+            adv = 1;
+        } else if (c == '&' && p[1] == '&') {
+            sep = SH_SEP_AND;
+            adv = 2;
+        } else if (c == '|' && p[1] == '|') {
+            sep = SH_SEP_OR;
+            adv = 2;
+        }
+
+        if (adv > 0) {
+            if (!has_non_ws(seg_start, p)) {
+                set_err(errbuf, errbuf_sz,
+                        sep == SH_SEP_SEMI ? "unexpected ';'"
+                                           : (sep == SH_SEP_AND ? "unexpected '&&'"
+                                                                : "unexpected '||'"));
+                goto fail;
+            }
+            if (list_push_item(out, &cap, seg_start, (size_t)(p - seg_start), sep) < 0) {
+                set_err(errbuf, errbuf_sz, "out of memory");
+                goto fail;
+            }
+            p += adv;
+            seg_start = p;
+            seg_has_word = 0;
+            continue;
+        }
+
+        if (!is_ws(c)) {
+            seg_has_word = 1;
+        } else if (c == '\n') {
+            seg_has_word = 0;
+        }
+        p++;
+    }
+
+    if (in_squote) {
+        set_err(errbuf, errbuf_sz, "unclosed single quote");
+        goto fail;
+    }
+    if (in_dquote) {
+        set_err(errbuf, errbuf_sz, "unclosed double quote");
+        goto fail;
+    }
+
+    if (has_non_ws(seg_start, p)) {
+        if (list_push_item(out, &cap, seg_start, (size_t)(p - seg_start), SH_SEP_END) < 0) {
+            set_err(errbuf, errbuf_sz, "out of memory");
+            goto fail;
+        }
+    } else if (out->count > 0) {
+        enum sh_sep last_sep = out->items[out->count - 1].sep;
+        if (last_sep == SH_SEP_AND || last_sep == SH_SEP_OR) {
+            set_err(errbuf, errbuf_sz, "unexpected end of line after operator");
+            goto fail;
+        }
+    }
+
+    return 0;
+
+fail:
+    sh_free_list(out);
+    return -1;
+}
+
+void sh_free_list(struct sh_list *list) {
+    if (!list) {
+        return;
+    }
+    if (list->items) {
+        for (size_t i = 0; i < list->count; i++) {
+            free(list->items[i].cmd_text);
+        }
+        free(list->items);
+    }
+    list->items = NULL;
+    list->count = 0;
+}

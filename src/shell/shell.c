@@ -15,11 +15,58 @@
 
 extern char **environ;
 
+#define HISTORY_MAX 256
+
 struct shell_state {
     int last_status;
     int should_exit;
     int power_sig;
+    char *history[HISTORY_MAX];
+    size_t history_count;
 };
+
+static void history_add(struct shell_state *state, const char *line) {
+    if (!line) {
+        return;
+    }
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+        len--;
+    }
+    size_t non_ws = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (line[i] != ' ' && line[i] != '\t') {
+            non_ws = 1;
+            break;
+        }
+    }
+    if (!non_ws) {
+        return;
+    }
+
+    char *copy = malloc(len + 1);
+    if (!copy) {
+        return;
+    }
+    memcpy(copy, line, len);
+    copy[len] = '\0';
+
+    if (state->history_count >= HISTORY_MAX) {
+        free(state->history[0]);
+        memmove(&state->history[0], &state->history[1],
+                (HISTORY_MAX - 1) * sizeof(state->history[0]));
+        state->history_count = HISTORY_MAX - 1;
+    }
+    state->history[state->history_count++] = copy;
+}
+
+static void history_free(struct shell_state *state) {
+    for (size_t i = 0; i < state->history_count; i++) {
+        free(state->history[i]);
+        state->history[i] = NULL;
+    }
+    state->history_count = 0;
+}
 
 static void cmd_help(void) {
     printf("Available commands:\n");
@@ -29,12 +76,15 @@ static void cmd_help(void) {
     printf("  uptime        - Show time since boot (/proc/uptime)\n");
     printf("  ls [path]     - List directory contents (default: /)\n");
     printf("  cat [file...] - Print file contents or standard input\n");
+    printf("  cd [dir]      - Change working directory\n");
+    printf("  pwd           - Print working directory\n");
+    printf("  history       - Show command history\n");
     printf("  export [K=V]  - Set or display environment variables\n");
     printf("  unset <VAR>   - Remove environment variables\n");
     printf("  env           - Print current environment variables\n");
     printf("  reboot        - Restart the machine\n");
     printf("  poweroff      - Shut down the machine\n");
-    printf("  exit          - Exit the shell\n");
+    printf("  exit [code]   - Exit the shell\n");
 }
 
 static void cmd_clear(void) {
@@ -212,10 +262,88 @@ static int cmd_unset(size_t argc, char *const argv[]) {
     return rc;
 }
 
+static int cmd_pwd(void) {
+    char buf[1024];
+    if (!getcwd(buf, sizeof(buf))) {
+        fprintf(stderr, "[ERR] pwd: %s\n", strerror(errno));
+        return 1;
+    }
+    printf("%s\n", buf);
+    return 0;
+}
+
+static int cmd_cd(size_t argc, char *const argv[]) {
+    const char *target = NULL;
+    int print_new = 0;
+
+    if (argc <= 1) {
+        target = getenv("HOME");
+        if (!target || target[0] == '\0') {
+            target = "/";
+        }
+    } else if (strcmp(argv[1], "-") == 0) {
+        target = getenv("OLDPWD");
+        if (!target || target[0] == '\0') {
+            fprintf(stderr, "[ERR] cd: OLDPWD not set\n");
+            return 1;
+        }
+        print_new = 1;
+    } else {
+        target = argv[1];
+    }
+
+    char oldpwd[1024];
+    int has_old = (getcwd(oldpwd, sizeof(oldpwd)) != NULL);
+
+    if (chdir(target) < 0) {
+        fprintf(stderr, "[ERR] cd: %s: %s\n", target, strerror(errno));
+        return 1;
+    }
+
+    if (has_old) {
+        setenv("OLDPWD", oldpwd, 1);
+    }
+    char newpwd[1024];
+    if (getcwd(newpwd, sizeof(newpwd)) != NULL) {
+        setenv("PWD", newpwd, 1);
+        if (print_new) {
+            printf("%s\n", newpwd);
+        }
+    }
+    return 0;
+}
+
+static int cmd_history(struct shell_state *state, size_t argc, char *const argv[]) {
+    if (argc > 1 && strcmp(argv[1], "-c") == 0) {
+        history_free(state);
+        return 0;
+    }
+    for (size_t i = 0; i < state->history_count; i++) {
+        printf("  %4zu  %s\n", i + 1, state->history[i]);
+    }
+    return 0;
+}
+
+static int cmd_exit(struct shell_state *state, size_t argc, char *const argv[]) {
+    state->should_exit = 1;
+    if (argc <= 1) {
+        return state->last_status;
+    }
+    char *endptr = NULL;
+    errno = 0;
+    long code = strtol(argv[1], &endptr, 10);
+    if (errno != 0 || endptr == argv[1] || *endptr != '\0') {
+        fprintf(stderr, "[ERR] exit: numeric argument required: %s\n", argv[1]);
+        return 2;
+    }
+    return (int)(code & 0xff);
+}
+
 static int is_builtin_cmd(const char *name) {
     static const char *const builtins[] = {
         "help", "clear", "mem", "uptime", "ls", "cat",
-        "env", "export", "unset", "reboot", "poweroff", "exit",
+        "cd", "pwd", "history", "env", "export", "unset",
+        "reboot", "poweroff", "exit",
     };
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
         if (strcmp(name, builtins[i]) == 0) {
@@ -252,6 +380,15 @@ static int run_builtin_cmd(const struct sh_cmd *cmd, void *userdata) {
     if (strcmp(name, "cat") == 0) {
         return cmd_cat(cmd->argc, cmd->argv);
     }
+    if (strcmp(name, "cd") == 0) {
+        return cmd_cd(cmd->argc, cmd->argv);
+    }
+    if (strcmp(name, "pwd") == 0) {
+        return cmd_pwd();
+    }
+    if (strcmp(name, "history") == 0) {
+        return cmd_history(state, cmd->argc, cmd->argv);
+    }
     if (strcmp(name, "env") == 0) {
         return cmd_env();
     }
@@ -276,16 +413,58 @@ static int run_builtin_cmd(const struct sh_cmd *cmd, void *userdata) {
         return 0;
     }
     if (strcmp(name, "exit") == 0) {
-        state->should_exit = 1;
-        return state->last_status;
+        return cmd_exit(state, cmd->argc, cmd->argv);
     }
     return 127;
+}
+
+static void eval_line(struct shell_state *state, const char *line) {
+    struct sh_list list;
+    char err[128];
+    if (sh_split_list(line, &list, err, sizeof(err)) < 0) {
+        printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
+        state->last_status = 2;
+        return;
+    }
+
+    int should_run = 1;
+    for (size_t i = 0; i < list.count && !state->should_exit; i++) {
+        if (should_run) {
+            struct sh_pipeline pl;
+            struct sh_expand_ctx ctx = {
+                .last_status = state->last_status,
+                .expand_vars = 1,
+                .getenv_fn = NULL,
+            };
+            if (sh_parse_pipeline(list.items[i].cmd_text, &pl, &ctx, err, sizeof(err)) < 0) {
+                printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
+                state->last_status = 2;
+                break;
+            }
+            if (pl.count > 0) {
+                state->last_status =
+                    sh_exec_pipeline(&pl, is_builtin_cmd, run_builtin_cmd, state);
+            }
+            sh_free_pipeline(&pl);
+        }
+
+        enum sh_sep sep = list.items[i].sep;
+        if (sep == SH_SEP_AND) {
+            should_run = (state->last_status == 0);
+        } else if (sep == SH_SEP_OR) {
+            should_run = (state->last_status != 0);
+        } else {
+            should_run = 1;
+        }
+    }
+
+    sh_free_list(&list);
 }
 
 int main(void) {
     char *input = NULL;
     size_t input_cap = 0;
-    struct shell_state state = { .last_status = 0, .should_exit = 0, .power_sig = 0 };
+    struct shell_state state = {0};
 
     printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
 
@@ -298,26 +477,11 @@ int main(void) {
             break;
         }
 
-        struct sh_pipeline pl;
-        struct sh_expand_ctx ctx = {
-            .last_status = state.last_status,
-            .expand_vars = 1,
-            .getenv_fn = NULL,
-        };
-        char err[128];
-        if (sh_parse_pipeline(input, &pl, &ctx, err, sizeof(err)) < 0) {
-            printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
-            state.last_status = 2;
-            continue;
-        }
-
-        if (pl.count > 0) {
-            state.last_status = sh_exec_pipeline(&pl, is_builtin_cmd, run_builtin_cmd, &state);
-        }
-
-        sh_free_pipeline(&pl);
+        history_add(&state, input);
+        eval_line(&state, input);
     }
 
+    history_free(&state);
     free(input);
     if (state.power_sig != 0) {
         kill(1, state.power_sig);

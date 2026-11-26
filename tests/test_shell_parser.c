@@ -193,6 +193,27 @@ static void test_pipeline_and_redirs(void) {
     assert(sh_parse_pipeline("ls > | cat", &pl, NULL, err, sizeof(err)) == -1);
 }
 
+static void test_list_splitting(void) {
+    struct sh_list list;
+    char err[128];
+
+    assert(sh_split_list("echo a; false && echo b || echo c; echo \"x&&y;z\" ;", &list, err,
+                         sizeof(err)) == 0);
+    assert(list.count == 5);
+    assert(list.items[0].sep == SH_SEP_SEMI);
+    assert(list.items[1].sep == SH_SEP_AND);
+    assert(list.items[2].sep == SH_SEP_OR);
+    assert(list.items[3].sep == SH_SEP_SEMI);
+    assert(list.items[4].sep == SH_SEP_SEMI);
+    assert(strstr(list.items[4].cmd_text, "echo") != NULL);
+    sh_free_list(&list);
+
+    assert(sh_split_list("; echo a", &list, err, sizeof(err)) == -1);
+    assert(sh_split_list("echo a &&", &list, err, sizeof(err)) == -1);
+    assert(sh_split_list("echo a || ", &list, err, sizeof(err)) == -1);
+    assert(sh_split_list("echo a ;; echo b", &list, err, sizeof(err)) == -1);
+}
+
 int main(void) {
     RUN_TEST(test_basic_and_empty);
     RUN_TEST(test_single_and_double_quotes);
@@ -201,6 +222,7 @@ int main(void) {
     RUN_TEST(test_unlimited_arguments);
     RUN_TEST(test_variable_expansion);
     RUN_TEST(test_pipeline_and_redirs);
+    RUN_TEST(test_list_splitting);
 
     printf("All %d shell parser unit tests passed.\n", tests_run);
     return 0;

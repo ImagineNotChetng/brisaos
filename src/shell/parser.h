@@ -29,6 +29,33 @@ struct sh_pipeline {
     size_t count;
 };
 
+enum sh_sep {
+    SH_SEP_END = 0,
+    SH_SEP_SEMI,
+    SH_SEP_AND,
+    SH_SEP_OR
+};
+
+struct sh_list_item {
+    char *cmd_text;
+    enum sh_sep sep;
+};
+
+struct sh_list {
+    struct sh_list_item *items;
+    size_t count;
+};
+
+/*
+ * Splits a shell command line on unquoted ';', '&&', and '||' operators,
+ * respecting quotes, backslash escapes, and '#' comments.
+ * Returns 0 on success (caller frees with sh_free_list), or -1 on syntax error.
+ */
+int sh_split_list(const char *line, struct sh_list *out, char *errbuf, size_t errbuf_sz);
+
+/* Frees all memory owned by a sh_list structure. */
+void sh_free_list(struct sh_list *list);
+
 /*
  * Tokenizes a shell command line into dynamically allocated argument strings.
  * Handles single quotes, double quotes, backslash escapes, and '#' comments.
