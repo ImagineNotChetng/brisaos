@@ -1,0 +1,64 @@
+# Core Utilities (`/bin`)
+
+Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-utilities.md), WinLinux provides its own minimal C core utilities under [`src/utils/`](../src/utils/), statically linked against `musl` and installed into `/bin/` inside the `initramfs`.
+
+---
+
+## Build and Static Analysis
+
+- [`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) compiles every utility listed in `UTILS` with `musl-gcc -static -Wall -Wextra -Werror -O2` and installs it to `/bin/<name>` (`0755`).
+- [`Makefile`](../Makefile) includes `src/utils/*.c` in `C_SOURCES` so `make check` runs `musl-gcc -fanalyzer` across all utilities on every build and CI run.
+
+---
+
+## Utility Reference
+
+### File and Directory Operations
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `ls` | [`ls.c`](../src/utils/ls.c) | `ls [-a] [-l] [-1] [PATH...]`: sorted listing; directories end in `/`, `-l` prints mode/links/size |
+| `cat` | [`cat.c`](../src/utils/cat.c) | `cat [-n] [FILE...]`: prints files or `stdin` (`-`), `-n` numbers output lines |
+| `mkdir` | [`mkdir.c`](../src/utils/mkdir.c) | `mkdir [-p] [-m MODE] DIR...`: creates directories (`-p` creates parents) |
+| `rmdir` | [`rmdir.c`](../src/utils/rmdir.c) | `rmdir [-p] DIR...`: removes empty directories (`-p` removes empty parents) |
+| `rm` | [`rm.c`](../src/utils/rm.c) | `rm [-r\|-R] [-f] PATH...`: removes files or recursive directory trees |
+| `cp` | [`cp.c`](../src/utils/cp.c) | `cp [-r\|-R] [-f] SRC... DST`: copies files, symlinks, and directories |
+| `mv` | [`mv.c`](../src/utils/mv.c) | `mv [-f] SRC... DST`: `rename()` with cross-filesystem copy+unlink fallback (`EXDEV`) |
+| `touch` | [`touch.c`](../src/utils/touch.c) | `touch [-c] FILE...`: updates timestamps via `utimensat()` or creates empty files |
+| `ln` | [`ln.c`](../src/utils/ln.c) | `ln [-s] [-f] TARGET... LINK`: creates hard links or symbolic links (`-s`) |
+| `chmod` | [`chmod.c`](../src/utils/chmod.c) | `chmod OCTAL_MODE FILE...`: updates file permissions |
+
+### Text Processing
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `echo` | [`echo.c`](../src/utils/echo.c) | `echo [-n] [ARG...]`: prints arguments separated by spaces (`-n` omits newline) |
+| `head` | [`head.c`](../src/utils/head.c) | `head [-n N] [FILE...]`: prints first `N` lines (default `10`) |
+| `tail` | [`tail.c`](../src/utils/tail.c) | `tail [-n N] [FILE...]`: prints last `N` lines (default `10`) using a ring buffer |
+| `grep` | [`grep.c`](../src/utils/grep.c) | `grep [-ivncqEF] PATTERN [FILE...]`: POSIX regex or fixed-string (`-F`) line matching |
+| `wc` | [`wc.c`](../src/utils/wc.c) | `wc [-l] [-w] [-c] [FILE...]`: counts lines, words, and bytes |
+
+### Process, Memory, Filesystem, and System Info
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `ps` | [`ps.c`](../src/utils/ps.c) | Lists processes from `/proc/<pid>/stat` and `/proc/<pid>/cmdline` (`PID PPID STAT CMD`) |
+| `kill` | [`kill.c`](../src/utils/kill.c) | `kill [-l \| -s SIG \| -SIG] PID...`: sends signals by number or name (default `SIGTERM`) |
+| `free` | [`free.c`](../src/utils/free.c) | `free [-b\|-k\|-m\|-h]`: reports memory and swap usage from `/proc/meminfo` |
+| `uptime` | [`uptime.c`](../src/utils/uptime.c) | Prints boot duration from `/proc/uptime` and load averages from `/proc/loadavg` |
+| `df` | [`df.c`](../src/utils/df.c) | `df [-h] [-a] [PATH...]`: reports mounted filesystem usage from `/proc/mounts` and `statvfs()` |
+| `du` | [`du.c`](../src/utils/du.c) | `du [-s] [-a] [-h] [PATH...]`: sums disk block usage recursively (`lstat()`) |
+| `mount` | [`mount.c`](../src/utils/mount.c) | `mount` (lists `/proc/mounts`) or `mount [-t TYPE] [-o OPTS] [-rw] SRC TARGET` |
+| `umount` | [`umount.c`](../src/utils/umount.c) | `umount [-f] [-l] TARGET...`: unmounts filesystems via `umount2()` |
+| `dmesg` | [`dmesg.c`](../src/utils/dmesg.c) | `dmesg [-c] [-n LEVEL]`: reads/clears the kernel ring buffer via `klogctl()` |
+| `uname` | [`uname.c`](../src/utils/uname.c) | `uname [-asnrvm]`: prints system/kernel identification via `uname()` |
+| `date` | [`date.c`](../src/utils/date.c) | `date [-u] [+FORMAT]`: prints local or UTC (`-u`) time via `strftime()` |
+| `sleep` | [`sleep.c`](../src/utils/sleep.c) | `sleep SECONDS`: sleeps (fractional seconds supported) via `nanosleep()` |
+| `clear` | [`clear.c`](../src/utils/clear.c) | Clears the terminal (`\033[2J\033[H`) |
+
+---
+
+## Testing
+
+- Host unit tests in [`tests/test_utils.c`](../tests/test_utils.c) verify file, text, process, and system utilities directly against the compiled `./build/<util>` binaries.
+- Kernel/root-privileged utilities (`mount`, `umount`, `dmesg`) and live `/proc`/`/sys` interactions are verified inside QEMU by [`scripts/boot-test.sh`](../scripts/boot-test.sh).

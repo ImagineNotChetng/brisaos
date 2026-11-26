@@ -30,7 +30,7 @@ WinLinux 1.0 is released when all of the following are true:
 | `v0.1` | 0. Foundations | Kernel + own PID 1 + built-in shell boot in QEMU ✅ |
 | `v0.2` | 1. Developer & agent infrastructure | One-command build, automated boot test, CI ✅ |
 | `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly ✅ |
-| `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities |
+| `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities ✅ |
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root |
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles |
 | `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM |
@@ -111,7 +111,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
 
 ---
 
-## Phase 3: Shell & core utilities → `v0.4`
+## Phase 3: Shell & core utilities → `v0.4` ✅
 
 Goal: a usable command line that runs real programs.
 
@@ -133,7 +133,7 @@ Goal: a usable command line that runs real programs.
 - [x] **3.11** Core utilities (own or chosen per 3.2): `ls`, `cat`, `echo`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `touch`, `ln`, `chmod`, `head`, `tail`, `grep`, `wc`, `ps`, `kill`, `free`, `df`, `du`, `mount`, `umount`, `dmesg`, `uname`, `date`, `sleep`, `clear`.
   *Done when:* each has a test in the boot test or unit tests.
 - [x] **3.12** Move `mem`, `uptime` etc. out of the shell into standalone programs (`free`, `uptime`).
-- [ ] **3.13** Document the shell and utilities (`docs/06` updated, `docs/08-core-utilities.md`).
+- [x] **3.13** Document the shell and utilities (`docs/06` updated, `docs/08-core-utilities.md`).
 
 ---
 
