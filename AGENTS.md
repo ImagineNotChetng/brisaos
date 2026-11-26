@@ -76,7 +76,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
   ```
   (run `make kernel` first if `build/bzImage` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
 - When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
-- After pushing, CI (`.github/workflows/ci.yml`) runs the same commands; check that it is green.
+- After pushing any non-documentation change (skip for pure doc updates), CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same commands: you must inspect the GitHub Actions run for that commit using `gh` (e.g., `gh run list --commit <sha>` and `gh run watch <id> --exit-status`, in foreground or background). If CI fails, diagnose the failure and keep fixing until CI passes.
 
 ## Conventions
 
