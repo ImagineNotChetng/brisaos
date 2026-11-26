@@ -5,7 +5,7 @@ UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c
-SOURCES      := $(C_SOURCES) src/utils/input_class.h init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab etc/devd.rules $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+SOURCES      := $(C_SOURCES) src/utils/input_class.h init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
@@ -70,6 +70,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-consoles.sh
 	bash scripts/test-hotplug.sh
 	bash scripts/test-time.sh
+	bash scripts/test-keymap.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:

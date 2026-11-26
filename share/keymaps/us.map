@@ -1,0 +1,54 @@
+# US (QWERTY) console keymap for loadkeys.
+# <keycode> <plain> <shift> <altgr>   symbols: a character, U+XXXX, dead_<accent> or none
+# Number row
+41 ` ~ none
+2 1 ! none
+3 2 @ @
+4 3 # none
+5 4 $ $
+6 5 % none
+7 6 ^ none
+8 7 & {
+9 8 * [
+10 9 ( ]
+11 0 ) }
+12 - _ \
+13 = + none
+# Top letter row
+16 q Q none
+17 w W none
+18 e E none
+19 r R none
+20 t T none
+21 y Y none
+22 u U none
+23 i I none
+24 o O none
+25 p P none
+26 [ { none
+27 ] } ~
+# Home row
+30 a A none
+31 s S none
+32 d D none
+33 f F none
+34 g G none
+35 h H none
+36 j J none
+37 k K none
+38 l L none
+39 ; : none
+40 ' " none
+43 \ | none
+# Bottom row (86 is the extra ISO key next to left Shift)
+86 < > |
+44 z Z none
+45 x X none
+46 c C none
+47 v V none
+48 b B none
+49 n N none
+50 m M none
+51 , < none
+52 . > none
+53 / ? none

@@ -78,7 +78,7 @@ WinLinux starts four independent shell services from [`etc/services.d/`](../etc/
 
 Each console runs in its own session (`setsid()`) with its own controlling terminal (`TIOCSCTTY`), so exiting or restarting one shell does not affect the others.
 
-`devd.conf` starts the device manager `/sbin/devd` (see [`docs/10`](10-devices.md)).
+`devd.conf` starts the device manager `/sbin/devd`, and the one-shot `keymap.conf` (`restart=never`) loads the console keyboard layout (see [`docs/10`](10-devices.md)).
 
 ---
 

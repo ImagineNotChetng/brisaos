@@ -61,6 +61,7 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | Utility | Source | Supported Flags / Behavior |
 | :--- | :--- | :--- |
 | `lsinput` | [`lsinput.c`](../src/utils/lsinput.c) | `lsinput [DIR]`: lists `/dev/input/event*` devices with type (keyboard, mouse, touchpad...), name and capabilities (see [`docs/10`](10-devices.md#input-devices)) |
+| `loadkeys` | [`loadkeys.c`](../src/utils/loadkeys.c) | `loadkeys [-t] [NAME\|FILE]`, `loadkeys -d KEYCODE`: loads a console keyboard layout (default from `/etc/keymap`) or prints one key's entry (see [`docs/10`](10-devices.md#keyboard-layouts-text-console)) |
 | `lsmod` | [`lsmod.c`](../src/utils/lsmod.c) | Lists loaded modules from `/proc/modules` (`Module Size Used by`) |
 | `modprobe` (`/sbin`) | [`modprobe.c`](../src/utils/modprobe.c) | `modprobe [-q] [-n] [-v] [-d MODDIR] NAME\|ALIAS...`: loads modules and their dependencies (see [`docs/10`](10-devices.md#kernel-modules)) |
 

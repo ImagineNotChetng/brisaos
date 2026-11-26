@@ -1,0 +1,55 @@
+# Latin American (ISO QWERTY) console keymap for loadkeys.
+# <keycode> <plain> <shift> <altgr>   symbols: a character, U+XXXX, dead_<accent> or none
+# Dead keys compose with the next letter (´ + e = é, ¨ + u = ü, ` + a = à, ^ + o = ô).
+# Number row
+41 | ° ¬
+2 1 ! none
+3 2 " none
+4 3 # none
+5 4 $ none
+6 5 % none
+7 6 & none
+8 7 / none
+9 8 ( none
+10 9 ) none
+11 0 = none
+12 ' ? \
+13 ¿ ¡ none
+# Top letter row
+16 q Q @
+17 w W none
+18 e E none
+19 r R none
+20 t T none
+21 y Y none
+22 u U none
+23 i I none
+24 o O none
+25 p P none
+26 dead_acute dead_diaeresis none
+27 + * ~
+# Home row
+30 a A none
+31 s S none
+32 d D none
+33 f F none
+34 g G none
+35 h H none
+36 j J none
+37 k K none
+38 l L none
+39 ñ Ñ none
+40 { [ dead_circumflex
+43 } ] dead_grave
+# Bottom row
+86 < > none
+44 z Z none
+45 x X none
+46 c C none
+47 v V none
+48 b B none
+49 n N none
+50 m M none
+51 , ; none
+52 . : none
+53 - _ none

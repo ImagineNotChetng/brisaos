@@ -21,7 +21,7 @@ ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput
+    dmesg uname date sleep clear lsmod lsinput loadkeys
 )
 SBIN_UTILS=(modprobe)
 
@@ -67,6 +67,10 @@ cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$ROOTFS_DIR"
+mkdir -p "$ROOTFS_DIR/usr/share/keymaps"
+cp "$PROJECT_ROOT/share/keymaps/"*.map "$ROOTFS_DIR/usr/share/keymaps/"
+cp "$PROJECT_ROOT/etc/keymap" "$ROOTFS_DIR/etc/keymap"
+chmod 0644 "$ROOTFS_DIR/usr/share/keymaps/"*.map "$ROOTFS_DIR/etc/keymap"
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

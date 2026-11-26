@@ -125,6 +125,35 @@ On a disk boot the change persists. `date -u` always prints UTC.
 
 ---
 
+## Keyboard Layouts (Text Console)
+
+The kernel translates key presses on the virtual terminals (`tty1`–`tty3`) through a keymap table shared by all VTs; its built-in default is US. [`src/utils/loadkeys.c`](../src/utils/loadkeys.c) replaces the printable keys of that table with the `KDSKBENT` ioctl on `/dev/tty0`:
+
+```bash
+loadkeys es        # loads /usr/share/keymaps/es.map
+loadkeys           # loads the layout named in /etc/keymap
+loadkeys -d 39     # prints the current entry of keycode 39: "39 ñ Ñ none"
+loadkeys -t FILE   # checks a keymap file and prints it without loading it
+```
+
+At boot the one-shot service [`etc/services.d/keymap.conf`](../etc/services.d/keymap.conf) (`restart=never`) runs `loadkeys`, which loads the layout named in [`etc/keymap`](../etc/keymap) (default `us`) and prints `[OK] Loaded keymap 'us' (48 keys)`. To make Spanish the default, write `es` (or `latam`) to `/etc/keymap`; on a disk boot this persists. The layout affects the VTs only, not the serial console.
+
+### Keymap files
+
+The layouts live in [`share/keymaps/`](../share/keymaps/) and are installed to `/usr/share/keymaps/`: `us.map` (US QWERTY), `es.map` (Spain) and `latam.map` (Latin America). Each line is `<keycode> <plain> <shift> <altgr>` (Linux keycodes, e.g. `39` is the key right of `L`); `#` starts a comment line. A symbol is:
+
+| Symbol | Meaning | Stored as |
+| :--- | :--- | :--- |
+| One character (`a`, `ñ`, `@`, `€`) or `U+XXXX` | Types that character | Letters (ASCII and Latin-1, e.g. `ñ`, `ç`): `KT_LETTER`, so Caps Lock applies; other Latin-1: `KT_LATIN`; above Latin-1 (`€`): the Unicode code point |
+| `dead_grave`, `dead_acute`, `dead_circumflex`, `dead_tilde`, `dead_diaeresis`, `dead_cedilla` | Accent that combines with the next key (`´` then `e` = `é`) using the kernel's default accent table | `KT_DEAD` |
+| `none` | Nothing | `K_HOLE` |
+
+Each map defines all 48 printable keys, so loading one layout fully replaces the previous one (Escape, Enter, function keys, Ctrl and Alt combinations keep the kernel defaults). Characters between U+0100 and U+0FFF cannot be stored (the kernel would read them as other key types) and are rejected.
+
+The VTs run in UTF-8 mode, so these characters reach programs as UTF-8; the shell's line editor accepts and edits them as whole characters (see [BUG-007](../BUGS.md)).
+
+---
+
 ## Kernel headers for user space
 
 Programs that talk to kernel interfaces (`devd`'s netlink socket, and later input, keyboard and RTC ioctls) need the kernel's UAPI headers (`linux/*.h`). `musl-gcc` does not search `/usr/include`, and adding it would mix in glibc's headers, so [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh) creates `build/uapi/` with symlinks to only `linux/`, `asm/` and `asm-generic/` from the host's `linux-libc-dev` package (installed with `build-essential`). Builds pass `-isystem build/uapi`.
@@ -137,6 +166,8 @@ Programs that talk to kernel interfaces (`devd`'s netlink socket, and later inpu
 * [`tests/test_input.c`](../tests/test_input.c) (`make unit-test`): classification of synthetic keyboards, mice, absolute pointers, touchpads, touchscreens, pen tablets, gamepads and a power button (QEMU cannot emulate a touchpad, so this is where touchpads are tested).
 * [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `modprobe -n -d` on a fake module tree: name and alias resolution, dependency order, built-in and missing modules.
 * [`scripts/test-hotplug.sh`](../scripts/test-hotplug.sh) (`make test`): boots with an empty QEMU xHCI controller, checks the `rtc` rule (symlink and `0644`), that `e1000` was autoloaded at boot and that `lsinput` lists the PS/2 keyboard and mouse; it hot-adds and removes a USB mouse (listed as `mouse`), then uses the QEMU monitor (multiplexed on the serial console with `Ctrl-A c`) to `device_add` a USB disk and checks that `usb_storage` is autoloaded and `/dev/sda` (mode `0660`) and `/dev/disk/by-label/WLUSB` appear, then `device_del`s it and checks that both are gone.
+* [`tests/test_utils.c`](../tests/test_utils.c) (`make unit-test`): `loadkeys -t` parses the three layouts (48 keys each, `ñ`, `€`, dead keys, AltGr symbols) and rejects a malformed file.
+* [`scripts/test-keymap.sh`](../scripts/test-keymap.sh) (`make test`): checks the boot-time `us` layout, loads `es`, `latam` and `us` and reads the kernel table back with `loadkeys -d`, and types real key presses into `tty1` with the QEMU monitor's `sendkey`: with `es`, `echo ñé > /tmp/k` (including a dead acute accent) writes `ñé`; with `latam`, `AltGr+Q` types `@`.
 * [`tests/test_init_logic.c`](../tests/test_init_logic.c) (`make unit-test`): `rtc_to_epoch()` conversion, leap days and rejected out-of-range readings.
 * [`scripts/test-time.sh`](../scripts/test-time.sh) (`make test`): boots with QEMU's RTC at `2031-06-15T10:00:00` UTC and checks the `init` log line, `date -u`, the default `UTC` zone, and local time after pointing `/etc/localtime` at `Europe/Madrid` (`12:CEST`) and `America/Argentina/Buenos_Aires` (`07`, `-0300`).
 * [`scripts/boot-test.sh`](../scripts/boot-test.sh): `lsmod` shows `e1000`, `modprobe 8139too` loads a module by hand, and an unknown module is reported.

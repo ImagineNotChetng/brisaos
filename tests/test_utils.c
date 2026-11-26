@@ -256,7 +256,53 @@ static void test_modprobe_resolution(void) {
     assert(run_util("./build/rm", rm_argv, NULL, 0) == 0);
 }
 
+/* Counts newline-terminated lines in s. */
+static int count_lines(const char *s) {
+    int n = 0;
+    for (; *s != '\0'; s++) {
+        n += *s == '\n';
+    }
+    return n;
+}
+
+static void test_loadkeys_maps(void) {
+    char out[8192];
+
+    char *us[] = {"loadkeys", "-t", "share/keymaps/us.map", NULL};
+    assert(run_util("./build/loadkeys", us, out, sizeof(out)) == 0);
+    assert(count_lines(out) == 48);
+    assert(strstr(out, "\n12 - _ \\\n") != NULL);
+    assert(strstr(out, "\n39 ; : none\n") != NULL);
+
+    char *es[] = {"loadkeys", "-t", "share/keymaps/es.map", NULL};
+    assert(run_util("./build/loadkeys", es, out, sizeof(out)) == 0);
+    assert(count_lines(out) == 48);
+    assert(strstr(out, "\n39 ñ Ñ none\n") != NULL);
+    assert(strstr(out, "\n18 e E €\n") != NULL);
+    assert(strstr(out, "\n40 dead_acute dead_diaeresis {\n") != NULL);
+    assert(strstr(out, "\n26 dead_grave dead_circumflex [\n") != NULL);
+    assert(strstr(out, "\n53 - _ none\n") != NULL);
+
+    char *latam[] = {"loadkeys", "-t", "share/keymaps/latam.map", NULL};
+    assert(run_util("./build/loadkeys", latam, out, sizeof(out)) == 0);
+    assert(count_lines(out) == 48);
+    assert(strstr(out, "\n16 q Q @\n") != NULL);
+    assert(strncmp(out, "41 | ° ¬\n", strlen("41 | ° ¬\n")) == 0);
+    assert(strstr(out, "\n43 } ] dead_grave\n") != NULL);
+
+    char bad[] = "/tmp/winlinux_keymap_XXXXXX";
+    int fd = mkstemp(bad);
+    assert(fd >= 0);
+    const char *bad_lines = "39 ñ Ñ\n"; /* missing the AltGr column */
+    assert(write(fd, bad_lines, strlen(bad_lines)) == (ssize_t)strlen(bad_lines));
+    close(fd);
+    char *invalid[] = {"loadkeys", "-t", bad, NULL};
+    assert(run_util("./build/loadkeys", invalid, out, sizeof(out)) == 1);
+    unlink(bad);
+}
+
 int main(void) {
+    RUN_TEST(test_loadkeys_maps);
     RUN_TEST(test_file_ops_utils);
     RUN_TEST(test_sys_and_proc_utils);
     RUN_TEST(test_modprobe_resolution);

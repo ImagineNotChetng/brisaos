@@ -8,7 +8,7 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput
+    dmesg uname date sleep clear lsmod lsinput loadkeys
 )
 SBIN_UTILS=(modprobe)
 
@@ -63,6 +63,10 @@ cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$STAGE_DIR"
+mkdir -p "$STAGE_DIR/usr/share/keymaps"
+cp "$PROJECT_ROOT/share/keymaps/"*.map "$STAGE_DIR/usr/share/keymaps/"
+cp "$PROJECT_ROOT/etc/keymap" "$STAGE_DIR/etc/keymap"
+chmod 0644 "$STAGE_DIR/usr/share/keymaps/"*.map "$STAGE_DIR/etc/keymap"
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

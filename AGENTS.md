@@ -17,6 +17,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `src/utils/` | Standalone static `musl` core utilities installed into `/bin` and `/sbin` |
 | `src/devd/` | Device manager daemon (`/sbin/devd`): kernel uevents, `/dev` nodes, permissions, symlinks |
 | `etc/` | Base system config (`hostname`, `services.d/`) copied into the initramfs |
+| `share/` | Read-only data installed to `/usr/share` (e.g. `keymaps/`) |
 | `tests/` | Host-side C unit tests (`make unit-test`) |
 | `kernel/minimal.config` | Saved kernel configuration |
 | `Makefile` | Entry point for every build, run and test command (see below) |
