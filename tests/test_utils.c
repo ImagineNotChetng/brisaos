@@ -200,9 +200,66 @@ static void test_sys_and_proc_utils(void) {
     assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
 }
 
+/* Writes text to dir/name. */
+static void write_text(const char *dir, const char *name, const char *text) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *f = fopen(path, "w");
+    assert(f != NULL);
+    fputs(text, f);
+    fclose(f);
+}
+
+static void test_modprobe_resolution(void) {
+    char dir[] = "/tmp/winlinux_mods_XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+    write_text(dir, "modules.dep",
+               "kernel/a/foo-bar.ko.xz: kernel/b/dep1.ko.xz\n"
+               "kernel/b/dep1.ko.xz: kernel/c/dep2.ko\n"
+               "kernel/c/dep2.ko:\n"
+               "kernel/d/other.ko.xz:\n");
+    write_text(dir, "modules.alias",
+               "# Aliases extracted from modules themselves.\n"
+               "alias usb:v1234p*d*ic08* foo_bar\n"
+               "alias usb:v*p*d*ic08* other\n"
+               "alias pci:v00008086d* other\n");
+    write_text(dir, "modules.builtin", "kernel/drivers/x/builtin-mod.ko\n");
+
+    char out[4096], expected[2048];
+    snprintf(expected, sizeof(expected),
+             "insmod %s/kernel/c/dep2.ko\ninsmod %s/kernel/b/dep1.ko.xz\n"
+             "insmod %s/kernel/a/foo-bar.ko.xz\n",
+             dir, dir, dir);
+
+    /* By name ('-' and '_' are equivalent): dependencies first, deepest first. */
+    char *by_name[] = {"modprobe", "-n", "-d", dir, "foo_bar", NULL};
+    assert(run_util("./build/modprobe", by_name, out, sizeof(out)) == 0);
+    assert(strcmp(out, expected) == 0);
+
+    /* By alias: every matching module is loaded. */
+    char *by_alias[] = {"modprobe", "-n", "-d", dir, "usb:v1234p0001d0100ic08isc06", NULL};
+    assert(run_util("./build/modprobe", by_alias, out, sizeof(out)) == 0);
+    assert(strncmp(out, expected, strlen(expected)) == 0);
+    assert(strstr(out, "kernel/d/other.ko.xz") != NULL);
+
+    /* Built-in modules succeed without loading anything. */
+    char *builtin[] = {"modprobe", "-n", "-d", dir, "builtin_mod", NULL};
+    assert(run_util("./build/modprobe", builtin, out, sizeof(out)) == 0);
+    assert(out[0] == '\0');
+
+    /* Unknown names fail; -q keeps stderr quiet. */
+    char *missing[] = {"modprobe", "-q", "-n", "-d", dir, "pci:v0000ABCDd0001", NULL};
+    assert(run_util("./build/modprobe", missing, out, sizeof(out)) == 1);
+    assert(out[0] == '\0');
+
+    char *rm_argv[] = {"rm", "-rf", dir, NULL};
+    assert(run_util("./build/rm", rm_argv, NULL, 0) == 0);
+}
+
 int main(void) {
     RUN_TEST(test_file_ops_utils);
     RUN_TEST(test_sys_and_proc_utils);
+    RUN_TEST(test_modprobe_resolution);
 
     printf("All %d utility unit tests passed.\n", tests_run);
     return 0;

@@ -8,7 +8,7 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | :--- | :--- | :--- |
 | `/bin` | Essential user binaries (`/bin/sh`, core utilities) | `0755` |
 | `/sbin` | System binaries (`init`, filesystem check, mount/swap tools) | `0755` |
-| `/lib` | Shared libraries / kernel modules (future phases) | `0755` |
+| `/lib` | Kernel modules (`/lib/modules/<release>/`), shared libraries in future phases | `0755` |
 | `/usr` | Merged hierarchy containing symlinks to `/bin`, `/sbin`, `/lib` | `0755` |
 | `/usr/bin` | Symlink `-> ../bin` | symlink |
 | `/usr/sbin` | Symlink `-> ../sbin` | symlink |

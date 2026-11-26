@@ -6,7 +6,7 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 
 ## Build and Static Analysis
 
-- [`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) compiles every utility listed in `UTILS` with `musl-gcc -static -Wall -Wextra -Werror -O2` and installs it to `/bin/<name>` (`0755`).
+- [`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) compiles every utility listed in `UTILS` and `SBIN_UTILS` with `musl-gcc -static -Wall -Wextra -Werror -O2` and installs it to `/bin/<name>` or `/sbin/<name>` (`0755`).
 - [`Makefile`](../Makefile) includes `src/utils/*.c` in `C_SOURCES` so `make check` runs `musl-gcc -fanalyzer` across all utilities on every build and CI run.
 
 ---
@@ -55,6 +55,13 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `date` | [`date.c`](../src/utils/date.c) | `date [-u] [+FORMAT]`: prints local or UTC (`-u`) time via `strftime()` |
 | `sleep` | [`sleep.c`](../src/utils/sleep.c) | `sleep SECONDS`: sleeps (fractional seconds supported) via `nanosleep()` |
 | `clear` | [`clear.c`](../src/utils/clear.c) | Clears the terminal (`\033[2J\033[H`) |
+
+### Devices and Kernel Modules
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `lsmod` | [`lsmod.c`](../src/utils/lsmod.c) | Lists loaded modules from `/proc/modules` (`Module Size Used by`) |
+| `modprobe` (`/sbin`) | [`modprobe.c`](../src/utils/modprobe.c) | `modprobe [-q] [-n] [-v] [-d MODDIR] NAME\|ALIAS...`: loads modules and their dependencies (see [`docs/10`](10-devices.md#kernel-modules)) |
 
 ---
 

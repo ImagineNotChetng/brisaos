@@ -38,8 +38,10 @@ jobs:
         id: kernel-cache
         uses: actions/cache@v6
         with:
-          path: build/bzImage
-          key: bzImage-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
+          path: |
+            build/bzImage
+            build/modules
+          key: bzImage-modules-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
 
       - name: Build kernel
         if: steps.kernel-cache.outputs.cache-hit != 'true'

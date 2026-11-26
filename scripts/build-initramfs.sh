@@ -8,8 +8,9 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear
+    dmesg uname date sleep clear lsmod
 )
+SBIN_UTILS=(modprobe)
 
 mkdir -p "$BUILD_DIR"
 bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
@@ -24,12 +25,12 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" -
     "$PROJECT_ROOT/src/devd/devd.c" "$PROJECT_ROOT/src/devd/uevent.c" "$PROJECT_ROOT/src/devd/rules.c" \
     "$PROJECT_ROOT/src/devd/blkprobe.c" "$PROJECT_ROOT/init/rootdev.c" -o "$BUILD_DIR/devd"
 
-echo "[2/4] Compiling shell and ${#UTILS[@]} core utilities..."
+echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
     "$PROJECT_ROOT/src/shell/exec.c" "$PROJECT_ROOT/src/shell/lineedit.c" -o "$BUILD_DIR/sh"
 
-for util in "${UTILS[@]}"; do
+for util in "${UTILS[@]}" "${SBIN_UTILS[@]}"; do
     musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
 done
 
@@ -54,9 +55,25 @@ for util in "${UTILS[@]}"; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done
+for util in "${SBIN_UTILS[@]}"; do
+    cp "$BUILD_DIR/$util" "$STAGE_DIR/sbin/$util"
+    chmod 0755 "$STAGE_DIR/sbin/$util"
+done
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
+# Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
+if [ -d "$BUILD_DIR/modules" ]; then
+    for kdir in "$BUILD_DIR/modules"/*; do
+        release="$(basename "$kdir")"
+        mkdir -p "$STAGE_DIR/lib/modules/$release"
+        cp -r "$kdir/kernel" "$STAGE_DIR/lib/modules/$release/"
+        cp "$kdir/modules.dep" "$kdir/modules.alias" "$kdir/modules.builtin" "$STAGE_DIR/lib/modules/$release/"
+    done
+else
+    echo "[WARN] $BUILD_DIR/modules missing: run 'make kernel' to include kernel modules" >&2
+fi
+
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$STAGE_DIR/etc/services.d/"
 chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/devd.rules" "$STAGE_DIR/etc/services.d/"*.conf
 

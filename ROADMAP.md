@@ -159,7 +159,7 @@ Goal: the system lives on a disk, not only in RAM.
 
 - [x] **5.1** Device manager daemon: listen to kernel uevents (netlink), create/remove `/dev` nodes and symlinks, set permissions.
   *Done when:* hot-adding a virtual USB disk in QEMU creates its device node.
-- [ ] **5.2** Kernel module loading: build drivers as modules where sensible, autoload by `modalias` on uevent.
+- [x] **5.2** Kernel module loading: build drivers as modules where sensible, autoload by `modalias` on uevent.
 - [ ] **5.3** Input device discovery: list keyboards, mice and touchpads under `/dev/input` with their capabilities.
 - [ ] **5.4** Time: read RTC at boot, set system clock, time zones (`/etc/localtime`), `date` shows local time.
 - [ ] **5.5** Keyboard layouts on the text console (at least US and Spanish/Latin American).

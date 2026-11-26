@@ -21,8 +21,9 @@ ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear
+    dmesg uname date sleep clear lsmod
 )
+SBIN_UTILS=(modprobe)
 
 if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
@@ -57,10 +58,26 @@ for util in "${UTILS[@]}"; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
     chmod 0755 "$ROOTFS_DIR/bin/$util"
 done
+for util in "${SBIN_UTILS[@]}"; do
+    cp "$BUILD_DIR/$util" "$ROOTFS_DIR/sbin/$util"
+    chmod 0755 "$ROOTFS_DIR/sbin/$util"
+done
 
 cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
+# Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
+if [ -d "$BUILD_DIR/modules" ]; then
+    for kdir in "$BUILD_DIR/modules"/*; do
+        release="$(basename "$kdir")"
+        mkdir -p "$ROOTFS_DIR/lib/modules/$release"
+        cp -r "$kdir/kernel" "$ROOTFS_DIR/lib/modules/$release/"
+        cp "$kdir/modules.dep" "$kdir/modules.alias" "$kdir/modules.builtin" "$ROOTFS_DIR/lib/modules/$release/"
+    done
+else
+    echo "[WARN] $BUILD_DIR/modules missing: run 'make kernel' to include kernel modules" >&2
+fi
+
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$ROOTFS_DIR/etc/services.d/"
 chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/devd.rules" "$ROOTFS_DIR/etc/services.d/"*.conf
 

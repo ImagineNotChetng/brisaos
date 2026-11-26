@@ -47,14 +47,21 @@ else
     echo "      Using existing $SRC_DIR"
 fi
 
-echo "[4/5] Building bzImage with kernel/minimal.config..."
+echo "[4/5] Building bzImage and modules with kernel/minimal.config..."
 cp "$PROJECT_ROOT/kernel/minimal.config" "$SRC_DIR/.config"
 # Fixed build user/host so the kernel banner does not embed the local machine's names.
 export KBUILD_BUILD_USER="winlinux" KBUILD_BUILD_HOST="winlinux"
 make -C "$SRC_DIR" olddefconfig
-make -C "$SRC_DIR" -j"$(nproc)" bzImage
+make -C "$SRC_DIR" -j"$(nproc)" bzImage modules
 
-echo "[5/5] Copying bzImage..."
+echo "[5/5] Copying bzImage and installing stripped modules into build/modules..."
 cp "$SRC_DIR/arch/x86/boot/bzImage" "$BUILD_DIR/bzImage"
+MOD_STAGE="$WORK_DIR/modules-stage"
+rm -rf "$MOD_STAGE" "$BUILD_DIR/modules"
+# modules_install runs depmod, which writes modules.dep and modules.alias for modprobe.
+make -C "$SRC_DIR" INSTALL_MOD_PATH="$MOD_STAGE" INSTALL_MOD_STRIP=1 modules_install
+mv "$MOD_STAGE/lib/modules" "$BUILD_DIR/modules"
+rm -f "$BUILD_DIR/modules/"*/build "$BUILD_DIR/modules/"*/source
+rm -rf "$MOD_STAGE"
 
-echo "Done! Created: $BUILD_DIR/bzImage"
+echo "Done! Created: $BUILD_DIR/bzImage and $BUILD_DIR/modules/$(ls "$BUILD_DIR/modules")"

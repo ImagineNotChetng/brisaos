@@ -13,9 +13,11 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define RULES_PATH "/etc/devd.rules"
+#define MODPROBE_PATH "/sbin/modprobe"
 #define DISK_ID_DIRS_COUNT 2
 
 static const char *const disk_id_dirs[DISK_ID_DIRS_COUNT] = {
@@ -155,8 +157,31 @@ static void unlink_disk_ids(const char *devname) {
     }
 }
 
-/* Handles an "add" uevent: device node, permissions and symlinks. */
+/* Runs "modprobe -q <MODALIAS>" for a device that has no driver bound yet. */
+static void load_modalias(const struct uevent *ev) {
+    char driver[300];
+    snprintf(driver, sizeof(driver), "/sys%s/driver", ev->devpath);
+    if (access(driver, F_OK) == 0) {
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        printf("[ERR] devd: fork for modprobe failed: %s\n", strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        execl(MODPROBE_PATH, "modprobe", "-q", "--", ev->modalias, (char *)NULL);
+        _exit(127);
+    }
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+    }
+}
+
+/* Handles an "add" uevent: driver module, device node, permissions and symlinks. */
 static void handle_add(const struct uevent *ev) {
+    if (ev->modalias[0] != '\0') {
+        load_modalias(ev);
+    }
     if (ev->devname[0] == '\0') {
         return;
     }
