@@ -1,8 +1,10 @@
 #include "parser.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 struct strbuf {
     char *data;
@@ -91,9 +93,25 @@ static int strbuf_push_str(struct strbuf *sb, const char *s) {
     return 0;
 }
 
+static int is_var_start(char c) {
+    return isalpha((unsigned char)c) || c == '_';
+}
+
+static int is_var_char(char c) {
+    return isalnum((unsigned char)c) || c == '_';
+}
+
+static const char *lookup_var(const struct sh_expand_ctx *ctx, const char *name) {
+    if (ctx && ctx->getenv_fn) {
+        return ctx->getenv_fn(name);
+    }
+    return getenv(name);
+}
+
 /*
  * Expands a '$' sequence starting at *p (pointing at '$') when ctx is set.
  * Advances *p past the consumed characters and appends to sb.
+ * Returns 0 on success, -1 on OOM, -2 on syntax error.
  */
 static int expand_dollar(const char **p, struct strbuf *sb, const struct sh_expand_ctx *ctx) {
     char next = (*p)[1];
@@ -103,7 +121,53 @@ static int expand_dollar(const char **p, struct strbuf *sb, const struct sh_expa
         *p += 2;
         return strbuf_push_str(sb, num);
     }
-    (void)ctx->expand_vars;
+    if (next == '$') {
+        char num[32];
+        snprintf(num, sizeof(num), "%d", (int)getpid());
+        *p += 2;
+        return strbuf_push_str(sb, num);
+    }
+    if (ctx->expand_vars && next == '{') {
+        const char *start = *p + 2;
+        const char *end = strchr(start, '}');
+        if (!end || end == start || !is_var_start(*start)) {
+            return -2;
+        }
+        for (const char *q = start + 1; q < end; q++) {
+            if (!is_var_char(*q)) {
+                return -2;
+            }
+        }
+        size_t len = (size_t)(end - start);
+        char *name = malloc(len + 1);
+        if (!name) {
+            return -1;
+        }
+        memcpy(name, start, len);
+        name[len] = '\0';
+        const char *val = lookup_var(ctx, name);
+        free(name);
+        *p = end + 1;
+        return val ? strbuf_push_str(sb, val) : 0;
+    }
+    if (ctx->expand_vars && is_var_start(next)) {
+        const char *start = *p + 1;
+        const char *end = start + 1;
+        while (is_var_char(*end)) {
+            end++;
+        }
+        size_t len = (size_t)(end - start);
+        char *name = malloc(len + 1);
+        if (!name) {
+            return -1;
+        }
+        memcpy(name, start, len);
+        name[len] = '\0';
+        const char *val = lookup_var(ctx, name);
+        free(name);
+        *p = end;
+        return val ? strbuf_push_str(sb, val) : 0;
+    }
     (*p)++;
     return strbuf_push(sb, '$');
 }
@@ -190,8 +254,10 @@ int sh_tokenize_with_ctx(const char *line, struct sh_tokens *out,
                     }
                 }
                 if (*p == '$' && ctx) {
-                    if (expand_dollar(&p, &cur, ctx) < 0) {
-                        set_err(errbuf, errbuf_sz, "out of memory");
+                    int rc = expand_dollar(&p, &cur, ctx);
+                    if (rc < 0) {
+                        set_err(errbuf, errbuf_sz,
+                                rc == -2 ? "invalid variable expansion" : "out of memory");
                         goto fail;
                     }
                     continue;
@@ -231,8 +297,10 @@ int sh_tokenize_with_ctx(const char *line, struct sh_tokens *out,
 
         if (c == '$' && ctx) {
             in_token = 1;
-            if (expand_dollar(&p, &cur, ctx) < 0) {
-                set_err(errbuf, errbuf_sz, "out of memory");
+            int rc = expand_dollar(&p, &cur, ctx);
+            if (rc < 0) {
+                set_err(errbuf, errbuf_sz,
+                        rc == -2 ? "invalid variable expansion" : "out of memory");
                 goto fail;
             }
             continue;

@@ -11,6 +11,7 @@ struct sh_tokens {
 struct sh_expand_ctx {
     int last_status;
     int expand_vars;
+    const char *(*getenv_fn)(const char *name);
 };
 
 /*

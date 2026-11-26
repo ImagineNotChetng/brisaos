@@ -3,13 +3,17 @@
 #include "exec.h"
 #include "parser.h"
 
+#include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+extern char **environ;
 
 static void cmd_help(void) {
     printf("Available commands:\n");
@@ -19,6 +23,9 @@ static void cmd_help(void) {
     printf("  uptime        - Show time since boot (/proc/uptime)\n");
     printf("  ls [path]     - List directory contents (default: /)\n");
     printf("  cat <file>    - Print file contents\n");
+    printf("  export [K=V]  - Set or display environment variables\n");
+    printf("  unset <VAR>   - Remove environment variables\n");
+    printf("  env           - Print current environment variables\n");
     printf("  reboot        - Restart the machine\n");
     printf("  poweroff      - Shut down the machine\n");
     printf("  exit          - Exit the shell\n");
@@ -107,6 +114,81 @@ static int cmd_cat(const char *path) {
     return 0;
 }
 
+static int is_valid_var_name(const char *s, size_t len) {
+    if (!s || len == 0 || (!isalpha((unsigned char)s[0]) && s[0] != '_')) {
+        return 0;
+    }
+    for (size_t i = 1; i < len; i++) {
+        if (!isalnum((unsigned char)s[i]) && s[i] != '_') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int cmd_env(void) {
+    if (!environ) {
+        return 0;
+    }
+    for (char **e = environ; *e != NULL; e++) {
+        printf("%s\n", *e);
+    }
+    return 0;
+}
+
+static int cmd_export(size_t argc, char *const argv[]) {
+    if (argc <= 1) {
+        if (environ) {
+            for (char **e = environ; *e != NULL; e++) {
+                printf("export %s\n", *e);
+            }
+        }
+        return 0;
+    }
+
+    int rc = 0;
+    for (size_t i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        const char *eq = strchr(arg, '=');
+        size_t name_len = eq ? (size_t)(eq - arg) : strlen(arg);
+        if (!is_valid_var_name(arg, name_len)) {
+            fprintf(stderr, "[ERR] export: invalid identifier '%s'\n", arg);
+            rc = 1;
+            continue;
+        }
+        if (eq) {
+            char *name = malloc(name_len + 1);
+            if (!name) {
+                return 1;
+            }
+            memcpy(name, arg, name_len);
+            name[name_len] = '\0';
+            if (setenv(name, eq + 1, 1) < 0) {
+                fprintf(stderr, "[ERR] setenv(%s) failed: %s\n", name, strerror(errno));
+                rc = 1;
+            }
+            free(name);
+        }
+    }
+    return rc;
+}
+
+static int cmd_unset(size_t argc, char *const argv[]) {
+    int rc = 0;
+    for (size_t i = 1; i < argc; i++) {
+        if (!is_valid_var_name(argv[i], strlen(argv[i]))) {
+            fprintf(stderr, "[ERR] unset: invalid identifier '%s'\n", argv[i]);
+            rc = 1;
+            continue;
+        }
+        if (unsetenv(argv[i]) < 0) {
+            fprintf(stderr, "[ERR] unsetenv(%s) failed: %s\n", argv[i], strerror(errno));
+            rc = 1;
+        }
+    }
+    return rc;
+}
+
 int main(void) {
     char *input = NULL;
     size_t input_cap = 0;
@@ -124,7 +206,7 @@ int main(void) {
         }
 
         struct sh_tokens tokens;
-        struct sh_expand_ctx ctx = { .last_status = last_status, .expand_vars = 0 };
+        struct sh_expand_ctx ctx = { .last_status = last_status, .expand_vars = 1, .getenv_fn = NULL };
         char err[128];
         if (sh_tokenize_with_ctx(input, &tokens, &ctx, err, sizeof(err)) < 0) {
             printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
@@ -156,6 +238,12 @@ int main(void) {
             last_status = cmd_ls(arg ? arg : "/");
         } else if (strcmp(cmd, "cat") == 0) {
             last_status = cmd_cat(arg);
+        } else if (strcmp(cmd, "env") == 0) {
+            last_status = cmd_env();
+        } else if (strcmp(cmd, "export") == 0) {
+            last_status = cmd_export(tokens.count, tokens.items);
+        } else if (strcmp(cmd, "unset") == 0) {
+            last_status = cmd_unset(tokens.count, tokens.items);
         } else if (strcmp(cmd, "reboot") == 0) {
             printf("Requesting reboot...\n");
             fflush(stdout);

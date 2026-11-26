@@ -120,12 +120,49 @@ static void test_unlimited_arguments(void) {
     free(line);
 }
 
+static const char *mock_getenv(const char *name) {
+    if (strcmp(name, "FOO") == 0) {
+        return "bar";
+    }
+    if (strcmp(name, "EMPTY") == 0) {
+        return "";
+    }
+    return NULL;
+}
+
+static void test_variable_expansion(void) {
+    struct sh_tokens tok;
+    struct sh_expand_ctx ctx = {
+        .last_status = 7,
+        .expand_vars = 1,
+        .getenv_fn = mock_getenv,
+    };
+    char err[128];
+
+    assert(sh_tokenize_with_ctx(
+               "echo $FOO ${FOO}_baz \"$FOO:$?\" '$FOO' \\$FOO $UNDEF $",
+               &tok, &ctx, err, sizeof(err)) == 0);
+    assert(tok.count == 8);
+    assert(strcmp(tok.items[1], "bar") == 0);
+    assert(strcmp(tok.items[2], "bar_baz") == 0);
+    assert(strcmp(tok.items[3], "bar:7") == 0);
+    assert(strcmp(tok.items[4], "$FOO") == 0);
+    assert(strcmp(tok.items[5], "$FOO") == 0);
+    assert(strcmp(tok.items[6], "") == 0);
+    assert(strcmp(tok.items[7], "$") == 0);
+    sh_free_tokens(&tok);
+
+    assert(sh_tokenize_with_ctx("echo ${UNCLOSED", &tok, &ctx, err, sizeof(err)) == -1);
+    assert(sh_tokenize_with_ctx("echo ${123BAD}", &tok, &ctx, err, sizeof(err)) == -1);
+}
+
 int main(void) {
     RUN_TEST(test_basic_and_empty);
     RUN_TEST(test_single_and_double_quotes);
     RUN_TEST(test_backslash_escapes_and_hash);
     RUN_TEST(test_syntax_errors);
     RUN_TEST(test_unlimited_arguments);
+    RUN_TEST(test_variable_expansion);
 
     printf("All %d shell parser unit tests passed.\n", tests_run);
     return 0;
