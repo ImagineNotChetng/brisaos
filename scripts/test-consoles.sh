@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_consoles.c" -o "$BUILD_DIR/test_consoles"
+musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_consoles.c" -o "$BUILD_DIR/test_consoles"
 
 rm -rf "$TEST_STAGE"
 mkdir -p "$TEST_STAGE"/{bin,dev,etc/services.d,proc,root,run,sys,tmp}

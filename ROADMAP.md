@@ -115,7 +115,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
 
 Goal: a usable command line that runs real programs.
 
-- [ ] **3.1** **[DECISION]** C library: keep glibc static, or switch to musl (smaller static binaries). Recommendation to evaluate: musl.
+- [x] **3.1** **[DECISION]** C library: keep glibc static, or switch to musl (smaller static binaries). Recommendation to evaluate: musl.
   *Done when:* decision recorded; build uses the chosen libc.
 - [ ] **3.2** **[DECISION]** Utilities: write our own, or ship an existing set (e.g. BusyBox/toybox) as a temporary base and replace parts over time.
   *Done when:* decision recorded.

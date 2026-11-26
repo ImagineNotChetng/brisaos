@@ -14,8 +14,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_supervisor.c" -o "$BUILD_DIR/test_supervisor"
-gcc -static -Wall -Wextra -Werror -O2 -x c - -o "$BUILD_DIR/test_worker" << 'EOF'
+musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_supervisor.c" -o "$BUILD_DIR/test_supervisor"
+musl-gcc -static -Wall -Wextra -Werror -O2 -x c - -o "$BUILD_DIR/test_worker" << 'EOF'
 #include <unistd.h>
 int main(void) {
     while (1) {

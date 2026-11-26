@@ -17,3 +17,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | :--- | :--- | :--- |
 | [0001](0001-use-linux-kernel.md) | Use the official Linux kernel instead of writing our own | Accepted |
 | [0002](0002-service-model.md) | Service definition model for PID 1 supervisor | Accepted |
+| [0003](0003-c-library.md) | C library for static user-space binaries (`musl`) | Accepted |

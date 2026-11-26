@@ -26,7 +26,7 @@ run-serial: $(INITRAMFS)
 # Host unit tests for init logic that does not require PID 1.
 unit-test:
 	mkdir -p $(BUILD_DIR)
-	gcc -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
+	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
 	./$(BUILD_DIR)/test_init_logic
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
@@ -42,7 +42,7 @@ test: unit-test $(INITRAMFS)
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
-	for f in $(C_SOURCES) $(TEST_SOURCES); do gcc -fanalyzer -Wall -Wextra -Werror -O2 -Iinit -c "$$f" -o /dev/null || exit 1; done
+	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -Iinit -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

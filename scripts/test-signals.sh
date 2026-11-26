@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_signals.c" -o "$BUILD_DIR/test_signals"
+musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_signals.c" -o "$BUILD_DIR/test_signals"
 
 ACCEL_ARGS=()
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
