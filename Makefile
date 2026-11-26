@@ -3,9 +3,9 @@ INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
-C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
+C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
-SOURCES      := $(C_SOURCES) init/service.h init/rootdev.h init/fstab.h init/persistlog.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
+SOURCES      := $(C_SOURCES) init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/fstab $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
@@ -41,7 +41,7 @@ run-disk-serial: $(DISK_IMG)
 # Host unit tests for init and shell logic that do not require PID 1.
 unit-test: $(INITRAMFS)
 	mkdir -p $(BUILD_DIR)
-	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c -o $(BUILD_DIR)/test_init_logic
+	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c -o $(BUILD_DIR)/test_init_logic
 	./$(BUILD_DIR)/test_init_logic
 	musl-gcc -static -Wall -Wextra -Werror -O2 -Isrc/shell tests/test_shell_parser.c src/shell/parser.c -o $(BUILD_DIR)/test_shell_parser
 	./$(BUILD_DIR)/test_shell_parser

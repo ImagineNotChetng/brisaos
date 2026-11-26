@@ -2,6 +2,7 @@
 #include "persistlog.h"
 #include "rootdev.h"
 #include "service.h"
+#include "zram.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -408,6 +409,34 @@ static void test_persistlog_rotation(void) {
     rmdir(tmpdir);
 }
 
+static void test_zram_calc_and_header(void) {
+    assert(zram_calc_disksize(0) == 128ULL * 1024ULL * 1024ULL);
+    assert(zram_calc_disksize(64ULL * 1024ULL) == 64ULL * 1024ULL * 1024ULL);
+    assert(zram_calc_disksize(512ULL * 1024ULL) == 256ULL * 1024ULL * 1024ULL);
+    assert(zram_calc_disksize(4096ULL * 1024ULL) == 512ULL * 1024ULL * 1024ULL);
+
+    char tmpfile[] = "/tmp/winlinux_swap_XXXXXX";
+    int fd = mkstemp(tmpfile);
+    assert(fd >= 0);
+
+    unsigned long long sz = 64ULL * 1024ULL * 1024ULL;
+    assert(zram_write_swap_header(fd, sz, 4096) == 0);
+
+    unsigned char page[4096];
+    assert(lseek(fd, 0, SEEK_SET) == 0);
+    assert(read(fd, page, sizeof(page)) == (ssize_t)sizeof(page));
+    assert(memcmp(page + 4086, "SWAPSPACE2", 10) == 0);
+    unsigned int ver = 0;
+    unsigned int last_pg = 0;
+    memcpy(&ver, page + 1024, sizeof(ver));
+    memcpy(&last_pg, page + 1028, sizeof(last_pg));
+    assert(ver == 1);
+    assert(last_pg == (unsigned int)((sz / 4096ULL) - 1ULL));
+
+    close(fd);
+    unlink(tmpfile);
+}
+
 int main(void) {
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
@@ -419,6 +448,7 @@ int main(void) {
     RUN_TEST(test_cmdline_flag_and_fsck_status);
     RUN_TEST(test_fstab_parse_and_options);
     RUN_TEST(test_persistlog_rotation);
+    RUN_TEST(test_zram_calc_and_header);
 
     printf("All %d init unit tests passed.\n", tests_run);
     return 0;

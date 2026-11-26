@@ -4,6 +4,7 @@
 #include "persistlog.h"
 #include "rootdev.h"
 #include "service.h"
+#include "zram.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -18,6 +19,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/swap.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -339,6 +341,7 @@ static void handle_pending_shutdown(int sig, struct service_runtime *services, s
     }
 
     sync();
+    swapoff("/dev/zram0");
     close_init_log();
     unmount_filesystems();
     sync();
@@ -896,6 +899,13 @@ int main(void) {
     ensure_symlink("/proc/self/fd/0", "/dev/stdin");
     ensure_symlink("/proc/self/fd/1", "/dev/stdout");
     ensure_symlink("/proc/self/fd/2", "/dev/stderr");
+
+    int zram_rc = zram_setup_swap("/sys/block/zram0", "/dev/zram0");
+    if (zram_rc == 0) {
+        init_log("[OK] Activated compressed RAM swap (/dev/zram0)");
+    } else if (zram_rc < 0) {
+        init_log("[ERR] Failed to activate zram swap: %s", strerror(errno));
+    }
 
     configure_hostname();
     configure_environment();

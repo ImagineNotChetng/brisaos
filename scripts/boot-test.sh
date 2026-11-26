@@ -169,6 +169,7 @@ check_command "mkdir -p /tmp/utest && touch /tmp/utest/f1 && cp /tmp/utest/f1 /t
 check_command "echo a > /tmp/utest/t && echo b >> /tmp/utest/t && head -n 1 /tmp/utest/t && tail -n 1 /tmp/utest/t && wc -l /tmp/utest/t" "2 /tmp/utest/t"
 check_command "du -s /tmp/utest && rm -rf /tmp/utest && mkdir /tmp/utest2 && rmdir /tmp/utest2 && echo clean_ok" "clean_ok"
 check_command "free" "Mem:"
+check_command "cat /proc/swaps" "/dev/zram0"
 check_command "df" "/tmp"
 check_command "ps" "/init"
 check_command "dmesg | grep INIT | head -n 1" "[INIT]"

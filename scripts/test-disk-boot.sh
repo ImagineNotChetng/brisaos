@@ -68,6 +68,11 @@ wait_for "Linux version" "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] /var/log/kern.log persisted kernel log"
 
+printf 'cat /proc/swaps\n' >&"$QIN"
+wait_for "/dev/zram0" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] /dev/zram0 swap active"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Remounted / read-only" "$STEP_TIMEOUT"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

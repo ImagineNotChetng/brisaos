@@ -29,6 +29,8 @@ We started from Linux's `x86_64` `defconfig` (which already includes VirtIO driv
    Adds support for QEMU's standard Bochs/VGA display device in addition to `virtio-gpu`.
 4. **`CONFIG_NTSYNC`**
    Enables the Linux kernel's NT synchronization primitive driver, which improves performance and compatibility for future Windows applications running via Wine.
+5. **`CONFIG_ZRAM`, `CONFIG_ZRAM_BACKEND_LZ4`, `CONFIG_ZRAM_DEF_COMP_LZ4`**
+   Enables compressed in-memory block devices (`/dev/zram0`) with `lz4` compression for zero-disk-overhead swap ([ADR 0006](decisions/0006-swap-vs-zram.md)).
 
 ---
 
