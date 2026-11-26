@@ -54,4 +54,9 @@ When booted with `root=LABEL=...`, `root=UUID=...`, or `root=/dev/...` on the ke
 4. Mounts the ext4 root partition at `/newroot`, unmounts `/proc` and `/sys`, moves `/dev` into `/newroot/dev`, frees `initramfs` files, `chroot`s into `/newroot`, and `execv()`s `/sbin/init`.
 5. On shutdown (`poweroff` / `reboot`), `init` unmounts virtual filesystems and remounts `/` read-only (`MS_REMOUNT | MS_RDONLY`) before calling `reboot()`.
 
+## `/etc/fstab` Mounts
+
+[`etc/fstab`](../etc/fstab) defines additional filesystems mounted by [`init/fstab.c`](../init/fstab.c) during boot (`devpts` on `/dev/pts`, `tmpfs` on `/dev/shm`, `/tmp`, `/run`, `/var/tmp`, and `/dev/vda1` on `/boot/efi` with `nofail` so RAM-only boots skip the missing disk ESP cleanly). Standard mount options (`ro`, `rw`, `nosuid`, `nodev`, `noexec`, `relatime`, `sync`, `nofail`, `defaults`) and filesystem-specific options (`mode=...`) are supported.
+
+
 

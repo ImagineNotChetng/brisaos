@@ -1,0 +1,8 @@
+# WinLinux filesystem table
+# <device>       <mountpoint>  <type>   <options>              <dump> <pass>
+devpts           /dev/pts      devpts   mode=0620              0      0
+tmpfs            /dev/shm      tmpfs    nosuid,nodev,mode=1777 0      0
+tmpfs            /tmp          tmpfs    nosuid,nodev,mode=1777 0      0
+tmpfs            /run          tmpfs    nosuid,nodev,mode=0755 0      0
+tmpfs            /var/tmp      tmpfs    nosuid,nodev,mode=1777 0      0
+/dev/vda1        /boot/efi     vfat     defaults,nofail        0      0

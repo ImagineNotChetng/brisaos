@@ -1,3 +1,4 @@
+#include "fstab.h"
 #include "rootdev.h"
 #include "service.h"
 
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -317,6 +319,52 @@ static void test_cmdline_flag_and_fsck_status(void) {
     assert(fsck_interpret_status(real_wait_status(0, SIGKILL)) == FSCK_FAILED);
 }
 
+static void test_fstab_parse_and_options(void) {
+    char tmpfile[] = "/tmp/winlinux_fstab_XXXXXX";
+    int fd = mkstemp(tmpfile);
+    assert(fd >= 0);
+
+    const char *sample =
+        "# comment line\n"
+        "\n"
+        "tmpfs /tmp tmpfs nosuid,nodev,mode=1777 0 0\n"
+        "/dev/vda1 /boot/efi vfat defaults,nofail,ro\n";
+    assert(write(fd, sample, strlen(sample)) == (ssize_t)strlen(sample));
+    close(fd);
+
+    struct fstab_entry entries[8];
+    size_t count = 0;
+    assert(fstab_parse_file(tmpfile, entries, 8, &count) == 0);
+    assert(count == 2);
+    assert(strcmp(entries[0].fs_spec, "tmpfs") == 0);
+    assert(strcmp(entries[0].mountpoint, "/tmp") == 0);
+    assert(strcmp(entries[0].fstype, "tmpfs") == 0);
+    assert(strcmp(entries[1].mountpoint, "/boot/efi") == 0);
+    assert(entries[1].dump == 0 && entries[1].pass == 0);
+
+    unsigned long flags = 0;
+    char data[128];
+    int nofail = 0;
+    fstab_parse_options(entries[0].options, &flags, data, sizeof(data), &nofail);
+    assert((flags & (MS_NOSUID | MS_NODEV)) == (MS_NOSUID | MS_NODEV));
+    assert(strcmp(data, "mode=1777") == 0);
+    assert(nofail == 0);
+
+    fstab_parse_options(entries[1].options, &flags, data, sizeof(data), &nofail);
+    assert((flags & MS_RDONLY) != 0);
+    assert(data[0] == '\0');
+    assert(nofail == 1);
+
+    /* Malformed line (< 4 tokens) should fail cleanly. */
+    FILE *f = fopen(tmpfile, "w");
+    assert(f != NULL);
+    fputs("tmpfs /tmp\n", f);
+    fclose(f);
+    assert(fstab_parse_file(tmpfile, entries, 8, &count) == -1);
+
+    unlink(tmpfile);
+}
+
 int main(void) {
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
@@ -326,6 +374,7 @@ int main(void) {
     RUN_TEST(test_restart_policy_and_backoff);
     RUN_TEST(test_cmdline_and_ext4_super);
     RUN_TEST(test_cmdline_flag_and_fsck_status);
+    RUN_TEST(test_fstab_parse_and_options);
 
     printf("All %d init unit tests passed.\n", tests_run);
     return 0;

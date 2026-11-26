@@ -31,9 +31,9 @@ fi
 
 echo "[1/4] Populating rootfs/..."
 rm -rf "$ROOTFS_DIR"
-mkdir -p "$ROOTFS_DIR"/{bin,boot,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log}
+mkdir -p "$ROOTFS_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
 chmod 0700 "$ROOTFS_DIR/root"
-chmod 1777 "$ROOTFS_DIR/tmp"
+chmod 1777 "$ROOTFS_DIR/tmp" "$ROOTFS_DIR/var/tmp"
 ln -s ../bin "$ROOTFS_DIR/usr/bin"
 ln -s ../sbin "$ROOTFS_DIR/usr/sbin"
 ln -s ../lib "$ROOTFS_DIR/usr/lib"
@@ -56,8 +56,9 @@ for util in "${UTILS[@]}"; do
 done
 
 cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
+cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$ROOTFS_DIR/etc/services.d/"
-chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/services.d/"*.conf
+chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/services.d/"*.conf
 
 if [ -f "$BUILD_DIR/bzImage" ]; then
     cp "$BUILD_DIR/bzImage" "$ROOTFS_DIR/boot/bzImage"

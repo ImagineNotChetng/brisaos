@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 
+#include "fstab.h"
 #include "rootdev.h"
 #include "service.h"
 
@@ -437,6 +438,70 @@ static void mount_fs(const char *source, const char *target, const char *fstype,
     }
 }
 
+/* Mounts all entries in /etc/fstab (or falls back to defaults when absent). */
+static void mount_fstab_entries(void) {
+    struct fstab_entry entries[FSTAB_MAX_ENTRIES];
+    size_t count = 0;
+
+    if (access("/etc/fstab", R_OK) != 0) {
+        ensure_dir("/dev/pts", 0755);
+        ensure_dir("/dev/shm", 01777);
+        ensure_dir("/tmp", 01777);
+        ensure_dir("/run", 0755);
+        mount_fs("devpts", "/dev/pts", "devpts", 0, "mode=0620");
+        mount_fs("tmpfs", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+        mount_fs("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+        mount_fs("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+        return;
+    }
+
+    if (fstab_parse_file("/etc/fstab", entries, FSTAB_MAX_ENTRIES, &count) < 0) {
+        init_log("[ERR] Failed to parse /etc/fstab");
+        return;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        const struct fstab_entry *e = &entries[i];
+        if (strcmp(e->mountpoint, "/") == 0 || strcmp(e->fstype, "swap") == 0) {
+            continue;
+        }
+
+        unsigned long flags = 0;
+        char data[256];
+        int nofail = 0;
+        fstab_parse_options(e->options, &flags, data, sizeof(data), &nofail);
+
+        char resolved[256];
+        const char *source = e->fs_spec;
+        if (strncmp(source, "LABEL=", 6) == 0 || strncmp(source, "UUID=", 5) == 0) {
+            if (resolve_root_device(source, resolved, sizeof(resolved), 200) < 0) {
+                if (!nofail) {
+                    init_log("[ERR] fstab device '%s' not found", source);
+                }
+                continue;
+            }
+            source = resolved;
+        } else if (strncmp(source, "/dev/", 5) == 0 && access(source, F_OK) != 0) {
+            if (!nofail) {
+                init_log("[ERR] fstab device '%s' not found", source);
+            }
+            continue;
+        }
+
+        mode_t dir_mode = strstr(e->options, "mode=1777") ? 01777 : 0755;
+        ensure_dir(e->mountpoint, dir_mode);
+
+        const char *data_arg = data[0] != '\0' ? data : NULL;
+        if (mount(source, e->mountpoint, e->fstype, flags, data_arg) == 0) {
+            init_log("[OK] Mounted %s on %s (%s)", source, e->mountpoint, e->fstype);
+        } else if (errno == EBUSY) {
+            init_log("[OK] %s already mounted", e->mountpoint);
+        } else if (!nofail) {
+            init_log("[ERR] Failed to mount %s on %s: %s", source, e->mountpoint, strerror(errno));
+        }
+    }
+}
+
 /* Sets the kernel hostname from /etc/hostname (fallback: "winlinux"). */
 static void configure_hostname(void) {
     char hostname[65] = "winlinux";
@@ -773,15 +838,7 @@ int main(void) {
     open_kmsg();
     init_log("[INIT] Kernel logging initialized (/dev/kmsg)");
 
-    ensure_dir("/dev/pts", 0755);
-    ensure_dir("/dev/shm", 01777);
-    ensure_dir("/tmp", 01777);
-    ensure_dir("/run", 0755);
-
-    mount_fs("devpts", "/dev/pts", "devpts", 0, "mode=0620");
-    mount_fs("tmpfs", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
-    mount_fs("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
-    mount_fs("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+    mount_fstab_entries();
 
     ensure_symlink("/proc/self/fd", "/dev/fd");
     ensure_symlink("/proc/self/fd/0", "/dev/stdin");

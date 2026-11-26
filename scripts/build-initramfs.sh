@@ -16,7 +16,7 @@ mkdir -p "$BUILD_DIR"
 echo "[1/4] Compiling init..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/init" \
     "$PROJECT_ROOT/init/init.c" "$PROJECT_ROOT/init/service.c" "$PROJECT_ROOT/init/rootdev.c" \
-    -o "$BUILD_DIR/init"
+    "$PROJECT_ROOT/init/fstab.c" -o "$BUILD_DIR/init"
 
 echo "[2/4] Compiling shell and ${#UTILS[@]} core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -29,9 +29,9 @@ done
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR"/{bin,boot,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log}
+mkdir -p "$STAGE_DIR"/{bin,boot/efi,dev,etc/services.d,home,lib,mnt,proc,root,run,sbin,sys,tmp,usr,var/log,var/tmp}
 chmod 0700 "$STAGE_DIR/root"
-chmod 1777 "$STAGE_DIR/tmp"
+chmod 1777 "$STAGE_DIR/tmp" "$STAGE_DIR/var/tmp"
 ln -s ../bin "$STAGE_DIR/usr/bin"
 ln -s ../sbin "$STAGE_DIR/usr/sbin"
 ln -s ../lib "$STAGE_DIR/usr/lib"
@@ -47,8 +47,9 @@ for util in "${UTILS[@]}"; do
     chmod 0755 "$STAGE_DIR/bin/$util"
 done
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
+cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$STAGE_DIR/etc/services.d/"
-chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/services.d/"*.conf
+chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/services.d/"*.conf
 
 echo "[4/4] Packaging initramfs.cpio.gz..."
 (cd "$STAGE_DIR" && find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$BUILD_DIR/initramfs.cpio.gz")

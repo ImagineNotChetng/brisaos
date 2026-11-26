@@ -48,6 +48,16 @@ wait_for "/ ext4 rw," "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] / is mounted as ext4 (rw)"
 
+printf 'cat /proc/mounts\n' >&"$QIN"
+wait_for "/var/tmp tmpfs" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] /var/tmp mounted from /etc/fstab"
+
+printf 'cat /proc/mounts\n' >&"$QIN"
+wait_for "/boot/efi vfat" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] /boot/efi (ESP) mounted from /etc/fstab"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Remounted / read-only" "$STEP_TIMEOUT"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
