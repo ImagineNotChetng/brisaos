@@ -119,7 +119,7 @@ Goal: a usable command line that runs real programs.
   *Done when:* decision recorded; build uses the chosen libc.
 - [x] **3.2** **[DECISION]** Utilities: write our own, or ship an existing set (e.g. BusyBox/toybox) as a temporary base and replace parts over time.
   *Done when:* decision recorded.
-- [ ] **3.3** Argument parsing: full tokenizer with quotes (`'`, `"`) and backslash escapes; unlimited arguments.
+- [x] **3.3** Argument parsing: full tokenizer with quotes (`'`, `"`) and backslash escapes; unlimited arguments.
   *Done when:* unit tests cover quoting edge cases.
 - [ ] **3.4** Run external programs: `fork` + `execve` with `PATH` lookup; report exit status (`$?`).
   *Done when:* `/bin/echo hi` and `echo hi` (via `PATH`) both work.

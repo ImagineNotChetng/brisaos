@@ -1,8 +1,8 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-C_SOURCES := init/init.c init/service.c src/shell/shell.c
-TEST_SOURCES := tests/test_init_logic.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
-SOURCES   := $(C_SOURCES) init/service.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
+C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c
+TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
+SOURCES   := $(C_SOURCES) init/service.h src/shell/parser.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
 .PHONY: all kernel run run-serial unit-test test check clean
 
@@ -23,11 +23,13 @@ run: $(INITRAMFS)
 run-serial: $(INITRAMFS)
 	bash scripts/run-qemu.sh serial
 
-# Host unit tests for init logic that does not require PID 1.
+# Host unit tests for init and shell logic that do not require PID 1.
 unit-test:
 	mkdir -p $(BUILD_DIR)
 	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
 	./$(BUILD_DIR)/test_init_logic
+	musl-gcc -static -Wall -Wextra -Werror -O2 -Isrc/shell tests/test_shell_parser.c src/shell/parser.c -o $(BUILD_DIR)/test_shell_parser
+	./$(BUILD_DIR)/test_shell_parser
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(INITRAMFS)
@@ -42,7 +44,7 @@ test: unit-test $(INITRAMFS)
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
-	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -Iinit -c "$$f" -o /dev/null || exit 1; done
+	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -Iinit -Isrc/shell -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

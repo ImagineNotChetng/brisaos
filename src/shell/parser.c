@@ -1,0 +1,232 @@
+#include "parser.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct strbuf {
+    char *data;
+    size_t len;
+    size_t cap;
+};
+
+/* Appends one byte to a dynamically growing string buffer. */
+static int strbuf_push(struct strbuf *sb, char c) {
+    if (sb->len + 1 >= sb->cap) {
+        size_t new_cap = sb->cap == 0 ? 32 : sb->cap * 2;
+        char *tmp = realloc(sb->data, new_cap);
+        if (!tmp) {
+            return -1;
+        }
+        sb->data = tmp;
+        sb->cap = new_cap;
+    }
+    sb->data[sb->len++] = c;
+    sb->data[sb->len] = '\0';
+    return 0;
+}
+
+/* Finalizes the string buffer into a heap-allocated NUL-terminated string. */
+static char *strbuf_take(struct strbuf *sb) {
+    if (!sb->data) {
+        char *empty = malloc(1);
+        if (empty) {
+            empty[0] = '\0';
+        }
+        return empty;
+    }
+    char *res = sb->data;
+    sb->data = NULL;
+    sb->len = 0;
+    sb->cap = 0;
+    return res;
+}
+
+/* Frees any owned buffer inside a strbuf. */
+static void strbuf_free(struct strbuf *sb) {
+    free(sb->data);
+    sb->data = NULL;
+    sb->len = 0;
+    sb->cap = 0;
+}
+
+/* Appends a finalized token string to the sh_tokens array, keeping NULL terminator. */
+static int tokens_push(struct sh_tokens *out, size_t *cap, char *word) {
+    if (!word) {
+        return -1;
+    }
+    if (out->count + 2 > *cap) {
+        size_t new_cap = *cap == 0 ? 8 : (*cap) * 2;
+        char **tmp = realloc(out->items, new_cap * sizeof(char *));
+        if (!tmp) {
+            free(word);
+            return -1;
+        }
+        out->items = tmp;
+        *cap = new_cap;
+    }
+    out->items[out->count++] = word;
+    out->items[out->count] = NULL;
+    return 0;
+}
+
+static void set_err(char *errbuf, size_t errbuf_sz, const char *msg) {
+    if (errbuf && errbuf_sz > 0) {
+        snprintf(errbuf, errbuf_sz, "%s", msg);
+    }
+}
+
+static int is_ws(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+int sh_tokenize(const char *line, struct sh_tokens *out, char *errbuf, size_t errbuf_sz) {
+    if (!line || !out) {
+        set_err(errbuf, errbuf_sz, "invalid argument");
+        return -1;
+    }
+
+    out->items = NULL;
+    out->count = 0;
+    if (errbuf && errbuf_sz > 0) {
+        errbuf[0] = '\0';
+    }
+
+    size_t cap = 0;
+    struct strbuf cur = {0};
+    int in_token = 0;
+    const char *p = line;
+
+    while (*p != '\0') {
+        char c = *p;
+
+        if (!in_token && is_ws(c)) {
+            p++;
+            continue;
+        }
+
+        if (!in_token && c == '#') {
+            break;
+        }
+
+        if (is_ws(c)) {
+            if (tokens_push(out, &cap, strbuf_take(&cur)) < 0) {
+                set_err(errbuf, errbuf_sz, "out of memory");
+                goto fail;
+            }
+            in_token = 0;
+            p++;
+            continue;
+        }
+
+        if (c == '\'') {
+            in_token = 1;
+            p++;
+            while (*p != '\0' && *p != '\'') {
+                if (strbuf_push(&cur, *p) < 0) {
+                    set_err(errbuf, errbuf_sz, "out of memory");
+                    goto fail;
+                }
+                p++;
+            }
+            if (*p != '\'') {
+                set_err(errbuf, errbuf_sz, "unclosed single quote");
+                goto fail;
+            }
+            p++;
+            continue;
+        }
+
+        if (c == '"') {
+            in_token = 1;
+            p++;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\') {
+                    char next = p[1];
+                    if (next == '\0') {
+                        set_err(errbuf, errbuf_sz, "unclosed double quote");
+                        goto fail;
+                    }
+                    if (next == '"' || next == '\\' || next == '$' || next == '`') {
+                        if (strbuf_push(&cur, next) < 0) {
+                            set_err(errbuf, errbuf_sz, "out of memory");
+                            goto fail;
+                        }
+                        p += 2;
+                        continue;
+                    }
+                    if (next == '\n') {
+                        p += 2;
+                        continue;
+                    }
+                }
+                if (strbuf_push(&cur, *p) < 0) {
+                    set_err(errbuf, errbuf_sz, "out of memory");
+                    goto fail;
+                }
+                p++;
+            }
+            if (*p != '"') {
+                set_err(errbuf, errbuf_sz, "unclosed double quote");
+                goto fail;
+            }
+            p++;
+            continue;
+        }
+
+        if (c == '\\') {
+            char next = p[1];
+            if (next == '\0') {
+                set_err(errbuf, errbuf_sz, "trailing backslash");
+                goto fail;
+            }
+            if (next == '\n') {
+                p += 2;
+                continue;
+            }
+            in_token = 1;
+            if (strbuf_push(&cur, next) < 0) {
+                set_err(errbuf, errbuf_sz, "out of memory");
+                goto fail;
+            }
+            p += 2;
+            continue;
+        }
+
+        in_token = 1;
+        if (strbuf_push(&cur, c) < 0) {
+            set_err(errbuf, errbuf_sz, "out of memory");
+            goto fail;
+        }
+        p++;
+    }
+
+    if (in_token) {
+        if (tokens_push(out, &cap, strbuf_take(&cur)) < 0) {
+            set_err(errbuf, errbuf_sz, "out of memory");
+            goto fail;
+        }
+    }
+
+    strbuf_free(&cur);
+    return 0;
+
+fail:
+    strbuf_free(&cur);
+    sh_free_tokens(out);
+    return -1;
+}
+
+void sh_free_tokens(struct sh_tokens *tokens) {
+    if (!tokens) {
+        return;
+    }
+    if (tokens->items) {
+        for (size_t i = 0; i < tokens->count; i++) {
+            free(tokens->items[i]);
+        }
+        free(tokens->items);
+    }
+    tokens->items = NULL;
+    tokens->count = 0;
+}

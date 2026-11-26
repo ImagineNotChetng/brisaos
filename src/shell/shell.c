@@ -1,6 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "parser.h"
+
 #include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -100,25 +105,36 @@ static void cmd_cat(const char *path) {
 }
 
 int main(void) {
-    char input[256];
+    char *input = NULL;
+    size_t input_cap = 0;
 
-    printf("\nWinLinux Shell v0.2 - Type 'help' for commands.\n");
+    printf("\nWinLinux Shell v0.3 - Type 'help' for commands.\n");
 
     while (1) {
         printf("winlinux> ");
         fflush(stdout);
 
-        if (!fgets(input, sizeof(input), stdin)) {
+        ssize_t nread = getline(&input, &input_cap, stdin);
+        if (nread < 0) {
             break;
         }
 
-        /* Split input into command and first optional argument */
-        char *cmd = strtok(input, " \t\r\n");
-        char *arg = strtok(NULL, " \t\r\n");
-
-        if (!cmd) {
+        struct sh_tokens tokens;
+        char err[128];
+        if (sh_tokenize(input, &tokens, err, sizeof(err)) < 0) {
+            printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
             continue;
-        } else if (strcmp(cmd, "help") == 0) {
+        }
+
+        if (tokens.count == 0) {
+            sh_free_tokens(&tokens);
+            continue;
+        }
+
+        const char *cmd = tokens.items[0];
+        const char *arg = tokens.count > 1 ? tokens.items[1] : NULL;
+
+        if (strcmp(cmd, "help") == 0) {
             cmd_help();
         } else if (strcmp(cmd, "clear") == 0) {
             cmd_clear();
@@ -133,19 +149,25 @@ int main(void) {
         } else if (strcmp(cmd, "reboot") == 0) {
             printf("Requesting reboot...\n");
             fflush(stdout);
+            sh_free_tokens(&tokens);
             kill(1, SIGUSR2);
             break;
         } else if (strcmp(cmd, "poweroff") == 0) {
             printf("Requesting poweroff...\n");
             fflush(stdout);
+            sh_free_tokens(&tokens);
             kill(1, SIGTERM);
             break;
         } else if (strcmp(cmd, "exit") == 0) {
+            sh_free_tokens(&tokens);
             break;
         } else {
             printf("Unknown command: '%s' (type 'help')\n", cmd);
         }
+
+        sh_free_tokens(&tokens);
     }
 
+    free(input);
     return 0;
 }
