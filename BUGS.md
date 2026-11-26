@@ -49,3 +49,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** Because `musl`-linked `/bin/sh` starts very quickly after `fork()`, the child `ttyS0` shell occasionally printed `winlinux> ` before PID 1 logged `[INIT] Started service 'ttyS0'`. `wait_for "[INIT] Started service 'ttyS0'"` trimmed `BUF` past the match, consuming the already-printed `winlinux> ` prompt and causing the subsequent `wait_for "winlinux> "` to hang.
 - **Fix:** Added `wait_for_pair()` in `scripts/boot-test.sh` to wait until both `[INIT] Started service 'ttyS0'` and `winlinux> ` have appeared in either order and advance past whichever arrived last.
 - **Status:** Fixed
+
+## BUG-007: Interactive shell dropped non-ASCII (UTF-8) input such as `ñ`, `é` or `€`
+
+- **Found in:** Phase 5 (`5.5`), `scripts/test-keymap.sh` inside QEMU
+- **Symptom:** With the `es` keymap loaded, typing `echo ñé > /tmp/k` on tty1 wrote an empty line to `/tmp/k`: the redirection worked but the accented characters never reached the command line.
+- **Cause:** `sh_readline_fd()` in `src/shell/lineedit.c` only inserted bytes in `0x20..0x7e`, so every byte of a multi-byte UTF-8 character was discarded. Cursor movement, Backspace and Delete also worked on single bytes, which would have split multi-byte characters.
+- **Fix:** Accept bytes `>= 0x80`; Left/Right, Backspace and Delete move over a whole UTF-8 character (skipping continuation bytes), and `redraw_line()` counts characters instead of bytes when repositioning the cursor. Covered by `tests/test_shell_lineedit.c` and `scripts/test-keymap.sh`.
+- **Status:** Fixed (`5.5`)

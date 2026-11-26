@@ -65,7 +65,7 @@ System utilities such as `ls`, `cat`, `free`, `uptime`, and `clear` live as stan
 
 When `stdin` is a TTY, `sh_readline_fd()` switches the terminal to raw mode (`ECHO` and `ICANON` disabled) and restores the original `termios` before executing commands:
 
-- **Cursor & Editing**: `Left`/`Right` arrows, `Home`/`End` (`Ctrl+A`/`Ctrl+E`), `Backspace`, `Delete`, `Ctrl+K` (kill to end), `Ctrl+U` (kill to start), `Ctrl+L` (clear screen), `Ctrl+C` (cancel line), `Ctrl+D` (EOF on empty line).
+- **Cursor & Editing**: `Left`/`Right` arrows, `Home`/`End` (`Ctrl+A`/`Ctrl+E`), `Backspace`, `Delete`, `Ctrl+K` (kill to end), `Ctrl+U` (kill to start), `Ctrl+L` (clear screen), `Ctrl+C` (cancel line), `Ctrl+D` (EOF on empty line). Input is UTF-8: non-ASCII characters (`ñ`, `é`, `€`) are accepted, and the cursor keys, `Backspace` and `Delete` move over or remove whole characters.
 - **History**: `Up`/`Down` arrows walk command history while preserving an unsent draft line.
 - **Tab Completion**: completes built-ins and executable names from `PATH` in command position (when no `/` is present), or filesystem paths otherwise (appending `/` to directories and completing longest common prefixes when multiple matches exist).
 

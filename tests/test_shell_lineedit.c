@@ -122,6 +122,26 @@ static void test_readline_editing_and_history(void) {
     assert(line2 != NULL && strcmp(line2, "second new") == 0);
     free(line2);
 
+    /* UTF-8 input (BUG-007): "añb" + Left + Left + "é" => "aéñb"; Backspace removes the
+     * whole two-byte "é"; then Right skips over "ñ" and Delete removes "b". */
+    assert(pipe(in_p) == 0);
+    const char *seq_utf8 = "a\xc3\xb1" "b\x1b[D\x1b[D\xc3\xa9\r";
+    assert(write(in_p[1], seq_utf8, strlen(seq_utf8)) == (ssize_t)strlen(seq_utf8));
+    close(in_p[1]);
+    char *line_utf8 = sh_readline_fd(in_p[0], out_fd, "> ", hist, 2, builtins, 3);
+    close(in_p[0]);
+    assert(line_utf8 != NULL && strcmp(line_utf8, "a\xc3\xa9\xc3\xb1" "b") == 0);
+    free(line_utf8);
+
+    assert(pipe(in_p) == 0);
+    const char *seq_utf8_del = "a\xc3\xa9\xc3\xb1" "b\x1b[D\x1b[D\x7f\x1b[C\x1b[3~\r";
+    assert(write(in_p[1], seq_utf8_del, strlen(seq_utf8_del)) == (ssize_t)strlen(seq_utf8_del));
+    close(in_p[1]);
+    line_utf8 = sh_readline_fd(in_p[0], out_fd, "> ", hist, 2, builtins, 3);
+    close(in_p[0]);
+    assert(line_utf8 != NULL && strcmp(line_utf8, "a\xc3\xb1") == 0);
+    free(line_utf8);
+
     /* Tab completion of unique builtin: "cl\t\r" => "clear " (with empty PATH) */
     const char *old_path = getenv("PATH");
     char saved_path[4096];

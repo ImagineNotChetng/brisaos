@@ -75,6 +75,35 @@ static void lb_delete_range(struct line_buf *lb, size_t start, size_t end) {
     }
 }
 
+/* Returns 1 for a UTF-8 continuation byte (10xxxxxx). */
+static int is_utf8_cont(char c) {
+    return ((unsigned char)c & 0xC0) == 0x80;
+}
+
+/* Returns the byte offset where the (UTF-8) character before pos starts. */
+static size_t lb_prev_char(const struct line_buf *lb, size_t pos) {
+    if (pos == 0) {
+        return 0;
+    }
+    pos--;
+    while (pos > 0 && is_utf8_cont(lb->data[pos])) {
+        pos--;
+    }
+    return pos;
+}
+
+/* Returns the byte offset just after the (UTF-8) character that starts at pos. */
+static size_t lb_next_char(const struct line_buf *lb, size_t pos) {
+    if (pos >= lb->len) {
+        return lb->len;
+    }
+    pos++;
+    while (pos < lb->len && is_utf8_cont(lb->data[pos])) {
+        pos++;
+    }
+    return pos;
+}
+
 static void write_all(int fd, const char *buf, size_t len) {
     size_t off = 0;
     while (off < len) {
@@ -100,9 +129,13 @@ static void redraw_line(int out_fd, const char *prompt, const struct line_buf *l
         write_all(out_fd, lb->data, lb->len);
     }
     write_str(out_fd, "\x1b[K");
-    if (lb->pos < lb->len) {
+    size_t chars_after = 0;
+    for (size_t i = lb->pos; i < lb->len; i++) {
+        chars_after += !is_utf8_cont(lb->data[i]);
+    }
+    if (chars_after > 0) {
         char seq[32];
-        int n = snprintf(seq, sizeof(seq), "\x1b[%zuD", lb->len - lb->pos);
+        int n = snprintf(seq, sizeof(seq), "\x1b[%zuD", chars_after);
         if (n > 0) {
             write_all(out_fd, seq, (size_t)n);
         }
@@ -499,7 +532,7 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
                 return NULL;
             }
             if (lb.pos < lb.len) {
-                lb_delete_range(&lb, lb.pos, lb.pos + 1);
+                lb_delete_range(&lb, lb.pos, lb_next_char(&lb, lb.pos));
                 redraw_line(out_fd, prompt, &lb);
             }
             continue;
@@ -507,7 +540,7 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
 
         if (c == 127 || c == 8) { /* Backspace / Ctrl+H */
             if (lb.pos > 0) {
-                lb_delete_range(&lb, lb.pos - 1, lb.pos);
+                lb_delete_range(&lb, lb_prev_char(&lb, lb.pos), lb.pos);
                 redraw_line(out_fd, prompt, &lb);
             }
             continue;
@@ -577,12 +610,12 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
                     }
                 } else if (seq1 == 'C') { /* Right */
                     if (lb.pos < lb.len) {
-                        lb.pos++;
+                        lb.pos = lb_next_char(&lb, lb.pos);
                         redraw_line(out_fd, prompt, &lb);
                     }
                 } else if (seq1 == 'D') { /* Left */
                     if (lb.pos > 0) {
-                        lb.pos--;
+                        lb.pos = lb_prev_char(&lb, lb.pos);
                         redraw_line(out_fd, prompt, &lb);
                     }
                 } else if (seq1 == 'H') { /* Home */
@@ -599,7 +632,7 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
                         } else if (seq1 == '4') {
                             lb.pos = lb.len;
                         } else if (seq1 == '3' && lb.pos < lb.len) {
-                            lb_delete_range(&lb, lb.pos, lb.pos + 1);
+                            lb_delete_range(&lb, lb.pos, lb_next_char(&lb, lb.pos));
                         }
                         redraw_line(out_fd, prompt, &lb);
                     }
@@ -608,7 +641,7 @@ char *sh_readline_fd(int in_fd, int out_fd, const char *prompt, char *const *his
             continue;
         }
 
-        if (c >= 0x20 && c < 0x7f) {
+        if ((c >= 0x20 && c < 0x7f) || c >= 0x80) { /* printable ASCII or UTF-8 bytes */
             char ch = (char)c;
             if (lb.pos == lb.len) {
                 if (lb_insert(&lb, &ch, 1) == 0) {
