@@ -1,4 +1,5 @@
 #include "fstab.h"
+#include "persistlog.h"
 #include "rootdev.h"
 #include "service.h"
 
@@ -365,6 +366,48 @@ static void test_fstab_parse_and_options(void) {
     unlink(tmpfile);
 }
 
+static void test_persistlog_rotation(void) {
+    char tmpdir[] = "/tmp/winlinux_log_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/app.log", tmpdir);
+
+    /* Small write (< 64 bytes) should append without rotating. */
+    int fd = persistlog_open_append(path, 64, 3);
+    assert(fd >= 0);
+    assert(write(fd, "boot1\n", 6) == 6);
+    close(fd);
+
+    char r1[520], r2[520], r3[520], r4[520];
+    snprintf(r1, sizeof(r1), "%s.1", path);
+    snprintf(r2, sizeof(r2), "%s.2", path);
+    snprintf(r3, sizeof(r3), "%s.3", path);
+    snprintf(r4, sizeof(r4), "%s.4", path);
+    assert(access(r1, F_OK) != 0);
+
+    /* Exceed threshold across 4 rotations; keep_count=3 caps at .3. */
+    for (int i = 0; i < 4; i++) {
+        fd = persistlog_open_append(path, 64, 3);
+        assert(fd >= 0);
+        char block[80];
+        memset(block, 'A' + i, sizeof(block));
+        assert(write(fd, block, sizeof(block)) == (ssize_t)sizeof(block));
+        close(fd);
+    }
+
+    assert(access(r1, F_OK) == 0);
+    assert(access(r2, F_OK) == 0);
+    assert(access(r3, F_OK) == 0);
+    assert(access(r4, F_OK) != 0);
+
+    unlink(path);
+    unlink(r1);
+    unlink(r2);
+    unlink(r3);
+    rmdir(tmpdir);
+}
+
 int main(void) {
     RUN_TEST(test_parse_valid_and_defaults);
     RUN_TEST(test_parse_invalid_cases);
@@ -375,6 +418,7 @@ int main(void) {
     RUN_TEST(test_cmdline_and_ext4_super);
     RUN_TEST(test_cmdline_flag_and_fsck_status);
     RUN_TEST(test_fstab_parse_and_options);
+    RUN_TEST(test_persistlog_rotation);
 
     printf("All %d init unit tests passed.\n", tests_run);
     return 0;

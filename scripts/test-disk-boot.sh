@@ -58,6 +58,16 @@ wait_for "/boot/efi vfat" "$STEP_TIMEOUT"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 echo "[PASS] /boot/efi (ESP) mounted from /etc/fstab"
 
+printf 'ls /var/log\n' >&"$QIN"
+wait_for "init.log" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] /var/log/init.log present"
+
+printf 'cat /var/log/kern.log\n' >&"$QIN"
+wait_for "Linux version" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] /var/log/kern.log persisted kernel log"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Remounted / read-only" "$STEP_TIMEOUT"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

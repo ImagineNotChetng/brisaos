@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "fstab.h"
+#include "persistlog.h"
 #include "rootdev.h"
 #include "service.h"
 
@@ -25,6 +26,12 @@
 static volatile sig_atomic_t sigchld_received = 0;
 static volatile sig_atomic_t pending_shutdown_sig = 0;
 static int kmsg_fd = -1;
+static int init_log_fd = -1;
+
+#define INIT_LOG_PATH "/var/log/init.log"
+#define KERN_LOG_PATH "/var/log/kern.log"
+#define PERSIST_LOG_MAX_BYTES 65536
+#define PERSIST_LOG_KEEP 3
 
 static const int ignored_signals[] = {
     SIGHUP,
@@ -43,7 +50,29 @@ static void open_kmsg(void) {
     kmsg_fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 }
 
-/* Logs a formatted line to stdout and, when available, /dev/kmsg. */
+/* Opens /var/log/init.log for persistent appending (skipped if read-only). */
+static void open_init_log(void) {
+    if (init_log_fd >= 0) {
+        return;
+    }
+    init_log_fd = persistlog_open_append(INIT_LOG_PATH, PERSIST_LOG_MAX_BYTES, PERSIST_LOG_KEEP);
+    if (init_log_fd >= 0) {
+        static const char banner[] = "=== WinLinux init log ===\n";
+        ssize_t w = write(init_log_fd, banner, sizeof(banner) - 1);
+        (void)w;
+    }
+}
+
+/* Flushes and closes /var/log/init.log so / can remount read-only on shutdown. */
+static void close_init_log(void) {
+    if (init_log_fd >= 0) {
+        fsync(init_log_fd);
+        close(init_log_fd);
+        init_log_fd = -1;
+    }
+}
+
+/* Logs a formatted line to stdout, /dev/kmsg, and /var/log/init.log when available. */
 static void init_log(const char *fmt, ...) {
     char msg[512];
     va_list ap;
@@ -69,6 +98,16 @@ static void init_log(const char *fmt, ...) {
         if (klen > 0) {
             size_t total = (size_t)klen < sizeof(kbuf) ? (size_t)klen : sizeof(kbuf) - 1;
             ssize_t written = write(kmsg_fd, kbuf, total);
+            (void)written;
+        }
+    }
+
+    if (init_log_fd >= 0) {
+        char fbuf[520];
+        int flen = snprintf(fbuf, sizeof(fbuf), "%s\n", msg);
+        if (flen > 0) {
+            size_t total = (size_t)flen < sizeof(fbuf) ? (size_t)flen : sizeof(fbuf) - 1;
+            ssize_t written = write(init_log_fd, fbuf, total);
             (void)written;
         }
     }
@@ -300,6 +339,7 @@ static void handle_pending_shutdown(int sig, struct service_runtime *services, s
     }
 
     sync();
+    close_init_log();
     unmount_filesystems();
     sync();
 
@@ -341,6 +381,9 @@ static void start_service(struct service_runtime *svc, const sigset_t *child_mas
         sigprocmask(SIG_SETMASK, child_mask, NULL);
         if (kmsg_fd >= 0) {
             close(kmsg_fd);
+        }
+        if (init_log_fd >= 0) {
+            close(init_log_fd);
         }
 
         if (svc->def.tty[0] != '\0') {
@@ -713,6 +756,9 @@ static enum fsck_result run_fsck_ext4(const char *dev_path) {
         if (kmsg_fd >= 0) {
             close(kmsg_fd);
         }
+        if (init_log_fd >= 0) {
+            close(init_log_fd);
+        }
         char *const argv[] = {"/sbin/e2fsck", "-p", (char *)dev_path, NULL};
         execv("/sbin/e2fsck", argv);
         _exit(127);
@@ -839,6 +885,12 @@ int main(void) {
     init_log("[INIT] Kernel logging initialized (/dev/kmsg)");
 
     mount_fstab_entries();
+
+    ensure_dir("/var/log", 0755);
+    open_init_log();
+    if (persistlog_write_kmsg_snapshot(KERN_LOG_PATH, PERSIST_LOG_MAX_BYTES, PERSIST_LOG_KEEP) == 0) {
+        init_log("[OK] Saved kernel log to %s", KERN_LOG_PATH);
+    }
 
     ensure_symlink("/proc/self/fd", "/dev/fd");
     ensure_symlink("/proc/self/fd/0", "/dev/stdin");

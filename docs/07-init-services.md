@@ -21,6 +21,7 @@ When the Linux kernel executes `/init` as `PID 1`, it performs the following ste
 3. **Kernel Ring Buffer Logging (`init_log()`)**:
    * Opens `/dev/kmsg` with `O_WRONLY | O_CLOEXEC` once `/dev` is mounted.
    * Every `[INIT]`, `[OK]`, and `[ERR]` line is printed to both `stdout` (the console) and `/dev/kmsg` (tagged `<7>` so it is recorded in `dmesg` without duplicating console output).
+   * Once filesystems are mounted, [`init/persistlog.c`](../init/persistlog.c) opens `/var/log/init.log` (appending `init_log()` lines) and saves a kernel ring buffer snapshot via `klogctl()` to `/var/log/kern.log` (skipped cleanly when `/` is read-only). Both files rotate up to 3 backups (`.1`–`.3`) when reaching 64 KiB, and `/var/log/init.log` is synced and closed before `/` remounts read-only on shutdown.
 4. **Hostname and Environment**:
    * Reads [`etc/hostname`](../etc/hostname) (`/etc/hostname` in the root filesystem, defaulting to `winlinux`) and sets it with `sethostname()`.
    * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`.

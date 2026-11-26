@@ -148,7 +148,7 @@ Goal: the system lives on a disk, not only in RAM.
   *Done when:* after boot, `/` is the ext4 partition (check `/proc/mounts`).
 - [x] **4.4** Filesystem check at boot (`fsck` before mounting read-write) and read-only fallback on errors.
 - [x] **4.5** `/etc/fstab` (or equivalent) for additional mounts.
-- [ ] **4.6** Persistent logs: kernel and init logs saved to `/var/log` across reboots, with rotation.
+- [x] **4.6** Persistent logs: kernel and init logs saved to `/var/log` across reboots, with rotation.
 - [ ] **4.7** Swap or zram (decide; zram fits the low-RAM goal).
 - [ ] **4.8** Boot test runs against the disk image too.
   *Done when:* a file written before `poweroff` exists after the next boot.
