@@ -7,7 +7,7 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
-    head tail grep wc ps kill free df du mount umount
+    head tail grep wc ps kill free uptime df du mount umount
     dmesg uname date sleep clear
 )
 

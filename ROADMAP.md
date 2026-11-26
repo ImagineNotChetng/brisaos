@@ -132,7 +132,7 @@ Goal: a usable command line that runs real programs.
 - [x] **3.10** Script execution: run a file of commands (`sh script.sh`) and `#!` scripts.
 - [x] **3.11** Core utilities (own or chosen per 3.2): `ls`, `cat`, `echo`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `touch`, `ln`, `chmod`, `head`, `tail`, `grep`, `wc`, `ps`, `kill`, `free`, `df`, `du`, `mount`, `umount`, `dmesg`, `uname`, `date`, `sleep`, `clear`.
   *Done when:* each has a test in the boot test or unit tests.
-- [ ] **3.12** Move `mem`, `uptime` etc. out of the shell into standalone programs (`free`, `uptime`).
+- [x] **3.12** Move `mem`, `uptime` etc. out of the shell into standalone programs (`free`, `uptime`).
 - [ ] **3.13** Document the shell and utilities (`docs/06` updated, `docs/08-core-utilities.md`).
 
 ---

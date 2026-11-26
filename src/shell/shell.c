@@ -5,13 +5,11 @@
 #include "parser.h"
 
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -166,13 +164,8 @@ static void history_free(struct shell_state *state) {
 }
 
 static void cmd_help(void) {
-    printf("Available commands:\n");
+    printf("Available shell built-ins:\n");
     printf("  help          - Show this help message\n");
-    printf("  clear         - Clear the screen\n");
-    printf("  mem           - Show system RAM usage (/proc/meminfo)\n");
-    printf("  uptime        - Show time since boot (/proc/uptime)\n");
-    printf("  ls [path]     - List directory contents (default: /)\n");
-    printf("  cat [file...] - Print file contents or standard input\n");
     printf("  cd [dir]      - Change working directory\n");
     printf("  pwd           - Print working directory\n");
     printf("  history       - Show command history\n");
@@ -184,106 +177,7 @@ static void cmd_help(void) {
     printf("  reboot        - Restart the machine\n");
     printf("  poweroff      - Shut down the machine\n");
     printf("  exit [code]   - Exit the shell\n");
-}
-
-static void cmd_clear(void) {
-    /* ANSI escape codes: clear screen and move cursor to top-left */
-    printf("\033[2J\033[H");
-}
-
-static void cmd_mem(void) {
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (!f) {
-        printf("[ERR] Could not open /proc/meminfo\n");
-        return;
-    }
-
-    char line[128];
-    int count = 0;
-    while (fgets(line, sizeof(line), f) && count < 5) {
-        printf("  %s", line);
-        count++;
-    }
-    fclose(f);
-}
-
-static void cmd_uptime(void) {
-    FILE *f = fopen("/proc/uptime", "r");
-    if (!f) {
-        printf("[ERR] Could not open /proc/uptime\n");
-        return;
-    }
-
-    double up_sec = 0.0;
-    if (fscanf(f, "%lf", &up_sec) == 1) {
-        printf("  Uptime: %.2f seconds\n", up_sec);
-    }
-    fclose(f);
-}
-
-static int cmd_ls(const char *path) {
-    DIR *dir = opendir(path);
-    if (!dir) {
-        printf("[ERR] Cannot open directory: %s\n", path);
-        return 1;
-    }
-
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-            continue;
-        }
-
-        char full_path[512];
-        snprintf(full_path, sizeof(full_path), "%s/%s", path, entry->d_name);
-
-        struct stat st;
-        if (stat(full_path, &st) == 0 && S_ISDIR(st.st_mode)) {
-            printf("  %s/\n", entry->d_name);
-        } else {
-            printf("  %s\n", entry->d_name);
-        }
-    }
-    closedir(dir);
-    return 0;
-}
-
-static int copy_stream(FILE *in) {
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, stdout) != n) {
-            return 1;
-        }
-    }
-    return ferror(in) ? 1 : 0;
-}
-
-static int cmd_cat(size_t argc, char *const argv[]) {
-    if (argc <= 1) {
-        return copy_stream(stdin);
-    }
-
-    int rc = 0;
-    for (size_t i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-") == 0) {
-            if (copy_stream(stdin) != 0) {
-                rc = 1;
-            }
-            continue;
-        }
-        FILE *f = fopen(argv[i], "r");
-        if (!f) {
-            fprintf(stderr, "[ERR] Cannot open file: %s\n", argv[i]);
-            rc = 1;
-            continue;
-        }
-        if (copy_stream(f) != 0) {
-            rc = 1;
-        }
-        fclose(f);
-    }
-    return rc;
+    printf("External utilities live in /bin (ls, cat, free, uptime, ps, ...).\n");
 }
 
 static int is_valid_var_name(const char *s, size_t len) {
@@ -509,8 +403,7 @@ static int cmd_fg(struct shell_state *state, size_t argc, char *const argv[]) {
 }
 
 static const char *const builtin_names[] = {
-    "help", "clear", "mem", "uptime", "ls", "cat",
-    "cd", "pwd", "history", "jobs", "fg",
+    "help", "cd", "pwd", "history", "jobs", "fg",
     "env", "export", "unset", "reboot", "poweroff", "exit",
 };
 
@@ -528,29 +421,10 @@ static int is_builtin_cmd(const char *name) {
 static int run_builtin_cmd(const struct sh_cmd *cmd, void *userdata) {
     struct shell_state *state = userdata;
     const char *name = cmd->argv[0];
-    const char *arg = cmd->argc > 1 ? cmd->argv[1] : NULL;
 
     if (strcmp(name, "help") == 0) {
         cmd_help();
         return 0;
-    }
-    if (strcmp(name, "clear") == 0) {
-        cmd_clear();
-        return 0;
-    }
-    if (strcmp(name, "mem") == 0) {
-        cmd_mem();
-        return 0;
-    }
-    if (strcmp(name, "uptime") == 0) {
-        cmd_uptime();
-        return 0;
-    }
-    if (strcmp(name, "ls") == 0) {
-        return cmd_ls(arg ? arg : "/");
-    }
-    if (strcmp(name, "cat") == 0) {
-        return cmd_cat(cmd->argc, cmd->argv);
     }
     if (strcmp(name, "cd") == 0) {
         return cmd_cd(cmd->argc, cmd->argv);

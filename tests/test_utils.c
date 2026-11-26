@@ -165,6 +165,10 @@ static void test_sys_and_proc_utils(void) {
     assert(run_util("./build/free", free_argv, out, sizeof(out)) == 0);
     assert(strstr(out, "Mem:") != NULL);
 
+    char *uptime_argv[] = {"uptime", NULL};
+    assert(run_util("./build/uptime", uptime_argv, out, sizeof(out)) == 0);
+    assert(strstr(out, "up ") != NULL);
+
     char *df_argv[] = {"df", "/tmp", NULL};
     assert(run_util("./build/df", df_argv, out, sizeof(out)) == 0);
     assert(strstr(out, "Filesystem") != NULL);
