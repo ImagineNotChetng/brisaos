@@ -103,7 +103,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* decision recorded in `docs/decisions/`.
 - [x] **2.8** Service supervisor: start services from their definitions, restart on crash with backoff, stop them on shutdown. The shell becomes one service (`getty`-like on `tty1` and `ttyS0`).
   *Done when:* killing a supervised service restarts it; the boot test covers it.
-- [ ] **2.9** Multiple consoles: a login shell on `tty1`–`tty3` (switch with `Alt+F1..F3`) and on `ttyS0`.
+- [x] **2.9** Multiple consoles: a login shell on `tty1`–`tty3` (switch with `Alt+F1..F3`) and on `ttyS0`.
   *Done when:* each console has an independent shell.
 - [ ] **2.10** Unit tests for init logic that does not need PID 1 (parsing service files, backoff timing).
   *Done when:* `make test` also runs these tests.
