@@ -29,7 +29,7 @@ WinLinux 1.0 is released when all of the following are true:
 | :--- | :--- | :--- |
 | `v0.1` | 0. Foundations | Kernel + own PID 1 + built-in shell boot in QEMU ✅ |
 | `v0.2` | 1. Developer & agent infrastructure | One-command build, automated boot test, CI ✅ |
-| `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly |
+| `v0.3` | 2. Robust init | PID 1 that reaps, supervises, logs and shuts down cleanly ✅ |
 | `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities |
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root |
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles |
@@ -83,7 +83,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
 
 ---
 
-## Phase 2: Robust init → `v0.3`
+## Phase 2: Robust init → `v0.3` ✅
 
 Goal: a PID 1 that is correct as the parent of every process and can manage services.
 
@@ -107,7 +107,7 @@ Goal: a PID 1 that is correct as the parent of every process and can manage serv
   *Done when:* each console has an independent shell.
 - [x] **2.10** Unit tests for init logic that does not need PID 1 (parsing service files, backoff timing).
   *Done when:* `make test` also runs these tests.
-- [ ] **2.11** Document the new init in `docs/07-init-services.md`.
+- [x] **2.11** Document the new init in `docs/07-init-services.md`.
 
 ---
 

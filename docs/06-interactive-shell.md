@@ -32,5 +32,5 @@ The shell runs a classic **REPL** (*Read-Eval-Print Loop*):
    * **`uptime`**: Reads the first value of `/proc/uptime` and prints the seconds elapsed since boot.
    * **`ls [path]`**: Lists a directory with `opendir()`/`readdir()`, skipping `.` and `..`. Each entry is checked with `stat()` and directories are printed with a trailing `/`. Defaults to `/` when no path is given.
    * **`cat <file>`**: Opens a file and prints it line by line with `fgets()`. Prints a usage message if no file is given. Since it reads text lines, it is meant for text files (e.g. `cat /proc/cpuinfo`), not binaries.
-   * **`reboot` / `poweroff`**: Calls `sync()` to flush buffers and `reboot(RB_AUTOBOOT)` / `reboot(RB_POWER_OFF)` from `<sys/reboot.h>` to cleanly restart or power down the machine.
+   * **`reboot` / `poweroff`**: Signals `PID 1` (`kill(1, SIGUSR2)` for `reboot`, `kill(1, SIGTERM)` for `poweroff`) and exits so `/init` executes the clean shutdown sequence.
    * **`exit`**: Breaks out of the loop and returns `0` (triggering `/init` to respawn the shell).
