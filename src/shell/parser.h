@@ -12,6 +12,8 @@ struct sh_expand_ctx {
     int last_status;
     int expand_vars;
     const char *(*getenv_fn)(const char *name);
+    int pos_argc;
+    char *const *pos_argv;
 };
 
 struct sh_cmd {

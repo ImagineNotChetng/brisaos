@@ -152,7 +152,7 @@ static void test_background_exec(void) {
 
     pid_t pgid = 0;
     pid_t last_pid = 0;
-    assert(sh_exec_pipeline_ex(&pl, 1, &pgid, &last_pid, NULL, NULL, NULL) == 0);
+    assert(sh_exec_pipeline_ex(&pl, 1, 0, &pgid, &last_pid, NULL, NULL, NULL) == 0);
     assert(pgid > 0);
     assert(last_pid == pgid);
 
@@ -162,12 +162,64 @@ static void test_background_exec(void) {
     sh_free_pipeline(&pl);
 }
 
+static void test_script_and_shebang(void) {
+    char tmpdir[] = "/tmp/winlinux_script_XXXXXX";
+    assert(mkdtemp(tmpdir) != NULL);
+
+    char sh_bin[512];
+    char script_path[512];
+    char out_path[512];
+    snprintf(sh_bin, sizeof(sh_bin), "%s/sh", tmpdir);
+    snprintf(script_path, sizeof(script_path), "%s/hello.sh", tmpdir);
+    snprintf(out_path, sizeof(out_path), "%s/out.txt", tmpdir);
+
+    /* Copy built shell binary to tmpdir/sh? Or run ./build/sh directly! */
+    FILE *f = fopen(script_path, "w");
+    assert(f != NULL);
+    fprintf(f, "#!./build/sh\n");
+    fprintf(f, "echo \"arg1=$1 count=$#\" > \"%s\"\n", out_path);
+    fclose(f);
+    assert(chmod(script_path, 0755) == 0);
+
+    char *const argv_sh[] = {"./build/sh", script_path, "winlinux", NULL};
+    assert(sh_exec_external(argv_sh) == 0);
+
+    f = fopen(out_path, "r");
+    assert(f != NULL);
+    char buf[128] = {0};
+    assert(fgets(buf, sizeof(buf), f) != NULL);
+    fclose(f);
+    assert(strcmp(buf, "arg1=winlinux count=1\n") == 0);
+
+    /* Test shebang execution directly via execve (/bin/sh) */
+    f = fopen(script_path, "w");
+    assert(f != NULL);
+    fprintf(f, "#!/bin/sh\necho shebang_direct > \"%s\"\n", out_path);
+    fclose(f);
+    assert(chmod(script_path, 0755) == 0);
+    char *const argv_direct[] = {script_path, NULL};
+    assert(sh_exec_external(argv_direct) == 0);
+
+    f = fopen(out_path, "r");
+    assert(f != NULL);
+    memset(buf, 0, sizeof(buf));
+    assert(fgets(buf, sizeof(buf), f) != NULL);
+    fclose(f);
+    assert(strcmp(buf, "shebang_direct\n") == 0);
+
+    (void)sh_bin;
+    unlink(script_path);
+    unlink(out_path);
+    rmdir(tmpdir);
+}
+
 int main(void) {
     RUN_TEST(test_resolve_path);
     RUN_TEST(test_exec_external_status);
     RUN_TEST(test_last_status_expansion);
     RUN_TEST(test_pipes_and_redirections);
     RUN_TEST(test_background_exec);
+    RUN_TEST(test_script_and_shebang);
 
     printf("All %d shell exec unit tests passed.\n", tests_run);
     return 0;

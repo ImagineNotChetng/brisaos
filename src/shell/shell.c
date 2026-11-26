@@ -32,10 +32,13 @@ struct shell_state {
     int last_status;
     int should_exit;
     int power_sig;
+    int job_control;
     char *history[HISTORY_MAX];
     size_t history_count;
     struct sh_job jobs[MAX_JOBS];
     int next_job_id;
+    int pos_argc;
+    char *const *pos_argv;
 };
 
 static volatile sig_atomic_t sigint_flag = 0;
@@ -610,6 +613,8 @@ static void eval_line(struct shell_state *state, const char *line) {
                 .last_status = state->last_status,
                 .expand_vars = 1,
                 .getenv_fn = NULL,
+                .pos_argc = state->pos_argc,
+                .pos_argv = state->pos_argv,
             };
             if (sh_parse_pipeline(list.items[i].cmd_text, &pl, &ctx, err, sizeof(err)) < 0) {
                 printf("[ERR] Syntax error: %s\n", err[0] ? err : "invalid input");
@@ -621,7 +626,7 @@ static void eval_line(struct shell_state *state, const char *line) {
                 pid_t pgid = 0;
                 pid_t last_pid = 0;
                 state->last_status =
-                    sh_exec_pipeline_ex(&pl, bg, &pgid, &last_pid,
+                    sh_exec_pipeline_ex(&pl, bg, state->job_control, &pgid, &last_pid,
                                         is_builtin_cmd, run_builtin_cmd, state);
                 if (bg && last_pid > 0) {
                     add_bg_job(state, pgid, last_pid, list.items[i].cmd_text);
@@ -643,17 +648,98 @@ static void eval_line(struct shell_state *state, const char *line) {
     sh_free_list(&list);
 }
 
-int main(void) {
+static int run_stream(struct shell_state *state, FILE *fp) {
     char *input = NULL;
     size_t input_cap = 0;
+    while (!state->should_exit) {
+        ssize_t nread = getline(&input, &input_cap, fp);
+        if (nread < 0) {
+            break;
+        }
+        eval_line(state, input);
+    }
+    free(input);
+    return state->last_status;
+}
+
+int main(int argc, char **argv) {
     struct shell_state state = {0};
-    int interactive = isatty(STDIN_FILENO);
+    state.pos_argc = argc;
+    state.pos_argv = argv;
 
-    setup_shell_signals();
+    int arg_idx = 1;
+    int force_interactive = 0;
+    int run_cmd_string = 0;
+    const char *cmd_string = NULL;
 
+    while (arg_idx < argc && argv[arg_idx][0] == '-' && argv[arg_idx][1] != '\0') {
+        if (strcmp(argv[arg_idx], "--") == 0) {
+            arg_idx++;
+            break;
+        }
+        if (strcmp(argv[arg_idx], "-i") == 0) {
+            force_interactive = 1;
+            arg_idx++;
+        } else if (strcmp(argv[arg_idx], "-c") == 0) {
+            run_cmd_string = 1;
+            arg_idx++;
+            if (arg_idx >= argc) {
+                fprintf(stderr, "[ERR] sh: -c requires an argument\n");
+                return 2;
+            }
+            cmd_string = argv[arg_idx++];
+            break;
+        } else {
+            fprintf(stderr, "[ERR] sh: unknown option '%s'\n", argv[arg_idx]);
+            return 2;
+        }
+    }
+
+    if (run_cmd_string) {
+        if (arg_idx < argc) {
+            state.pos_argc = argc - arg_idx;
+            state.pos_argv = &argv[arg_idx];
+        } else {
+            state.pos_argc = 1;
+            state.pos_argv = argv;
+        }
+        eval_line(&state, cmd_string);
+        free_bg_jobs(&state);
+        history_free(&state);
+        if (state.power_sig != 0) {
+            kill(1, state.power_sig);
+        }
+        return state.last_status;
+    }
+
+    if (arg_idx < argc) {
+        const char *script_path = argv[arg_idx];
+        FILE *fp = fopen(script_path, "r");
+        if (!fp) {
+            fprintf(stderr, "[ERR] sh: cannot open '%s': %s\n", script_path, strerror(errno));
+            return 127;
+        }
+        state.pos_argc = argc - arg_idx;
+        state.pos_argv = &argv[arg_idx];
+        run_stream(&state, fp);
+        fclose(fp);
+        free_bg_jobs(&state);
+        history_free(&state);
+        if (state.power_sig != 0) {
+            kill(1, state.power_sig);
+        }
+        return state.last_status;
+    }
+
+    int interactive = force_interactive || isatty(STDIN_FILENO);
     if (interactive) {
+        setup_shell_signals();
+        state.job_control = isatty(STDIN_FILENO);
         printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
     }
+
+    char *input = NULL;
+    size_t input_cap = 0;
 
     while (!state.should_exit) {
         reap_bg_jobs(&state, interactive);

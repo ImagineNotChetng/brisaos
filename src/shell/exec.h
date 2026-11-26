@@ -36,9 +36,11 @@ int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builti
  * Extended pipeline execution supporting foreground/background job control.
  * When background != 0, places children in a new process group, returns
  * immediately without waiting, and writes pgid and last_pid if non-NULL.
+ * When job_control != 0, manages foreground TTY process group via tcsetpgrp().
  */
-int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, pid_t *out_pgid,
-                        pid_t *out_last_pid, sh_builtin_check_fn is_builtin,
-                        sh_builtin_run_fn run_builtin, void *userdata);
+int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, int job_control,
+                        pid_t *out_pgid, pid_t *out_last_pid,
+                        sh_builtin_check_fn is_builtin, sh_builtin_run_fn run_builtin,
+                        void *userdata);
 
 #endif

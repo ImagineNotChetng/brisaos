@@ -272,12 +272,13 @@ int sh_exec_external(char *const argv[]) {
 
 int sh_exec_pipeline(const struct sh_pipeline *pl, sh_builtin_check_fn is_builtin,
                      sh_builtin_run_fn run_builtin, void *userdata) {
-    return sh_exec_pipeline_ex(pl, 0, NULL, NULL, is_builtin, run_builtin, userdata);
+    return sh_exec_pipeline_ex(pl, 0, 0, NULL, NULL, is_builtin, run_builtin, userdata);
 }
 
-int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, pid_t *out_pgid,
-                        pid_t *out_last_pid, sh_builtin_check_fn is_builtin,
-                        sh_builtin_run_fn run_builtin, void *userdata) {
+int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, int job_control,
+                        pid_t *out_pgid, pid_t *out_last_pid,
+                        sh_builtin_check_fn is_builtin, sh_builtin_run_fn run_builtin,
+                        void *userdata) {
     if (!pl || pl->count == 0) {
         return 0;
     }
@@ -292,7 +293,7 @@ int sh_exec_pipeline_ex(const struct sh_pipeline *pl, int background, pid_t *out
         return 1;
     }
 
-    int interactive = isatty(STDIN_FILENO);
+    int interactive = job_control && isatty(STDIN_FILENO);
     pid_t shell_pgid = interactive ? getpgrp() : 0;
     pid_t pgid = 0;
     int prev_read = -1;

@@ -221,6 +221,28 @@ static void test_list_splitting(void) {
     sh_free_list(&list);
 }
 
+static void test_positional_params(void) {
+    char *pos[] = {"myscript.sh", "one", "two"};
+    struct sh_tokens tok;
+    struct sh_expand_ctx ctx = {
+        .last_status = 0,
+        .expand_vars = 1,
+        .getenv_fn = NULL,
+        .pos_argc = 3,
+        .pos_argv = pos,
+    };
+    char err[128];
+
+    assert(sh_tokenize_with_ctx("echo $0 $1 $2 $# '$1'", &tok, &ctx, err, sizeof(err)) == 0);
+    assert(tok.count == 6);
+    assert(strcmp(tok.items[1], "myscript.sh") == 0);
+    assert(strcmp(tok.items[2], "one") == 0);
+    assert(strcmp(tok.items[3], "two") == 0);
+    assert(strcmp(tok.items[4], "2") == 0);
+    assert(strcmp(tok.items[5], "$1") == 0);
+    sh_free_tokens(&tok);
+}
+
 int main(void) {
     RUN_TEST(test_basic_and_empty);
     RUN_TEST(test_single_and_double_quotes);
@@ -230,6 +252,7 @@ int main(void) {
     RUN_TEST(test_variable_expansion);
     RUN_TEST(test_pipeline_and_redirs);
     RUN_TEST(test_list_splitting);
+    RUN_TEST(test_positional_params);
 
     printf("All %d shell parser unit tests passed.\n", tests_run);
     return 0;

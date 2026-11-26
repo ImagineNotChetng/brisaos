@@ -180,6 +180,21 @@ static int expand_dollar(const char **p, struct strbuf *sb, const struct sh_expa
         *p += 2;
         return strbuf_push_str(sb, num);
     }
+    if (ctx->expand_vars && next == '#') {
+        char num[32];
+        int n_args = ctx->pos_argc > 0 ? (ctx->pos_argc - 1) : 0;
+        snprintf(num, sizeof(num), "%d", n_args);
+        *p += 2;
+        return strbuf_push_str(sb, num);
+    }
+    if (ctx->expand_vars && next >= '0' && next <= '9') {
+        int idx = next - '0';
+        *p += 2;
+        if (ctx->pos_argv && idx < ctx->pos_argc && ctx->pos_argv[idx]) {
+            return strbuf_push_str(sb, ctx->pos_argv[idx]);
+        }
+        return 0;
+    }
     if (ctx->expand_vars && next == '{') {
         const char *start = *p + 2;
         const char *end = strchr(start, '}');

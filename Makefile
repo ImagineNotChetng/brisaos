@@ -1,6 +1,6 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c src/utils/echo.c src/utils/grep.c src/utils/sleep.c
+C_SOURCES := init/init.c init/service.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c src/utils/echo.c src/utils/grep.c src/utils/sleep.c src/utils/chmod.c
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c
 SOURCES   := $(C_SOURCES) init/service.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh
 
@@ -24,7 +24,7 @@ run-serial: $(INITRAMFS)
 	bash scripts/run-qemu.sh serial
 
 # Host unit tests for init and shell logic that do not require PID 1.
-unit-test:
+unit-test: $(INITRAMFS)
 	mkdir -p $(BUILD_DIR)
 	musl-gcc -static -Wall -Wextra -Werror -O2 -Iinit tests/test_init_logic.c init/service.c -o $(BUILD_DIR)/test_init_logic
 	./$(BUILD_DIR)/test_init_logic
@@ -36,7 +36,7 @@ unit-test:
 	./$(BUILD_DIR)/test_shell_lineedit
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
-test: unit-test $(INITRAMFS)
+test: unit-test
 	bash scripts/boot-test.sh
 	bash scripts/test-orphan-reap.sh
 	bash scripts/test-signals.sh
@@ -52,4 +52,4 @@ check:
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/echo $(BUILD_DIR)/grep $(BUILD_DIR)/sleep $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/echo $(BUILD_DIR)/grep $(BUILD_DIR)/sleep $(BUILD_DIR)/chmod $(INITRAMFS) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
