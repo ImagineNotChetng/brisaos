@@ -25,7 +25,7 @@ UTILS=(
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -45,6 +45,8 @@ ln -s sbin/init "$ROOTFS_DIR/init"
 
 cp "$BUILD_DIR/devd" "$ROOTFS_DIR/sbin/devd"
 chmod 0755 "$ROOTFS_DIR/sbin/devd"
+cp "$BUILD_DIR/dhcpc" "$ROOTFS_DIR/sbin/dhcpc"
+chmod 0755 "$ROOTFS_DIR/sbin/dhcpc"
 
 cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
 chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"

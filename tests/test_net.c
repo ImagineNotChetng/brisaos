@@ -1,0 +1,120 @@
+#define _GNU_SOURCE
+
+#include "dhcp.h"
+
+#include <arpa/inet.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static int tests_run = 0;
+
+#define RUN_TEST(fn)                                                                               \
+    do {                                                                                           \
+        fn();                                                                                      \
+        tests_run++;                                                                               \
+        printf("[PASS] %s\n", #fn);                                                                \
+    } while (0)
+
+static void test_mask_to_prefix(void) {
+    struct in_addr m;
+    assert(inet_pton(AF_INET, "255.255.255.0", &m) == 1);
+    assert(dhcp_mask_to_prefix(m) == 24);
+    assert(inet_pton(AF_INET, "255.255.0.0", &m) == 1);
+    assert(dhcp_mask_to_prefix(m) == 16);
+    assert(inet_pton(AF_INET, "255.0.0.0", &m) == 1);
+    assert(dhcp_mask_to_prefix(m) == 8);
+    assert(inet_pton(AF_INET, "255.255.255.252", &m) == 1);
+    assert(dhcp_mask_to_prefix(m) == 30);
+    m.s_addr = 0;
+    assert(dhcp_mask_to_prefix(m) == 24);
+}
+
+static void test_discover_and_request_packets(void) {
+    const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+    uint8_t buf[512];
+
+    int len = dhcp_build_discover(0x11223344U, mac, "winlinux", buf, sizeof(buf));
+    assert(len >= 300);
+    assert(buf[0] == 1 && buf[1] == 1 && buf[2] == 6);
+    assert(memcmp(buf + 28, mac, 6) == 0);
+    assert(buf[236] == 0x63 && buf[237] == 0x82 && buf[238] == 0x53 && buf[239] == 0x63);
+    assert(buf[240] == 53 && buf[241] == 1 && buf[242] == DHCP_MSG_DISCOVER);
+
+    struct in_addr req_ip, srv_id, zero = {0};
+    assert(inet_pton(AF_INET, "10.0.2.15", &req_ip) == 1);
+    assert(inet_pton(AF_INET, "10.0.2.2", &srv_id) == 1);
+    len = dhcp_build_request(0x11223344U, mac, req_ip, srv_id, zero, 1, "winlinux",
+                             buf, sizeof(buf));
+    assert(len >= 300);
+    assert(buf[240] == 53 && buf[241] == 1 && buf[242] == DHCP_MSG_REQUEST);
+}
+
+static void test_parse_reply_and_udp_wrap(void) {
+    const uint8_t mac[6] = {0x52, 0x54, 0x00, 0xab, 0xcd, 0xef};
+    uint8_t pkt[360];
+    memset(pkt, 0, sizeof(pkt));
+
+    pkt[0] = 2; /* BOOTREPLY */
+    pkt[1] = 1;
+    pkt[2] = 6;
+    uint32_t xid = htonl(0xdeadbeefU);
+    memcpy(pkt + 4, &xid, 4);
+    struct in_addr yi, mask, gw, dns, srv;
+    assert(inet_pton(AF_INET, "10.0.2.15", &yi) == 1);
+    assert(inet_pton(AF_INET, "255.255.255.0", &mask) == 1);
+    assert(inet_pton(AF_INET, "10.0.2.2", &gw) == 1);
+    assert(inet_pton(AF_INET, "10.0.2.3", &dns) == 1);
+    assert(inet_pton(AF_INET, "10.0.2.2", &srv) == 1);
+    memcpy(pkt + 16, &yi.s_addr, 4);
+    memcpy(pkt + 28, mac, 6);
+
+    uint32_t cookie = htonl(DHCP_MAGIC_COOKIE);
+    memcpy(pkt + 236, &cookie, 4);
+    size_t p = 240;
+    pkt[p++] = 53; pkt[p++] = 1; pkt[p++] = DHCP_MSG_ACK;
+    pkt[p++] = 1;  pkt[p++] = 4; memcpy(pkt + p, &mask.s_addr, 4); p += 4;
+    pkt[p++] = 3;  pkt[p++] = 4; memcpy(pkt + p, &gw.s_addr, 4);   p += 4;
+    pkt[p++] = 6;  pkt[p++] = 4; memcpy(pkt + p, &dns.s_addr, 4);  p += 4;
+    pkt[p++] = 54; pkt[p++] = 4; memcpy(pkt + p, &srv.s_addr, 4);  p += 4;
+    uint32_t lt = htonl(86400U);
+    pkt[p++] = 51; pkt[p++] = 4; memcpy(pkt + p, &lt, 4);          p += 4;
+    pkt[p++] = 255;
+
+    uint8_t frame[512];
+    struct in_addr bcast;
+    bcast.s_addr = htonl(INADDR_BROADCAST);
+    int flen = dhcp_wrap_udp_ip(srv, DHCP_SERVER_PORT, bcast, DHCP_CLIENT_PORT,
+                                pkt, p, frame, sizeof(frame));
+    assert(flen == (int)(20 + 8 + p));
+
+    const uint8_t *unwrapped = NULL;
+    size_t ulen = 0;
+    assert(dhcp_unwrap_udp_ip(frame, (size_t)flen, DHCP_CLIENT_PORT, &unwrapped, &ulen) == 0);
+    assert(ulen == p);
+
+    struct dhcp_lease lease;
+    assert(dhcp_parse_reply(unwrapped, ulen, 0xdeadbeefU, mac, &lease) == 0);
+    assert(lease.msg_type == DHCP_MSG_ACK);
+    assert(lease.yiaddr.s_addr == yi.s_addr);
+    assert(lease.prefix_len == 24);
+    assert(lease.has_router && lease.router.s_addr == gw.s_addr);
+    assert(lease.dns_count == 1 && lease.dns[0].s_addr == dns.s_addr);
+    assert(lease.server_id.s_addr == srv.s_addr);
+    assert(lease.lease_time == 86400U);
+    assert(lease.t1 == 43200U);
+
+    /* Wrong XID must be rejected. */
+    assert(dhcp_parse_reply(unwrapped, ulen, 0x12345678U, mac, &lease) < 0);
+    /* Wrong destination port must be rejected. */
+    assert(dhcp_unwrap_udp_ip(frame, (size_t)flen, 9999, &unwrapped, &ulen) < 0);
+}
+
+int main(void) {
+    RUN_TEST(test_mask_to_prefix);
+    RUN_TEST(test_discover_and_request_packets);
+    RUN_TEST(test_parse_reply_and_udp_wrap);
+
+    printf("All %d net unit tests passed.\n", tests_run);
+    return 0;
+}

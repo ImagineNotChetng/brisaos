@@ -21,3 +21,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0004](0004-core-utilities.md) | Core utilities strategy (own minimal C programs) | Accepted |
 | [0005](0005-filesystem-hierarchy.md) | Root filesystem hierarchy | Accepted |
 | [0006](0006-swap-vs-zram.md) | Memory overcommit strategy (Swap vs zram) | Accepted |
+| [0007](0007-dhcp-client.md) | DHCP client implementation (own minimal DHCPv4 client) | Accepted |

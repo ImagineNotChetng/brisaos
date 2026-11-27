@@ -24,6 +24,8 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" \
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" -I"$PROJECT_ROOT/src/devd" \
     "$PROJECT_ROOT/src/devd/devd.c" "$PROJECT_ROOT/src/devd/uevent.c" "$PROJECT_ROOT/src/devd/rules.c" \
     "$PROJECT_ROOT/src/devd/blkprobe.c" "$PROJECT_ROOT/init/rootdev.c" -o "$BUILD_DIR/devd"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/net/dhcpc.c" "$PROJECT_ROOT/src/net/dhcp.c" "$PROJECT_ROOT/src/net/nl.c" -o "$BUILD_DIR/dhcpc"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -47,6 +49,8 @@ cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
 chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"
 cp "$BUILD_DIR/devd" "$STAGE_DIR/sbin/devd"
 chmod 0755 "$STAGE_DIR/sbin/devd"
+cp "$BUILD_DIR/dhcpc" "$STAGE_DIR/sbin/dhcpc"
+chmod 0755 "$STAGE_DIR/sbin/dhcpc"
 cp /sbin/e2fsck.static "$STAGE_DIR/sbin/e2fsck"
 chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"

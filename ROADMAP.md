@@ -173,7 +173,7 @@ Goal: the system lives on a disk, not only in RAM.
 ## Phase 6: Networking → `v0.7`
 
 - [x] **6.1** Bring up loopback and `virtio-net` interfaces with a small `ip`-like tool (netlink).
-- [ ] **6.2** DHCP client service (own or chosen; record decision).
+- [x] **6.2** DHCP client service (own or chosen; record decision).
   *Done when:* the VM gets an address from QEMU's user-mode network.
 - [ ] **6.3** DNS: `/etc/resolv.conf` from DHCP; resolution works with the chosen libc.
 - [ ] **6.4** Network tools: `ping`, a simple HTTP fetch tool (`fetch`/`curl`-like).
