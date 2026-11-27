@@ -51,7 +51,22 @@ drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRA
 
 ---
 
+## 2D Drawing Library (C++, `src/gfx/canvas.hpp` / `canvas.cpp`) (7.4)
+
+The first C++ component in WinLinux builds with minimal C++17 linked statically against `musl` (`REALGCC=g++ musl-gcc -static -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2`), avoiding external C++ runtime dependencies and keeping static binaries in the tens-of-kilobytes range.
+
+`gfx::Canvas` operates directly on caller-owned `ARGB8888`/`XRGB8888` (`uint32_t`) pixel buffers with arbitrary row strides (`stride_bytes`), making it directly usable on DRM dumb buffers as well as off-screen surfaces:
+
+- **Alpha blending (`gfx::blend_argb`):** straight-alpha Porter-Duff `source-over` blending with exact integer rounding (`(x + 128 + ((x + 128) >> 8)) >> 8`) and fast paths for opaque destinations and `a == 0` / `a == 255`.
+- **Clipping (`set_clip`, `intersect_clip`, `reset_clip`):** overflow-safe `int64_t` rectangle intersection enforced by every primitive.
+- **Rectangles (`fill_rect`, `stroke_rect`):** solid and alpha-blended fills; `stroke_rect` draws four disjoint bands so translucent borders never double-blend at corners.
+- **Rounded rectangles (`fill_rounded_rect`, `stroke_rounded_rect`):** analytical rounded-box signed-distance function (SDF) evaluated at pixel centers with 1-pixel smooth anti-aliasing on corners, interior fast paths, and single-pass translucent borders.
+- **Lines (`draw_line`, `draw_line_aa`, `draw_line_thick`):** Cohen-Sutherland pre-clipped crisp Bresenham lines, Xiaolin Wu anti-aliased 1-pixel lines, and single-pass anti-aliased thick capsule lines with rounded caps.
+
+---
+
 ## Testing
 
-- **Host unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
+- **Host DRM unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
+- **Host 2D canvas reference tests (`make unit-test`):** [`tests/test_canvas.cpp`](../tests/test_canvas.cpp) verifies analytical invariants (Porter-Duff values, stride padding preservation, 4-way rounded-corner symmetry, non-overlapping translucent strokes, strict clip boundaries, extreme line coordinates) and compares four 64×64 rendered scenes pixel-for-pixel against plain-text PPM (`P3`) reference images under [`tests/ref/`](../tests/ref/) (`rect_blend.ppm`, `rounded_rect.ppm`, `lines.ppm`, `clipping.ppm`).
 - **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.

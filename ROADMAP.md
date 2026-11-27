@@ -193,7 +193,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
   *Done when:* the QEMU window shows a solid color full-screen.
 - [x] **7.2** Double buffering with page flips synced to vblank (no tearing).
 - [x] **7.3** Mode handling: list modes, choose native resolution, handle resolution changes.
-- [ ] **7.4** 2D drawing library (C++): rectangles, rounded rectangles, lines, alpha blending, clipping.
+- [x] **7.4** 2D drawing library (C++): rectangles, rounded rectangles, lines, alpha blending, clipping.
   *Done when:* unit tests compare rendered buffers to reference images.
 - [ ] **7.5** **[DECISION]** Font rendering: FreeType + HarfBuzz, or a smaller alternative. Pick a default UI font with a license that allows redistribution (e.g. Inter, Noto, Segoe-like alternatives).
 - [ ] **7.6** Text rendering: UTF-8 text with antialiasing, kerning, line layout.
