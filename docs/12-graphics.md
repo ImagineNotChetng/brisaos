@@ -94,10 +94,26 @@ Per [ADR 0010](decisions/0010-image-libraries.md), WinLinux decodes raster and v
 
 ---
 
+## Evdev Input & Keyboard Layout Mapping (7.8)
+
+Per [ADR 0011](decisions/0011-keyboard-layout-mapping.md), graphical input reads Linux `evdev` directly (`/dev/input/event*`) and reuses WinLinux's `/usr/share/keymaps/*.map` (`us`, `es`, `latam`) and `/etc/keymap`:
+
+- **Keymap engine (`src/gfx/keymap.h` / `keymap.c`):** parses `.map` tables (`plain`, `shift`, `altgr`), tracks physical Left/Right modifier keys (`Shift`, `Ctrl`, `Alt`, `AltGr`, `Super`) plus `CapsLock`/`NumLock` toggles, applies Caps Lock to Latin letters including `ñ`/`Ñ` and `ç`/`Ç`, suppresses text emission during `Ctrl`/`Alt`/`Super` shortcuts, and composes dead keys (`dead_acute`, `dead_grave`, `dead_circumflex`, `dead_tilde`, `dead_diaeresis`, `dead_cedilla` -> e.g. `é`, `ü`, `à`, `ô`, `ñ`, `ç`) into UTF-8.
+- **Evdev manager (`src/gfx/input.h` / `input.c`):** classifies devices with `input_classify()` ([`src/utils/input_class.h`](../src/utils/input_class.h)), opens keyboards, mice, touchpads, and touchscreens non-blocking, listens for kernel `NETLINK_KOBJECT_UEVENT` (`SUBSYSTEM=input`) hotplug add/remove events, and normalizes `struct input_event` streams across `SYN_REPORT` into `struct gfx_input_event`:
+  - `GFX_INPUT_KEY`: keycode, press/release/repeat, modifiers, Unicode codepoint, and UTF-8 text.
+  - `GFX_INPUT_POINTER_MOTION`: coalesced relative mouse deltas (`REL_X`/`REL_Y`) and touchpad single-finger relative deltas (`ABS_X`/`ABS_Y` or `ABS_MT_POSITION_*` while `BTN_TOUCH` is held, without jumps across finger lifts).
+  - `GFX_INPUT_POINTER_ABS`: absolute pointers (`usb-tablet`, touchscreen) normalized to `[0..65535]` and scaled to the active screen resolution.
+  - `GFX_INPUT_POINTER_BUTTON` / `GFX_INPUT_POINTER_SCROLL`: mouse buttons (`BTN_LEFT`..`BTN_EXTRA`) and vertical/horizontal wheel ticks.
+- **Test utility (`/bin/inputtest`, [`src/gfx/inputtest.c`](../src/gfx/inputtest.c)):** opens active evdev devices with `-k KEYMAP`, `-n MAX_EVENTS`, and `-t TIMEOUT_MS`, printing every normalized keyboard and pointer event.
+
+---
+
 ## Testing
 
 - **Host DRM unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
 - **Host 2D canvas reference tests (`make unit-test`):** [`tests/test_canvas.cpp`](../tests/test_canvas.cpp) verifies analytical invariants (Porter-Duff values, stride padding preservation, 4-way rounded-corner symmetry, non-overlapping translucent strokes, strict clip boundaries, extreme line coordinates) and compares four 64×64 rendered scenes pixel-for-pixel against plain-text PPM (`P3`) reference images under [`tests/ref/`](../tests/ref/) (`rect_blend.ppm`, `rounded_rect.ppm`, `lines.ppm`, `clipping.ppm`).
 - **Host text rendering tests (`make unit-test`):** [`tests/test_text.cpp`](../tests/test_text.cpp) verifies UTF-8 decoding edge cases, loading of Inter Regular/SemiBold and Cascadia Mono, monospace uniformity, smooth 8-bit antialiasing, real OpenType `GPOS` kerning (`AV`, `To`), explicit newlines, word wrapping, left/center/right alignment, clip enforcement, and pixel-for-pixel comparison against [`tests/ref/text_layout.ppm`](../tests/ref/text_layout.ppm).
 - **Host image loading tests (`make unit-test`):** [`tests/test_image.cpp`](../tests/test_image.cpp) verifies PNG (interlaced RGBA, palette+`tRNS`, grayscale file), JPEG (baseline RGB, progressive grayscale), SVG (intrinsic size, scaled, aspect-preserving), corrupt/truncated input rejection, alpha blitting, bilinear scaling, clipping, and pixel-for-pixel comparison against [`tests/ref/image_blit.ppm`](../tests/ref/image_blit.ppm).
+- **Host evdev input tests (`make unit-test`):** [`tests/test_gfx_input.c`](../tests/test_gfx_input.c) loads `us`, `es`, and `latam` keymaps, tests Shift/CapsLock/AltGr/Ctrl and dead-key composition (`ñ`, `Ñ`, `€`, `é`, `ü`, `@`), and feeds synthetic `struct input_event` streams for relative mice, wheel scroll, absolute tablets, and touchpads.
+- **Headless QEMU evdev input test ([`scripts/test-gfx-input.sh`](../scripts/test-gfx-input.sh)):** boots QEMU, runs `inputtest -k es`, injects real keyboard (`ñ`, `é`, `€`) and PS/2 mouse motion + left button events via the QEMU monitor, and verifies every decoded event end-to-end.
 - **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0` and `/usr/share/fonts`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.

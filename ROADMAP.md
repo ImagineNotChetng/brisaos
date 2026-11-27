@@ -198,7 +198,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.5** **[DECISION]** Font rendering: FreeType + HarfBuzz, or a smaller alternative. Pick a default UI font with a license that allows redistribution (e.g. Inter, Noto, Segoe-like alternatives).
 - [x] **7.6** Text rendering: UTF-8 text with antialiasing, kerning, line layout.
 - [x] **7.7** Image loading: PNG and JPEG (wallpapers, icons); SVG for icons (decide library).
-- [ ] **7.8** Input from evdev: keyboard events with layout mapping (decide: libxkbcommon or own), mouse/touchpad motion and buttons.
+- [x] **7.8** Input from evdev: keyboard events with layout mapping (decide: libxkbcommon or own), mouse/touchpad motion and buttons.
 - [ ] **7.9** Software mouse cursor, then hardware cursor plane when available.
 - [ ] **7.10** **[DECISION]** GPU acceleration: Mesa (EGL + OpenGL ES / Vulkan) on `virtio-gpu` and real GPUs, keeping the software renderer as fallback.
 - [ ] **7.11** Demo program: a window-like rectangle with text that follows the mouse at the display's refresh rate.

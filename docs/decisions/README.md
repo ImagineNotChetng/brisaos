@@ -25,3 +25,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0008](0008-tls-library.md) | TLS library for HTTPS (`mbedTLS` 3.6 LTS) | Accepted |
 | [0009](0009-font-rendering.md) | Font rendering (`FreeType` + `HarfBuzz`) and default UI font (Inter) | Accepted |
 | [0010](0010-image-libraries.md) | Image loading libraries (`zlib`, `libpng`, `libjpeg`, `plutosvg`/`plutovg`) | Accepted |
+| [0011](0011-keyboard-layout-mapping.md) | Keyboard layout mapping for evdev (own engine reusing `/usr/share/keymaps/*.map`) | Accepted |
