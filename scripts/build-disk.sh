@@ -25,7 +25,7 @@ UTILS=(
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fetch" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -49,6 +49,8 @@ cp "$BUILD_DIR/dhcpc" "$ROOTFS_DIR/sbin/dhcpc"
 chmod 0755 "$ROOTFS_DIR/sbin/dhcpc"
 cp "$BUILD_DIR/netd" "$ROOTFS_DIR/sbin/netd"
 chmod 0755 "$ROOTFS_DIR/sbin/netd"
+cp "$BUILD_DIR/fwctl" "$ROOTFS_DIR/sbin/fwctl"
+chmod 0755 "$ROOTFS_DIR/sbin/fwctl"
 
 cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
 chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"

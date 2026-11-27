@@ -1,11 +1,15 @@
 #define _GNU_SOURCE
 
 #include "dhcp.h"
+#include "fwrule.h"
 #include "http.h"
 #include "netstate.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
+#include <linux/netfilter/nf_tables.h>
+#include <linux/netfilter/nfnetlink.h>
+#include <linux/netlink.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -219,6 +223,35 @@ static void test_netstate_and_ctl_parse(void) {
     assert(net_parse_ctl_cmd("BOGUS eth0\n", cmd, sizeof(cmd), ifn, sizeof(ifn)) < 0);
 }
 
+static void test_fwrule_batches(void) {
+    uint8_t buf[FW_BATCH_BUF_SIZE];
+    uint32_t seq = 1;
+    int len = fw_build_default_batch(buf, sizeof(buf), &seq);
+    assert(len > 0 && seq > 5);
+
+    const struct nlmsghdr *h = (const struct nlmsghdr *)buf;
+    int rem = len;
+    int count = 0;
+    uint16_t first_type = 0, last_type = 0;
+    for (; NLMSG_OK(h, rem); h = NLMSG_NEXT(h, rem)) {
+        if (count == 0) {
+            first_type = h->nlmsg_type;
+        }
+        last_type = h->nlmsg_type;
+        count++;
+    }
+    assert(rem == 0);
+    assert(first_type == NFNL_MSG_BATCH_BEGIN);
+    assert(last_type == NFNL_MSG_BATCH_END);
+    assert(count == 9); /* begin + table + 3 chains + 3 rules + end */
+
+    /* Too-small buffer must fail cleanly. */
+    assert(fw_build_default_batch(buf, 32, &seq) < 0);
+
+    int dlen = fw_build_delete_batch(buf, sizeof(buf), &seq);
+    assert(dlen > 0);
+}
+
 int main(void) {
     RUN_TEST(test_mask_to_prefix);
     RUN_TEST(test_discover_and_request_packets);
@@ -226,6 +259,7 @@ int main(void) {
     RUN_TEST(test_write_resolv_conf);
     RUN_TEST(test_http_url_and_headers);
     RUN_TEST(test_netstate_and_ctl_parse);
+    RUN_TEST(test_fwrule_batches);
 
     printf("All %d net unit tests passed.\n", tests_run);
     return 0;

@@ -33,6 +33,8 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net
     "$PROJECT_ROOT/src/net/netd.c" "$PROJECT_ROOT/src/net/netstate.c" "$PROJECT_ROOT/src/net/nl.c" -o "$BUILD_DIR/netd"
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
     "$PROJECT_ROOT/src/net/netctl.c" -o "$BUILD_DIR/netctl"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/net/fwctl.c" "$PROJECT_ROOT/src/net/fwrule.c" -o "$BUILD_DIR/fwctl"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -62,6 +64,8 @@ cp "$BUILD_DIR/dhcpc" "$STAGE_DIR/sbin/dhcpc"
 chmod 0755 "$STAGE_DIR/sbin/dhcpc"
 cp "$BUILD_DIR/netd" "$STAGE_DIR/sbin/netd"
 chmod 0755 "$STAGE_DIR/sbin/netd"
+cp "$BUILD_DIR/fwctl" "$STAGE_DIR/sbin/fwctl"
+chmod 0755 "$STAGE_DIR/sbin/fwctl"
 cp /sbin/e2fsck.static "$STAGE_DIR/sbin/e2fsck"
 chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
