@@ -590,6 +590,7 @@ static void configure_environment(void) {
     setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
     setenv("HOME", "/root", 1);
     setenv("TERM", "linux", 1);
+    setenv("XDG_RUNTIME_DIR", "/run/user/0", 1);
 }
 
 /* Reads the first three lines of /proc/meminfo to verify procfs and inspect RAM. */
@@ -904,6 +905,9 @@ int main(void) {
     set_clock_from_rtc();
 
     mount_fstab_entries();
+
+    ensure_dir("/run/user", 0755);
+    ensure_dir("/run/user/0", 0700);
 
     ensure_dir("/var/log", 0755);
     open_init_log();

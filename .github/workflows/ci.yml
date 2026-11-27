@@ -17,7 +17,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential musl-tools flex bison bc libelf-dev libssl-dev cpio qemu-system-x86 \
+            build-essential musl-tools flex bison bc libelf-dev libssl-dev libexpat1-dev cpio qemu-system-x86 \
             dosfstools e2fsck-static e2fsprogs tzdata ca-certificates bzip2 openssl
 
       - name: Restore mbedTLS cache
@@ -45,6 +45,14 @@ jobs:
             ~/.cache/winlinux-imagelibs
             build/imagelibs
           key: image-libs-v1-${{ hashFiles('scripts/build-image-libs.sh') }}
+
+      - name: Restore Wayland libraries cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-wayland
+            build/wayland
+          key: wayland-v1-${{ hashFiles('scripts/build-wayland.sh') }}
 
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis

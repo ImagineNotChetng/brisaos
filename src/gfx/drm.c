@@ -786,7 +786,8 @@ struct drm_fb *drm_swapchain_back(struct drm_swapchain *sc) {
     return &sc->bufs[sc->front ^ 1];
 }
 
-int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int timeout_ms) {
+int drm_swapchain_flip_async(struct drm_device *dev, struct drm_swapchain *sc,
+                             uint64_t *out_cookie) {
     if (!dev || dev->fd < 0 || !sc) {
         errno = EINVAL;
         return -1;
@@ -802,6 +803,50 @@ int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int tim
     pf.user_data = cookie;
 
     if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) < 0) {
+        return -1;
+    }
+    if (out_cookie) {
+        *out_cookie = cookie;
+    }
+    return 0;
+}
+
+int drm_swapchain_handle_flip_event(struct drm_device *dev, struct drm_swapchain *sc,
+                                    uint64_t expected_cookie) {
+    if (!dev || dev->fd < 0 || !sc) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint8_t evbuf[1024];
+    ssize_t n = read(dev->fd, evbuf, sizeof(evbuf));
+    if (n < 0) {
+        if (errno == EINTR || errno == EAGAIN) {
+            return 0;
+        }
+        return -1;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    struct drm_flip_event fev;
+    int parsed = drm_parse_flip_events(evbuf, (size_t)n, expected_cookie, &fev);
+    if (parsed < 0) {
+        errno = EPROTO;
+        return -1;
+    }
+    if (parsed > 0) {
+        sc->front ^= 1;
+        sc->flip_count++;
+        sc->last_sequence = fev.sequence;
+        sc->last_time_us = (uint64_t)fev.tv_sec * 1000000ull + (uint64_t)fev.tv_usec;
+        return 1;
+    }
+    return 0;
+}
+
+int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int timeout_ms) {
+    uint64_t cookie = 0;
+    if (drm_swapchain_flip_async(dev, sc, &cookie) < 0) {
         return -1;
     }
 
@@ -825,25 +870,11 @@ int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int tim
             errno = ETIMEDOUT;
             return -1;
         }
-        uint8_t evbuf[1024];
-        ssize_t n = read(dev->fd, evbuf, sizeof(evbuf));
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) {
-                continue;
-            }
+        int done = drm_swapchain_handle_flip_event(dev, sc, cookie);
+        if (done < 0) {
             return -1;
         }
-        struct drm_flip_event fev;
-        int parsed = drm_parse_flip_events(evbuf, (size_t)n, cookie, &fev);
-        if (parsed < 0) {
-            errno = EPROTO;
-            return -1;
-        }
-        if (parsed > 0) {
-            sc->front = next;
-            sc->flip_count++;
-            sc->last_sequence = fev.sequence;
-            sc->last_time_us = (uint64_t)fev.tv_sec * 1000000ull + (uint64_t)fev.tv_usec;
+        if (done > 0) {
             return 0;
         }
     }

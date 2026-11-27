@@ -149,6 +149,16 @@ struct drm_fb *drm_swapchain_back(struct drm_swapchain *sc);
 /* Submits a vblank-synced page flip to the back buffer and waits for FLIP_COMPLETE. */
 int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int timeout_ms);
 
+/* Submits an asynchronous vblank-synced page flip without blocking; writes cookie if non-NULL. */
+int drm_swapchain_flip_async(struct drm_device *dev, struct drm_swapchain *sc,
+                             uint64_t *out_cookie);
+
+/* Reads one batch of DRM events from dev->fd and completes the pending swapchain flip if matched.
+ * Returns 1 if expected_cookie (or any flip when 0) completed, 0 if not yet, or -1 on error.
+ */
+int drm_swapchain_handle_flip_event(struct drm_device *dev, struct drm_swapchain *sc,
+                                    uint64_t expected_cookie);
+
 /* Destroys both dumb buffers owned by the swapchain. */
 void drm_swapchain_destroy(struct drm_device *dev, struct drm_swapchain *sc);
 

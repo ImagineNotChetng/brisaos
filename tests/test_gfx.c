@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static void test_parse_color(void) {
     uint32_t c = 0;
@@ -231,6 +232,63 @@ static void test_cursor_premultiply_and_blit(void) {
     assert(r0[4] == 0xccccccccu && r1[4] == 0xccccccccu && r2[4] == 0xccccccccu);
 }
 
+static void test_async_flip_event_handler(void) {
+    int fds[2] = {-1, -1};
+    int prc = pipe(fds);
+    assert(prc == 0);
+
+    struct drm_device dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.fd = fds[0];
+
+    struct drm_swapchain sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.front = 0;
+
+    struct drm_event_vblank ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.base.type = DRM_EVENT_FLIP_COMPLETE;
+    ev.base.length = sizeof(ev);
+    ev.user_data = 1;
+    ev.sequence = 7;
+    ev.tv_sec = 5;
+    ev.tv_usec = 250000;
+    ev.crtc_id = 31;
+
+    ssize_t w1 = write(fds[1], &ev, sizeof(ev));
+    int rc1 = drm_swapchain_handle_flip_event(&dev, &sc, 1);
+    int front1 = sc.front;
+    uint64_t flips1 = sc.flip_count;
+    uint32_t seq1 = sc.last_sequence;
+    uint64_t ts1 = sc.last_time_us;
+
+    /* Non-matching cookie returns 0 without advancing swapchain state. */
+    ev.user_data = 99;
+    ssize_t w2 = write(fds[1], &ev, sizeof(ev));
+    int rc2 = drm_swapchain_handle_flip_event(&dev, &sc, 2);
+    int front2 = sc.front;
+    uint64_t flips2 = sc.flip_count;
+
+    close(fds[0]);
+    close(fds[1]);
+
+    assert(w1 == (ssize_t)sizeof(ev));
+    assert(rc1 == 1);
+    assert(front1 == 1);
+    assert(flips1 == 1);
+    assert(seq1 == 7);
+    assert(ts1 == 5250000ull);
+    assert(w2 == (ssize_t)sizeof(ev));
+    assert(rc2 == 0);
+    assert(front2 == 1);
+    assert(flips2 == 1);
+
+    /* Invalid device fd rejected cleanly. */
+    dev.fd = -1;
+    assert(drm_swapchain_flip_async(&dev, &sc, NULL) < 0);
+    assert(drm_swapchain_handle_flip_event(&dev, &sc, 0) < 0);
+}
+
 int main(void) {
     test_parse_color();
     test_select_preferred_mode();
@@ -239,6 +297,7 @@ int main(void) {
     test_swapchain_and_flip_events();
     test_mode_handling_and_hotplug();
     test_cursor_premultiply_and_blit();
+    test_async_flip_event_handler();
     printf("[OK] all gfx DRM unit tests passed\n");
     return 0;
 }
