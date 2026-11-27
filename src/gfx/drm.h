@@ -21,6 +21,22 @@ struct drm_fb {
     uint8_t *map;
 };
 
+struct drm_flip_event {
+    uint64_t user_data;
+    uint32_t sequence;
+    uint32_t tv_sec;
+    uint32_t tv_usec;
+    uint32_t crtc_id;
+};
+
+struct drm_swapchain {
+    struct drm_fb bufs[2];
+    int front;
+    uint64_t flip_count;
+    uint32_t last_sequence;
+    uint64_t last_time_us;
+};
+
 struct drm_device {
     int fd;
     uint32_t connector_id;
@@ -45,6 +61,16 @@ uint32_t drm_select_crtc_from_mask(const uint32_t *crtc_ids, uint32_t crtc_count
 /* Fills an XRGB8888 dumb framebuffer with a solid 0x00RRGGBB color, respecting pitch. */
 void drm_fb_fill_solid(struct drm_fb *fb, uint32_t xrgb);
 
+/* Fills an axis-aligned rectangle in an XRGB8888 dumb framebuffer, clipped to fb bounds. */
+void drm_fb_fill_rect(struct drm_fb *fb, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                      uint32_t xrgb);
+
+/* Parses DRM events read from a DRM fd; returns 1 if a matching FLIP_COMPLETE is found, 0 if not,
+ * or -1 on malformed input. want_user_data == 0 matches any flip event.
+ */
+int drm_parse_flip_events(const uint8_t *buf, size_t len, uint64_t want_user_data,
+                          struct drm_flip_event *out);
+
 /* Opens a DRM device, picks a connected connector, CRTC, and preferred mode. */
 int drm_open(const char *path, struct drm_device *dev);
 
@@ -56,6 +82,18 @@ void drm_fb_destroy(int fd, struct drm_fb *fb);
 
 /* Sets the CRTC to scan out fb using dev->mode. */
 int drm_set_crtc(struct drm_device *dev, const struct drm_fb *fb);
+
+/* Allocates two dumb buffers and sets CRTC to buffer 0 (front). */
+int drm_swapchain_init(struct drm_device *dev, struct drm_swapchain *sc);
+
+/* Returns the current off-screen back buffer ready for drawing. */
+struct drm_fb *drm_swapchain_back(struct drm_swapchain *sc);
+
+/* Submits a vblank-synced page flip to the back buffer and waits for FLIP_COMPLETE. */
+int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int timeout_ms);
+
+/* Destroys both dumb buffers owned by the swapchain. */
+void drm_swapchain_destroy(struct drm_device *dev, struct drm_swapchain *sc);
 
 /* Restores the CRTC configuration that was active when drm_open() ran. */
 void drm_restore_crtc(struct drm_device *dev);

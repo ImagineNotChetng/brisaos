@@ -143,6 +143,60 @@ check_command "echo \$?" "0"
 # Also verify timed run exits cleanly on its own.
 check_command "drmtest -c 22aa44 -t 1 && echo timed_ok" "timed_ok"
 
+# Double-buffered vblank-synced page flips: run 8 flips with a moving white bar over #224488,
+# hold the final flipped back buffer, and verify both background and final bar position via screendump.
+printf 'drmtest -f 8 -c 224488 -t 0\n' >&"$QIN"
+wait_for "completed 8 vblank-synced page flips" "$STEP_TIMEOUT"
+sleep 0.3
+
+screendump "$DUMP"
+
+python3 - "$DUMP" <<'EOF' || fail "double-buffer screendump verification failed"
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1
+
+w, h = int(tokens[1]), int(tokens[2])
+pixels = data[idx:]
+
+def px(x, y):
+    off = (y * w + x) * 3
+    return (pixels[off], pixels[off + 1], pixels[off + 2])
+
+bg = (0x22, 0x44, 0x88)
+bar = (0xff, 0xff, 0xff)
+# Left side must be background; rightmost edge (final frame bar position) must be white.
+for y in (0, h // 2, h - 1):
+    if px(10, y) != bg:
+        raise SystemExit(f"expected bg {bg} at (10,{y}), got {px(10, y)}")
+    if px(w - 10, y) != bar:
+        raise SystemExit(f"expected bar {bar} at ({w - 10},{y}), got {px(w - 10, y)}")
+
+print(f"[PASS] double-buffered final flip verified ({w}x{h}: bg=#224488, bar=#ffffff at right edge)")
+EOF
+
+printf '\003' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo \$?" "0"
+
+# Non-holding flip run exits on its own with status 0.
+check_command "drmtest -f 5 && echo flips_ok" "flips_ok"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
 echo "DRM test passed."

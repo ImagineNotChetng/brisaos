@@ -84,6 +84,65 @@ static void test_fb_fill_solid(void) {
         /* Trailing padding bytes untouched. */
         assert(row[3] == 0xaaaaaaaau);
     }
+
+    /* Clipped rectangle fill inside the 3x2 framebuffer. */
+    drm_fb_fill_rect(&fb, 1, 0, 10, 1, 0x00ffffffu);
+    const uint32_t *row0 = (const uint32_t *)(const void *)buf;
+    const uint32_t *row1 = (const uint32_t *)(const void *)(buf + 16);
+    assert(row0[0] == 0x00112233u);
+    assert(row0[1] == 0x00ffffffu);
+    assert(row0[2] == 0x00ffffffu);
+    assert(row0[3] == 0xaaaaaaaau);
+    assert(row1[0] == 0x00112233u);
+    assert(row1[1] == 0x00112233u);
+}
+
+static void test_swapchain_and_flip_events(void) {
+    struct drm_swapchain sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.bufs[0].fb_id = 10;
+    sc.bufs[1].fb_id = 20;
+    sc.front = 0;
+    assert(drm_swapchain_back(&sc)->fb_id == 20);
+    sc.front = 1;
+    assert(drm_swapchain_back(&sc)->fb_id == 10);
+
+    /* Stream containing a VBLANK event followed by a FLIP_COMPLETE event. */
+    struct {
+        struct drm_event_vblank first;
+        struct drm_event_vblank second;
+    } stream;
+    memset(&stream, 0, sizeof(stream));
+    stream.first.base.type = DRM_EVENT_VBLANK;
+    stream.first.base.length = sizeof(struct drm_event_vblank);
+    stream.first.user_data = 99;
+    stream.first.sequence = 100;
+
+    stream.second.base.type = DRM_EVENT_FLIP_COMPLETE;
+    stream.second.base.length = sizeof(struct drm_event_vblank);
+    stream.second.user_data = 7;
+    stream.second.sequence = 101;
+    stream.second.tv_sec = 42;
+    stream.second.tv_usec = 500000;
+    stream.second.crtc_id = 31;
+
+    struct drm_flip_event out;
+    memset(&out, 0, sizeof(out));
+    assert(drm_parse_flip_events((const uint8_t *)&stream, sizeof(stream), 8, &out) == 0);
+    assert(drm_parse_flip_events((const uint8_t *)&stream, sizeof(stream), 7, &out) == 1);
+    assert(out.user_data == 7);
+    assert(out.sequence == 101);
+    assert(out.tv_sec == 42 && out.tv_usec == 500000);
+    assert(out.crtc_id == 31);
+
+    /* Wildcard cookie (0) matches any flip event. */
+    memset(&out, 0, sizeof(out));
+    assert(drm_parse_flip_events((const uint8_t *)&stream, sizeof(stream), 0, &out) == 1);
+    assert(out.sequence == 101);
+
+    /* Malformed event length (shorter than header) returns -1. */
+    struct drm_event bad = {.type = DRM_EVENT_FLIP_COMPLETE, .length = 4};
+    assert(drm_parse_flip_events((const uint8_t *)&bad, sizeof(bad), 0, &out) == -1);
 }
 
 int main(void) {
@@ -91,6 +150,7 @@ int main(void) {
     test_select_preferred_mode();
     test_select_crtc_from_mask();
     test_fb_fill_solid();
+    test_swapchain_and_flip_events();
     printf("[OK] all gfx DRM unit tests passed\n");
     return 0;
 }

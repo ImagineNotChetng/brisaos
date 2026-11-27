@@ -80,7 +80,7 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 
 | Utility | Source | Supported Flags / Behavior |
 | :--- | :--- | :--- |
-| `drmtest` | [`drmtest.c`](../src/gfx/drmtest.c) | `drmtest [-d DEV] [-c RRGGBB] [-t SECONDS]`: direct DRM/KMS test utility (see [`docs/12`](12-graphics.md)) |
+| `drmtest` | [`drmtest.c`](../src/gfx/drmtest.c) | `drmtest [-d DEV] [-c RRGGBB] [-f FRAMES] [-t SECONDS]`: direct DRM/KMS solid-fill and vblank-synced page-flip utility (see [`docs/12`](12-graphics.md)) |
 
 ---
 

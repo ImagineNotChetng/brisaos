@@ -4,11 +4,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DRM_MAX_RES_ITEMS 256u
@@ -114,6 +116,54 @@ void drm_fb_fill_solid(struct drm_fb *fb, uint32_t xrgb) {
             px[x] = pixel;
         }
     }
+}
+
+void drm_fb_fill_rect(struct drm_fb *fb, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                      uint32_t xrgb) {
+    if (!fb || !fb->map || x >= fb->width || y >= fb->height || w == 0 || h == 0) {
+        return;
+    }
+    uint32_t x_end = (w > fb->width - x) ? fb->width : x + w;
+    uint32_t y_end = (h > fb->height - y) ? fb->height : y + h;
+    uint32_t pixel = xrgb & 0x00ffffffu;
+    for (uint32_t row_y = y; row_y < y_end; row_y++) {
+        uint8_t *row = fb->map + (size_t)row_y * (size_t)fb->pitch;
+        uint32_t *px = (uint32_t *)(void *)row;
+        for (uint32_t col_x = x; col_x < x_end; col_x++) {
+            px[col_x] = pixel;
+        }
+    }
+}
+
+int drm_parse_flip_events(const uint8_t *buf, size_t len, uint64_t want_user_data,
+                          struct drm_flip_event *out) {
+    if (!buf && len > 0) {
+        return -1;
+    }
+    size_t off = 0;
+    while (off + sizeof(struct drm_event) <= len) {
+        struct drm_event hdr;
+        memcpy(&hdr, buf + off, sizeof(hdr));
+        if (hdr.length < sizeof(struct drm_event) || hdr.length > len - off) {
+            return -1;
+        }
+        if (hdr.type == DRM_EVENT_FLIP_COMPLETE && hdr.length >= sizeof(struct drm_event_vblank)) {
+            struct drm_event_vblank vbl;
+            memcpy(&vbl, buf + off, sizeof(vbl));
+            if (want_user_data == 0 || vbl.user_data == want_user_data) {
+                if (out) {
+                    out->user_data = vbl.user_data;
+                    out->sequence = vbl.sequence;
+                    out->tv_sec = vbl.tv_sec;
+                    out->tv_usec = vbl.tv_usec;
+                    out->crtc_id = vbl.crtc_id;
+                }
+                return 1;
+            }
+        }
+        off += hdr.length;
+    }
+    return 0;
 }
 
 /* Finds a usable CRTC for a connector, preferring its currently attached encoder/CRTC. */
@@ -382,6 +432,117 @@ int drm_set_crtc(struct drm_device *dev, const struct drm_fb *fb) {
     crtc.mode = dev->mode;
     crtc.mode_valid = 1;
     return drm_ioctl(dev->fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+}
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+int drm_swapchain_init(struct drm_device *dev, struct drm_swapchain *sc) {
+    if (!dev || dev->fd < 0 || !sc) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(sc, 0, sizeof(*sc));
+    if (drm_fb_create(dev->fd, dev->mode.hdisplay, dev->mode.vdisplay, &sc->bufs[0]) < 0) {
+        return -1;
+    }
+    if (drm_fb_create(dev->fd, dev->mode.hdisplay, dev->mode.vdisplay, &sc->bufs[1]) < 0) {
+        drm_fb_destroy(dev->fd, &sc->bufs[0]);
+        return -1;
+    }
+    drm_fb_fill_solid(&sc->bufs[0], 0x00000000u);
+    drm_fb_fill_solid(&sc->bufs[1], 0x00000000u);
+    if (drm_set_crtc(dev, &sc->bufs[0]) < 0) {
+        drm_fb_destroy(dev->fd, &sc->bufs[1]);
+        drm_fb_destroy(dev->fd, &sc->bufs[0]);
+        return -1;
+    }
+    sc->front = 0;
+    return 0;
+}
+
+struct drm_fb *drm_swapchain_back(struct drm_swapchain *sc) {
+    if (!sc) {
+        return NULL;
+    }
+    return &sc->bufs[sc->front ^ 1];
+}
+
+int drm_swapchain_flip(struct drm_device *dev, struct drm_swapchain *sc, int timeout_ms) {
+    if (!dev || dev->fd < 0 || !sc) {
+        errno = EINVAL;
+        return -1;
+    }
+    int next = sc->front ^ 1;
+    uint64_t cookie = sc->flip_count + 1u;
+
+    struct drm_mode_crtc_page_flip pf;
+    memset(&pf, 0, sizeof(pf));
+    pf.crtc_id = dev->crtc_id;
+    pf.fb_id = sc->bufs[next].fb_id;
+    pf.flags = DRM_MODE_PAGE_FLIP_EVENT;
+    pf.user_data = cookie;
+
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) < 0) {
+        return -1;
+    }
+
+    uint64_t deadline = monotonic_ms() + (uint64_t)(timeout_ms > 0 ? timeout_ms : 2000);
+    while (1) {
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        int rem = (int)(deadline - now);
+        struct pollfd pfd = {.fd = dev->fd, .events = POLLIN, .revents = 0};
+        int pr = poll(&pfd, 1, rem);
+        if (pr < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (pr == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        uint8_t evbuf[1024];
+        ssize_t n = read(dev->fd, evbuf, sizeof(evbuf));
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN) {
+                continue;
+            }
+            return -1;
+        }
+        struct drm_flip_event fev;
+        int parsed = drm_parse_flip_events(evbuf, (size_t)n, cookie, &fev);
+        if (parsed < 0) {
+            errno = EPROTO;
+            return -1;
+        }
+        if (parsed > 0) {
+            sc->front = next;
+            sc->flip_count++;
+            sc->last_sequence = fev.sequence;
+            sc->last_time_us = (uint64_t)fev.tv_sec * 1000000ull + (uint64_t)fev.tv_usec;
+            return 0;
+        }
+    }
+}
+
+void drm_swapchain_destroy(struct drm_device *dev, struct drm_swapchain *sc) {
+    if (!dev || !sc) {
+        return;
+    }
+    drm_fb_destroy(dev->fd, &sc->bufs[0]);
+    drm_fb_destroy(dev->fd, &sc->bufs[1]);
+    memset(sc, 0, sizeof(*sc));
 }
 
 void drm_restore_crtc(struct drm_device *dev) {
