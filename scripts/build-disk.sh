@@ -71,6 +71,11 @@ cp "$PROJECT_ROOT/etc/hosts" "$ROOTFS_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$ROOTFS_DIR"
+if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+    mkdir -p "$ROOTFS_DIR/etc/ssl/certs"
+    cp /etc/ssl/certs/ca-certificates.crt "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"
+    chmod 0644 "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"
+fi
 mkdir -p "$ROOTFS_DIR/usr/share/keymaps"
 cp "$PROJECT_ROOT/share/keymaps/"*.map "$ROOTFS_DIR/usr/share/keymaps/"
 cp "$PROJECT_ROOT/etc/keymap" "$ROOTFS_DIR/etc/keymap"

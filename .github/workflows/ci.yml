@@ -16,7 +16,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential musl-tools flex bison bc libelf-dev libssl-dev cpio qemu-system-x86 \
-            dosfstools e2fsck-static e2fsprogs tzdata
+            dosfstools e2fsck-static e2fsprogs tzdata ca-certificates bzip2 openssl
+
+      - name: Restore mbedTLS cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-mbedtls
+            build/mbedtls
+          key: mbedtls-v1-${{ hashFiles('scripts/build-mbedtls.sh') }}
 
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis

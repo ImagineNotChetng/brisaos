@@ -13,24 +13,32 @@ STEP_TIMEOUT=30    # seconds for each command after boot
 : > "$LOG"
 HTTP_DIR="$(mktemp -d)"
 printf 'winlinux_http_ok\n' > "$HTTP_DIR/hello.txt"
-HTTP_PORT_FILE="$HTTP_DIR/port"
-python3 - "$HTTP_DIR" "$HTTP_PORT_FILE" <<'EOF' &
-import http.server, socketserver, sys, os
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -keyout "$HTTP_DIR/key.pem" -out "$HTTP_DIR/cert.pem" \
+    -subj "/CN=10.0.2.2" -addext "subjectAltName=IP:10.0.2.2" 2>/dev/null
+HTTP_PORT_FILE="$HTTP_DIR/ports"
+python3 - "$HTTP_DIR" "$HTTP_PORT_FILE" "$HTTP_DIR/cert.pem" "$HTTP_DIR/key.pem" <<'EOF' &
+import http.server, socketserver, ssl, sys, os, threading
 os.chdir(sys.argv[1])
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
-with socketserver.TCPServer(("127.0.0.1", 0), QuietHandler) as httpd:
-    with open(sys.argv[2], "w") as f:
-        f.write(str(httpd.server_address[1]))
-    httpd.serve_forever()
+httpd = socketserver.TCPServer(("127.0.0.1", 0), QuietHandler)
+httpsd = socketserver.TCPServer(("127.0.0.1", 0), QuietHandler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(certfile=sys.argv[3], keyfile=sys.argv[4])
+httpsd.socket = ctx.wrap_socket(httpsd.socket, server_side=True)
+with open(sys.argv[2], "w") as f:
+    f.write(f"{httpd.server_address[1]} {httpsd.server_address[1]}\n")
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+httpsd.serve_forever()
 EOF
 HTTP_PID=$!
 for _ in $(seq 50); do
     [ -s "$HTTP_PORT_FILE" ] && break
     sleep 0.1
 done
-HTTP_PORT="$(cat "$HTTP_PORT_FILE")"
+read -r HTTP_PORT HTTPS_PORT < "$HTTP_PORT_FILE"
 
 coproc QEMU { exec bash "$PROJECT_ROOT/scripts/run-qemu.sh" serial 2>&1; }
 VM_PID=$QEMU_PID
@@ -221,6 +229,8 @@ check_command "nslookup 10.0.2.2" "10.0.2.2"
 check_command "ping -c 1 127.0.0.1" "1 packets received"
 check_command "ping -c 1 10.0.2.2" "1 packets received"
 check_command "fetch -o /tmp/hello.txt http://10.0.2.2:$HTTP_PORT/hello.txt && cat /tmp/hello.txt" "winlinux_http_ok"
+check_command "fetch -o /tmp/ca.pem http://10.0.2.2:$HTTP_PORT/cert.pem && fetch -C /tmp/ca.pem -o /tmp/https.txt https://10.0.2.2:$HTTPS_PORT/hello.txt && cat /tmp/https.txt" "winlinux_http_ok"
+check_command "fetch -o /tmp/bad.txt https://10.0.2.2:$HTTPS_PORT/hello.txt || echo tls_verify_rejected" "tls_verify_rejected"
 check_command "ip addr add 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.99/24"
 check_command "ip addr del 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.15/24"
 check_command "lsinput" "AT Translated Set 2 keyboard"

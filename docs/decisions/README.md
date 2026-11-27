@@ -22,3 +22,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0005](0005-filesystem-hierarchy.md) | Root filesystem hierarchy | Accepted |
 | [0006](0006-swap-vs-zram.md) | Memory overcommit strategy (Swap vs zram) | Accepted |
 | [0007](0007-dhcp-client.md) | DHCP client implementation (own minimal DHCPv4 client) | Accepted |
+| [0008](0008-tls-library.md) | TLS library for HTTPS (`mbedTLS` 3.6 LTS) | Accepted |

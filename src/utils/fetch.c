@@ -3,7 +3,14 @@
 #include "http.h"
 
 #include <errno.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
 #include <netdb.h>
+#include <psa/crypto.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,8 +18,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define MAX_REDIRECTS 5
-#define HDR_BUF_MAX   8192
+#define MAX_REDIRECTS   5
+#define HDR_BUF_MAX     8192
+#define DEFAULT_CA_FILE "/etc/ssl/certs/ca-certificates.crt"
 
 static int tcp_connect(const char *host, const char *port) {
     struct addrinfo hints, *res = NULL;
@@ -45,29 +53,175 @@ static int tcp_connect(const char *host, const char *port) {
     return sock;
 }
 
-static int send_all(int fd, const char *buf, size_t len) {
+struct tls_conn {
+    int active;
+    int fd;
+    mbedtls_net_context net;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context ctr_drbg;
+    mbedtls_x509_crt cacert;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+};
+
+static void tls_conn_close(struct tls_conn *tc) {
+    if (tc->active) {
+        mbedtls_ssl_close_notify(&tc->ssl);
+        mbedtls_ssl_free(&tc->ssl);
+        mbedtls_ssl_config_free(&tc->conf);
+        mbedtls_x509_crt_free(&tc->cacert);
+        mbedtls_ctr_drbg_free(&tc->ctr_drbg);
+        mbedtls_entropy_free(&tc->entropy);
+        mbedtls_net_free(&tc->net);
+        tc->active = 0;
+        tc->fd = -1;
+    } else if (tc->fd >= 0) {
+        close(tc->fd);
+        tc->fd = -1;
+    }
+}
+
+static int tls_conn_open(struct tls_conn *tc, const char *host, const char *port,
+                         int insecure, const char *ca_file) {
+    memset(tc, 0, sizeof(*tc));
+    tc->fd = -1;
+
+    int sock = tcp_connect(host, port);
+    if (sock < 0) {
+        return -1;
+    }
+
+    psa_status_t psa = psa_crypto_init();
+    if (psa != PSA_SUCCESS) {
+        fprintf(stderr, "fetch: psa_crypto_init failed (%d)\n", (int)psa);
+        close(sock);
+        return -1;
+    }
+
+    mbedtls_net_init(&tc->net);
+    mbedtls_entropy_init(&tc->entropy);
+    mbedtls_ctr_drbg_init(&tc->ctr_drbg);
+    mbedtls_x509_crt_init(&tc->cacert);
+    mbedtls_ssl_init(&tc->ssl);
+    mbedtls_ssl_config_init(&tc->conf);
+    tc->net.fd = sock;
+    tc->active = 1;
+
+    const char *pers = "winlinux-fetch";
+    int rc = mbedtls_ctr_drbg_seed(&tc->ctr_drbg, mbedtls_entropy_func, &tc->entropy,
+                                   (const unsigned char *)pers, strlen(pers));
+    if (rc != 0) {
+        fprintf(stderr, "fetch: TLS RNG seed failed (-0x%04x)\n", -rc);
+        tls_conn_close(tc);
+        return -1;
+    }
+
+    rc = mbedtls_ssl_config_defaults(&tc->conf, MBEDTLS_SSL_IS_CLIENT,
+                                     MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (rc != 0) {
+        fprintf(stderr, "fetch: TLS config failed (-0x%04x)\n", -rc);
+        tls_conn_close(tc);
+        return -1;
+    }
+
+    if (insecure) {
+        mbedtls_ssl_conf_authmode(&tc->conf, MBEDTLS_SSL_VERIFY_NONE);
+    } else {
+        const char *ca = ca_file ? ca_file : DEFAULT_CA_FILE;
+        rc = mbedtls_x509_crt_parse_file(&tc->cacert, ca);
+        if (rc < 0) {
+            fprintf(stderr, "fetch: cannot load CA bundle %s (-0x%04x)\n", ca, -rc);
+            tls_conn_close(tc);
+            return -1;
+        }
+        mbedtls_ssl_conf_authmode(&tc->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&tc->conf, &tc->cacert, NULL);
+    }
+
+    mbedtls_ssl_conf_rng(&tc->conf, mbedtls_ctr_drbg_random, &tc->ctr_drbg);
+
+    if ((rc = mbedtls_ssl_setup(&tc->ssl, &tc->conf)) != 0 ||
+        (rc = mbedtls_ssl_set_hostname(&tc->ssl, host)) != 0) {
+        fprintf(stderr, "fetch: TLS setup failed (-0x%04x)\n", -rc);
+        tls_conn_close(tc);
+        return -1;
+    }
+
+    mbedtls_ssl_set_bio(&tc->ssl, &tc->net, mbedtls_net_send, mbedtls_net_recv, NULL);
+
+    while ((rc = mbedtls_ssl_handshake(&tc->ssl)) != 0) {
+        if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            char errbuf[128];
+            mbedtls_strerror(rc, errbuf, sizeof(errbuf));
+            fprintf(stderr, "fetch: TLS handshake failed: %s (-0x%04x)\n", errbuf, -rc);
+            tls_conn_close(tc);
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+static int conn_send_all(struct tls_conn *tc, const char *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, buf + sent, len - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR) {
+        ssize_t n;
+        if (tc->active) {
+            int rc = mbedtls_ssl_write(&tc->ssl, (const unsigned char *)buf + sent, len - sent);
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
                 continue;
             }
-            return -1;
+            if (rc < 0) {
+                return -1;
+            }
+            n = rc;
+        } else {
+            n = send(tc->fd, buf + sent, len - sent, 0);
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                return -1;
+            }
         }
         sent += (size_t)n;
     }
     return 0;
 }
 
+static ssize_t conn_recv(struct tls_conn *tc, void *buf, size_t len) {
+    if (tc->active) {
+        while (1) {
+            int rc = mbedtls_ssl_read(&tc->ssl, (unsigned char *)buf, len);
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE ||
+                rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+                continue;
+            }
+            if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+                return 0;
+            }
+            if (rc < 0) {
+                return -1;
+            }
+            return (ssize_t)rc;
+        }
+    }
+
+    ssize_t n;
+    do {
+        n = recv(tc->fd, buf, len, 0);
+    } while (n < 0 && errno == EINTR);
+    return n;
+}
+
 struct stream_buf {
-    int fd;
+    struct tls_conn *tc;
     char pre[HDR_BUF_MAX];
     size_t pre_pos;
     size_t pre_len;
 };
 
-/* Reads up to len bytes from pre-buffered header tail, then directly from socket. */
+/* Reads up to len bytes from pre-buffered header tail, then from socket/TLS. */
 static ssize_t stream_read(struct stream_buf *sb, void *out, size_t len) {
     if (sb->pre_pos < sb->pre_len) {
         size_t avail = sb->pre_len - sb->pre_pos;
@@ -76,11 +230,7 @@ static ssize_t stream_read(struct stream_buf *sb, void *out, size_t len) {
         sb->pre_pos += take;
         return (ssize_t)take;
     }
-    ssize_t n;
-    do {
-        n = recv(sb->fd, out, len, 0);
-    } while (n < 0 && errno == EINTR);
-    return n;
+    return conn_recv(sb->tc, out, len);
 }
 
 static int stream_read_line(struct stream_buf *sb, char *line, size_t max_len) {
@@ -135,7 +285,6 @@ static int copy_chunked_body(struct stream_buf *sb, FILE *out) {
             }
             rem -= (unsigned long)n;
         }
-        /* Consume trailing CRLF after chunk data. */
         if (stream_read_line(sb, line, sizeof(line)) < 0) {
             return -1;
         }
@@ -168,15 +317,21 @@ static int copy_plain_body(struct stream_buf *sb, long long content_length, FILE
     return 0;
 }
 
-static int fetch_once(const struct http_url *u, FILE *out, struct http_response_meta *meta_out) {
-    if (u->is_https) {
-        fprintf(stderr, "fetch: HTTPS not enabled yet (see roadmap 6.5)\n");
-        return -1;
-    }
+static int fetch_once(const struct http_url *u, int insecure, const char *ca_file,
+                      FILE *out, struct http_response_meta *meta_out) {
+    struct tls_conn tc;
+    memset(&tc, 0, sizeof(tc));
+    tc.fd = -1;
 
-    int sock = tcp_connect(u->host, u->port);
-    if (sock < 0) {
-        return -1;
+    if (u->is_https) {
+        if (tls_conn_open(&tc, u->host, u->port, insecure, ca_file) < 0) {
+            return -1;
+        }
+    } else {
+        tc.fd = tcp_connect(u->host, u->port);
+        if (tc.fd < 0) {
+            return -1;
+        }
     }
 
     char req[2048];
@@ -187,24 +342,21 @@ static int fetch_once(const struct http_url *u, FILE *out, struct http_response_
                         "Connection: close\r\n"
                         "\r\n",
                         u->path, u->host, u->port);
-    if (rlen <= 0 || (size_t)rlen >= sizeof(req) || send_all(sock, req, (size_t)rlen) < 0) {
-        close(sock);
+    if (rlen <= 0 || (size_t)rlen >= sizeof(req) || conn_send_all(&tc, req, (size_t)rlen) < 0) {
+        tls_conn_close(&tc);
         return -1;
     }
 
     struct stream_buf sb;
     memset(&sb, 0, sizeof(sb));
-    sb.fd = sock;
+    sb.tc = &tc;
 
     size_t total = 0;
     const char *hdr_end = NULL;
     while (total < sizeof(sb.pre) - 1) {
-        ssize_t n = recv(sock, sb.pre + total, sizeof(sb.pre) - 1 - total, 0);
+        ssize_t n = conn_recv(&tc, sb.pre + total, sizeof(sb.pre) - 1 - total);
         if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            close(sock);
+            tls_conn_close(&tc);
             return -1;
         }
         if (n == 0) {
@@ -221,53 +373,59 @@ static int fetch_once(const struct http_url *u, FILE *out, struct http_response_
 
     if (!hdr_end) {
         fprintf(stderr, "fetch: malformed or oversized HTTP response headers\n");
-        close(sock);
+        tls_conn_close(&tc);
         return -1;
     }
 
     size_t hdr_len = (size_t)(hdr_end - sb.pre);
     if (http_parse_headers(sb.pre, hdr_len, meta_out) < 0) {
         fprintf(stderr, "fetch: failed to parse HTTP response\n");
-        close(sock);
+        tls_conn_close(&tc);
         return -1;
     }
 
     sb.pre_pos = hdr_len;
     sb.pre_len = total;
 
-    int rc = 0;
     if (meta_out->status_code >= 300 && meta_out->status_code < 400 &&
         meta_out->location[0] != '\0') {
-        close(sock);
+        tls_conn_close(&tc);
         return 1; /* redirect */
     }
     if (meta_out->status_code < 200 || meta_out->status_code >= 300) {
         fprintf(stderr, "fetch: HTTP error %d\n", meta_out->status_code);
-        close(sock);
+        tls_conn_close(&tc);
         return -1;
     }
 
+    int rc;
     if (meta_out->chunked) {
         rc = copy_chunked_body(&sb, out);
     } else {
         rc = copy_plain_body(&sb, meta_out->content_length, out);
     }
-    close(sock);
+    tls_conn_close(&tc);
     return rc == 0 ? 0 : -1;
 }
 
 int main(int argc, char **argv) {
     const char *out_path = NULL;
+    const char *ca_file = NULL;
     const char *url = NULL;
+    int insecure = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "-C") == 0 && i + 1 < argc) {
+            ca_file = argv[++i];
+        } else if (strcmp(argv[i], "-k") == 0 || strcmp(argv[i], "--insecure") == 0) {
+            insecure = 1;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            fprintf(stderr, "Usage: fetch [-o FILE] URL\n");
+            fprintf(stderr, "Usage: fetch [-k] [-C CAFILE] [-o FILE] URL\n");
             return 0;
         } else if (argv[i][0] == '-') {
-            fprintf(stderr, "Usage: fetch [-o FILE] URL\n");
+            fprintf(stderr, "Usage: fetch [-k] [-C CAFILE] [-o FILE] URL\n");
             return 1;
         } else {
             url = argv[i];
@@ -275,7 +433,7 @@ int main(int argc, char **argv) {
     }
 
     if (!url) {
-        fprintf(stderr, "Usage: fetch [-o FILE] URL\n");
+        fprintf(stderr, "Usage: fetch [-k] [-C CAFILE] [-o FILE] URL\n");
         return 1;
     }
 
@@ -301,7 +459,7 @@ int main(int argc, char **argv) {
             break;
         }
         struct http_response_meta meta;
-        int rc = fetch_once(&u, out_fp, &meta);
+        int rc = fetch_once(&u, insecure, ca_file, out_fp, &meta);
         if (rc == 0) {
             ok = 1;
             break;

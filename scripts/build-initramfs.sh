@@ -14,7 +14,10 @@ SBIN_UTILS=(modprobe)
 
 mkdir -p "$BUILD_DIR"
 bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
+bash "$PROJECT_ROOT/scripts/build-mbedtls.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
+MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
+MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
 
 echo "[1/4] Compiling init and devd..."
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" \
@@ -35,8 +38,8 @@ musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
 for util in "${UTILS[@]}" "${SBIN_UTILS[@]}"; do
     musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
 done
-musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/net" \
-    "$PROJECT_ROOT/src/utils/fetch.c" "$PROJECT_ROOT/src/net/http.c" -o "$BUILD_DIR/fetch"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${MBEDTLS_INC[@]}" -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/utils/fetch.c" "$PROJECT_ROOT/src/net/http.c" "${MBEDTLS_LIBS[@]}" -o "$BUILD_DIR/fetch"
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
@@ -71,6 +74,11 @@ cp "$PROJECT_ROOT/etc/hosts" "$STAGE_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$STAGE_DIR"
+if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+    mkdir -p "$STAGE_DIR/etc/ssl/certs"
+    cp /etc/ssl/certs/ca-certificates.crt "$STAGE_DIR/etc/ssl/certs/ca-certificates.crt"
+    chmod 0644 "$STAGE_DIR/etc/ssl/certs/ca-certificates.crt"
+fi
 mkdir -p "$STAGE_DIR/usr/share/keymaps"
 cp "$PROJECT_ROOT/share/keymaps/"*.map "$STAGE_DIR/usr/share/keymaps/"
 cp "$PROJECT_ROOT/etc/keymap" "$STAGE_DIR/etc/keymap"
