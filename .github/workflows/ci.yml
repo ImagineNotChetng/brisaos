@@ -41,11 +41,29 @@ jobs:
           path: |
             build/bzImage
             build/modules
-          key: bzImage-modules-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
+          key: bzImage-modules-v2-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
+
+      # On a miss, restore the newest previous kernel build tree (source + objects in
+      # ~/.cache/winlinux-kernel): kbuild then recompiles only the files affected by the
+      # changed options instead of the whole kernel.
+      - name: Restore kernel build tree
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/winlinux-kernel
+          key: kernel-tree-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
+          restore-keys: kernel-tree-
 
       - name: Build kernel
         if: steps.kernel-cache.outputs.cache-hit != 'true'
         run: make kernel
+
+      - name: Save kernel build tree
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/winlinux-kernel
+          key: kernel-tree-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
 
       - name: Build initramfs
         run: make

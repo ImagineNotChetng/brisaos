@@ -20,6 +20,9 @@ TARBALL="$WORK_DIR/linux-$KERNEL_VERSION.tar.xz"
 SRC_DIR="$WORK_DIR/linux-$KERNEL_VERSION"
 
 mkdir -p "$WORK_DIR" "$BUILD_DIR"
+# Drop trees and tarballs of other kernel versions so the work dir (cached by CI) stays small.
+find "$WORK_DIR" -mindepth 1 -maxdepth 1 -name 'linux-*' \
+    ! -name "linux-$KERNEL_VERSION" ! -name "linux-$KERNEL_VERSION.tar.xz" -exec rm -rf {} +
 
 echo "[1/5] Downloading Linux $KERNEL_VERSION..."
 if [ ! -f "$TARBALL" ]; then

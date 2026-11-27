@@ -45,7 +45,18 @@ Run `make kernel` (or [`scripts/build-kernel.sh`](../scripts/build-kernel.sh)) i
 2. **Verifies** the tarball against the pinned SHA-256 checksum (`KERNEL_SHA256`, copied from kernel.org's `sha256sums.asc`). On a mismatch it deletes the file and stops.
 3. **Extracts** the source (into a temporary directory first, so an interrupted run never leaves a half-extracted tree).
 4. **Builds** with our saved configuration: copies `kernel/minimal.config` to `.config`, runs `make olddefconfig` and `make -j$(nproc) bzImage modules`. `KBUILD_BUILD_USER`/`KBUILD_BUILD_HOST` are set to `winlinux` so the kernel banner does not contain the build machine's user and host names.
-5. **Copies** `arch/x86/boot/bzImage` to `build/bzImage` and runs `make modules_install INSTALL_MOD_STRIP=1` into a staging directory, moving the result to `build/modules/<release>/` (without the `build`/`source` symlinks). `modules_install` calls the host's `depmod` (package `kmod`) to write `modules.dep` and `modules.alias`. CI caches `build/bzImage` and `build/modules` together.
+5. **Copies** `arch/x86/boot/bzImage` to `build/bzImage` and runs `make modules_install INSTALL_MOD_STRIP=1` into a staging directory, moving the result to `build/modules/<release>/` (without the `build`/`source` symlinks). `modules_install` calls the host's `depmod` (package `kmod`) to write `modules.dep` and `modules.alias`.
+
+Trees and tarballs of other kernel versions in the work directory are deleted at the start, so after a version upgrade only the current one is kept.
+
+### In CI
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) caches the kernel at two levels, both keyed by the hash of `kernel/minimal.config` and `scripts/build-kernel.sh`:
+
+1. **`build/bzImage` + `build/modules`**: when neither file changed, the kernel is restored and not built at all.
+2. **The build tree** (`~/.cache/winlinux-kernel`: tarball, source and object files, about 2.5 GB before compression): when they changed, the newest previous tree is restored (`restore-keys`) and `make kernel` runs incrementally. Kbuild records which `CONFIG_` options each object depends on, so only the affected files are recompiled; the new tree is then saved under the new key.
+
+Measured locally with 4 jobs (like the CI runner): a full build takes about 20 minutes, a restored tree with a small change (a couple of drivers) about 20 seconds, and a broad change (re-enabling `FTRACE`/`KPROBES`, used throughout the kernel) about 6.5 minutes. To force a full rebuild in CI, change the `v2` prefix of the `bzImage-modules` key and delete the `kernel-tree-*` caches in the repository's Actions settings.
 
 Because compiling tens of thousands of kernel source files across the Windows/WSL boundary (`/mnt/d/`) is slow, the source tree lives in WSL's native Linux filesystem: `~/.cache/winlinux-kernel/` by default, or the directory in the `KERNEL_WORK_DIR` environment variable. Running it again reuses the download and only recompiles what changed.
 
