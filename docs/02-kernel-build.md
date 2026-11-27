@@ -35,6 +35,9 @@ We started from Linux's `x86_64` `defconfig` (which already includes VirtIO driv
 6. **Loadable modules** (`CONFIG_MODULES`, `CONFIG_MODULE_COMPRESS_XZ`, `CONFIG_MODULE_DECOMPRESS`)
    Drivers for optional or hot-pluggable hardware (USB storage, physical Ethernet NICs, `i915`, sound, the Wi-Fi stack) are built as XZ-compressed modules and loaded on demand by `devd`/`modprobe`. See [`docs/10`](10-devices.md#kernel-modules) for the list and the reasoning.
 
+7. **nftables firewall (`CONFIG_NF_TABLES`, `CONFIG_NF_TABLES_INET`, `CONFIG_NFT_CT`, `CONFIG_NFT_REJECT`, `CONFIG_NFT_REJECT_INET`)**
+   Enables the `nf_tables` `inet` packet filter and connection tracking expression used by `/sbin/fwctl` ([`docs/11`](11-networking.md#default-firewall-fwctl-and-nf_tables)).
+
 ---
 
 ## How It Is Built
@@ -95,7 +98,7 @@ On top of moving optional drivers to modules (option 6 above), these were **disa
 | `MACINTOSH_DRIVERS`, `EEEPC_LAPTOP`, `HW_RANDOM_VIA` | Hardware-specific drivers for Apple, Asus Eee PC and VIA CPUs |
 | `FTRACE`, `KPROBES`, `BLK_DEV_IO_TRACE`, `SCHEDSTATS`, `DEBUG_STACK_USAGE`, `ACPI_DEBUG` | Kernel tracing and debugging aids with run-time cost; `DEBUG_STACK_USAGE` also printed "used greatest stack depth" lines on the console |
 
-Deliberately **kept** although unused today: `NETFILTER` (firewall, task 6.7), SELinux/audit (security model, Phase 13), device-mapper (disk encryption/LVM), `ISO9660_FS` (installer ISO, Phase 14), and the input menus for joysticks, tablets and touchscreens.
+Deliberately **kept** although unused today: SELinux/audit (security model, Phase 13), device-mapper (disk encryption/LVM), `ISO9660_FS` (installer ISO, Phase 14), and the input menus for joysticks, tablets and touchscreens. (`NETFILTER` / `NF_TABLES` is now used by the Phase 6 firewall.)
 
 ## Size and Boot Time
 

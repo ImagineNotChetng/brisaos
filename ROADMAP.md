@@ -33,7 +33,7 @@ WinLinux 1.0 is released when all of the following are true:
 | `v0.4` | 3. Shell & core utilities | Shell that runs programs, pipes and redirects; basic utilities ✅ |
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root ✅ |
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles ✅ |
-| `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM |
+| `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM ✅ |
 | `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS |
 | `v0.9` | 8. Compositor & window system | Multiple client windows composited and usable |
 | `v0.10` | 9. UI toolkit | C++ widget toolkit with the Windows 11 look |
@@ -170,7 +170,7 @@ Goal: the system lives on a disk, not only in RAM.
 
 ---
 
-## Phase 6: Networking → `v0.7`
+## Phase 6: Networking → `v0.7` ✅
 
 - [x] **6.1** Bring up loopback and `virtio-net` interfaces with a small `ip`-like tool (netlink).
 - [x] **6.2** DHCP client service (own or chosen; record decision).
@@ -181,7 +181,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **6.5** **[DECISION]** TLS library for HTTPS (needed later for updates).
 - [x] **6.6** Network manager service: tracks interfaces and state, exposes it to the desktop later (Wi-Fi in Phase 15).
 - [x] **6.7** Basic firewall defaults (nftables rules: allow outgoing, block unsolicited incoming).
-- [ ] **6.8** Document networking in `docs/11-networking.md`.
+- [x] **6.8** Document networking in `docs/11-networking.md`.
 
 ---
 
