@@ -200,7 +200,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.7** Image loading: PNG and JPEG (wallpapers, icons); SVG for icons (decide library).
 - [x] **7.8** Input from evdev: keyboard events with layout mapping (decide: libxkbcommon or own), mouse/touchpad motion and buttons.
 - [x] **7.9** Software mouse cursor, then hardware cursor plane when available.
-- [ ] **7.10** **[DECISION]** GPU acceleration: Mesa (EGL + OpenGL ES / Vulkan) on `virtio-gpu` and real GPUs, keeping the software renderer as fallback.
+- [x] **7.10** **[DECISION]** GPU acceleration: Mesa (EGL + OpenGL ES / Vulkan) on `virtio-gpu` and real GPUs, keeping the software renderer as fallback. See [ADR 0012](docs/decisions/0012-gpu-acceleration.md).
 - [ ] **7.11** Demo program: a window-like rectangle with text that follows the mouse at the display's refresh rate.
   *Done when:* it runs smoothly in QEMU and a screenshot test is captured headless (QEMU `screendump`).
 - [ ] **7.12** Screenshot-based test harness: capture the screen in CI and compare to reference images with a tolerance.
@@ -225,6 +225,8 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [ ] **8.11** Run a third-party client (e.g. a terminal or a demo from an existing toolkit) if Wayland was chosen.
 - [ ] **8.12** Init starts the compositor as a service instead of the text shell when graphics are available; text console stays available on `tty2`.
 - [ ] **8.13** Document the compositor in `docs/13-compositor.md`.
+- [ ] **8.14** GPU composition backend ([ADR 0012](docs/decisions/0012-gpu-acceleration.md)): Mesa with EGL + OpenGL ES 2/3 on GBM (`virgl`, `iris`, `radeonsi`) behind the compositor's output interface; `gfx::Canvas` stays the fallback without a GPU driver. Write a follow-up decision record for the build (dynamic linking, LLVM, CI testing) before starting.
+  *Done when:* the compositor runs GPU-composited on `virtio-gpu-gl` in QEMU, falls back to software on plain `virtio-gpu`, and both produce matching screenshots within tolerance.
 
 ---
 
