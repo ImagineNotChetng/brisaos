@@ -26,7 +26,7 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | `/dev` | Kernel `devtmpfs` device nodes (`/dev/pts`, `/dev/shm`), plus `/dev/disk/by-label`, `/dev/disk/by-uuid` and rule symlinks managed by `devd` ([`docs/10`](10-devices.md)) | `0755` |
 | `/proc` | Kernel `procfs` virtual filesystem | `0755` |
 | `/sys` | Kernel `sysfs` virtual filesystem | `0755` |
-| `/run` | Volatile runtime state (`tmpfs`, service PID files) | `0755` |
+| `/run` | Volatile runtime state (`tmpfs`, service PID files, `/run/user/0` as `XDG_RUNTIME_DIR` `0700` for Wayland sockets) | `0755` |
 | `/tmp` | Volatile temporary files (`tmpfs`) | `1777` |
 
 ## Design Rationale

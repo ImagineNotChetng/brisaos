@@ -212,7 +212,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 
 - [x] **8.1** **[DECISION]** Client protocol: implement Wayland (compatible with existing apps and toolkits such as GTK, Qt, Firefox, Wine) or a custom protocol. Recommendation to evaluate: Wayland, because it lets existing Linux apps run. See [ADR 0013](docs/decisions/0013-client-protocol.md).
   *Done when:* decision recorded with trade-offs.
-- [ ] **8.2** Compositor core (C++): owns DRM/KMS and input, accepts client connections over a Unix socket.
+- [x] **8.2** Compositor core (C++): owns DRM/KMS and input, accepts client connections over a Unix socket.
 - [ ] **8.3** Shared-memory buffers from clients; later GPU buffers (dmabuf).
 - [ ] **8.4** Composition: draw windows in stacking order with alpha; damage tracking so only changed regions are redrawn.
   *Done when:* an idle desktop uses ~0% CPU (measure with `top`).

@@ -242,6 +242,8 @@ check_command "fwctl status" "iifname lo accept"
 check_command "ip addr add 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.99/24"
 check_command "ip addr del 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.15/24"
 check_command "lsinput" "AT Translated Set 2 keyboard"
+check_command "echo \$XDG_RUNTIME_DIR" "/run/user/0"
+check_command "ls /bin/compositor" "compositor"
 check_command "modprobe 8139too && lsmod" "8139too"
 check_command "modprobe no_such_module_xyz" "modprobe: module 'no_such_module_xyz' not found"
 
