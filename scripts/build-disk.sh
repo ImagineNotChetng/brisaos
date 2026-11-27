@@ -21,7 +21,7 @@ ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput loadkeys ip
+    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup
 )
 SBIN_UTILS=(modprobe)
 
@@ -52,6 +52,7 @@ cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
 chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"
 ln -s e2fsck "$ROOTFS_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$ROOTFS_DIR/etc/mtab"
+ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
@@ -66,6 +67,7 @@ for util in "${SBIN_UTILS[@]}"; do
 done
 
 cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
+cp "$PROJECT_ROOT/etc/hosts" "$ROOTFS_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$ROOTFS_DIR"
@@ -86,7 +88,7 @@ else
 fi
 
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$ROOTFS_DIR/etc/services.d/"
-chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/devd.rules" "$ROOTFS_DIR/etc/services.d/"*.conf
+chmod 0644 "$ROOTFS_DIR/etc/hostname" "$ROOTFS_DIR/etc/hosts" "$ROOTFS_DIR/etc/fstab" "$ROOTFS_DIR/etc/devd.rules" "$ROOTFS_DIR/etc/services.d/"*.conf
 
 if [ -f "$BUILD_DIR/bzImage" ]; then
     cp "$BUILD_DIR/bzImage" "$ROOTFS_DIR/boot/bzImage"

@@ -8,7 +8,7 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput loadkeys ip
+    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup
 )
 SBIN_UTILS=(modprobe)
 
@@ -55,6 +55,7 @@ cp /sbin/e2fsck.static "$STAGE_DIR/sbin/e2fsck"
 chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
+ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
 for util in "${UTILS[@]}"; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
@@ -64,6 +65,7 @@ for util in "${SBIN_UTILS[@]}"; do
     chmod 0755 "$STAGE_DIR/sbin/$util"
 done
 cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
+cp "$PROJECT_ROOT/etc/hosts" "$STAGE_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$STAGE_DIR"
@@ -84,7 +86,7 @@ else
 fi
 
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$STAGE_DIR/etc/services.d/"
-chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/devd.rules" "$STAGE_DIR/etc/services.d/"*.conf
+chmod 0644 "$STAGE_DIR/etc/hostname" "$STAGE_DIR/etc/hosts" "$STAGE_DIR/etc/fstab" "$STAGE_DIR/etc/devd.rules" "$STAGE_DIR/etc/services.d/"*.conf
 
 echo "[4/4] Packaging initramfs.cpio.gz..."
 (cd "$STAGE_DIR" && find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$BUILD_DIR/initramfs.cpio.gz")

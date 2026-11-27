@@ -305,6 +305,11 @@ static int apply_lease(int nl_fd, int ifindex, const char *ifname, const struct 
         }
     }
     write_lease_file(ifname, lease);
+    if (lease->dns_count > 0 &&
+        dhcp_write_resolv_conf("/run/resolv.conf", ifname, lease->dns, lease->dns_count) < 0 &&
+        !quiet) {
+        fprintf(stderr, "[ERR] dhcpc: failed to write /run/resolv.conf: %s\n", strerror(errno));
+    }
 
     if (!quiet) {
         char ip[INET_ADDRSTRLEN], gw[INET_ADDRSTRLEN] = "none";

@@ -61,4 +61,8 @@ int dhcp_wrap_udp_ip(struct in_addr src_ip, uint16_t src_port,
 int dhcp_unwrap_udp_ip(const uint8_t *pkt, size_t len, uint16_t expected_dst_port,
                        const uint8_t **payload_out, size_t *payload_len_out);
 
+/* Atomically writes nameserver entries to path (e.g. /run/resolv.conf). */
+int dhcp_write_resolv_conf(const char *path, const char *ifname,
+                           const struct in_addr *dns, size_t count);
+
 #endif

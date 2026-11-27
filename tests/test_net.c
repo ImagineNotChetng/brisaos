@@ -5,7 +5,9 @@
 #include <arpa/inet.h>
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int tests_run = 0;
 
@@ -110,10 +112,33 @@ static void test_parse_reply_and_udp_wrap(void) {
     assert(dhcp_unwrap_udp_ip(frame, (size_t)flen, 9999, &unwrapped, &ulen) < 0);
 }
 
+static void test_write_resolv_conf(void) {
+    char path[] = "/tmp/winlinux_resolv_XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    close(fd);
+
+    struct in_addr dns[2];
+    assert(inet_pton(AF_INET, "10.0.2.3", &dns[0]) == 1);
+    assert(inet_pton(AF_INET, "1.1.1.1", &dns[1]) == 1);
+    assert(dhcp_write_resolv_conf(path, "eth0", dns, 2) == 0);
+
+    FILE *f = fopen(path, "r");
+    assert(f != NULL);
+    char buf[256];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    assert(strstr(buf, "nameserver 10.0.2.3\n") != NULL);
+    assert(strstr(buf, "nameserver 1.1.1.1\n") != NULL);
+    unlink(path);
+}
+
 int main(void) {
     RUN_TEST(test_mask_to_prefix);
     RUN_TEST(test_discover_and_request_packets);
     RUN_TEST(test_parse_reply_and_udp_wrap);
+    RUN_TEST(test_write_resolv_conf);
 
     printf("All %d net unit tests passed.\n", tests_run);
     return 0;
