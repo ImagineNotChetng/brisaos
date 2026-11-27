@@ -1,6 +1,6 @@
 # 0009: Font rendering library and default UI font
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-27
 - **Roadmap task:** 7.5
 
