@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Headless DRM/KMS test: boots QEMU with a virtio-gpu device (-display none -vga virtio),
+# runs drmtest to fill the display with a solid color, captures the framebuffer via the
+# QEMU monitor's screendump command, and verifies the resulting PPM image pixels.
+set -u
+
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_DIR="$PROJECT_ROOT/build"
+LOG="$BUILD_DIR/test-drm.log"
+DUMP="$BUILD_DIR/test-drm.ppm"
+BOOT_TIMEOUT=180
+STEP_TIMEOUT=30
+
+ACCEL_ARGS=()
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    ACCEL_ARGS=(-enable-kvm)
+fi
+
+: > "$LOG"
+rm -f "$DUMP"
+
+coproc QEMU {
+    exec qemu-system-x86_64 "${ACCEL_ARGS[@]}" -m 512M \
+        -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
+        -display none -vga virtio -serial mon:stdio \
+        -append "console=ttyS0" 2>&1
+}
+VM_PID=$QEMU_PID
+exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
+cleanup() {
+    [ -n "${VM_PID:-}" ] && kill "$VM_PID" 2>/dev/null || true
+    rm -f "$DUMP"
+}
+trap cleanup EXIT
+
+BUF=""
+
+fail() {
+    echo "[FAIL] $1 (serial log: $LOG)"
+    exit 1
+}
+
+wait_for() {
+    local pattern=$1 deadline=$((SECONDS + $2)) chunk rc
+    while [[ $BUF != *"$pattern"* ]]; do
+        [[ $BUF == *"Kernel panic"* ]] && fail "kernel panic"
+        (( SECONDS >= deadline )) && fail "timed out waiting for '$pattern'"
+        chunk=""
+        IFS= read -r -t 1 -N 4096 chunk <&"$QOUT"
+        rc=$?
+        BUF+=$chunk
+        printf '%s' "$chunk" >> "$LOG"
+        (( rc == 1 )) && [[ -z $chunk && $BUF != *"$pattern"* ]] && fail "QEMU exited while waiting for '$pattern'"
+    done
+    BUF=${BUF#*"$pattern"}
+}
+
+check_command() {
+    printf '%s\n' "$1" >&"$QIN"
+    wait_for "$2" "$STEP_TIMEOUT"
+    wait_for "winlinux> " "$STEP_TIMEOUT"
+    echo "[PASS] '$1' printed '$2'"
+}
+
+screendump() {
+    local path=$1
+    rm -f "$path"
+    printf '\001c' >&"$QIN"
+    wait_for "(qemu)" "$STEP_TIMEOUT"
+    printf 'screendump %s\n' "$path" >&"$QIN"
+    wait_for "(qemu)" "$STEP_TIMEOUT"
+    printf '\001c' >&"$QIN"
+    for _ in $(seq 30); do
+        [ -s "$path" ] && return 0
+        sleep 0.1
+    done
+    fail "screendump did not produce $path"
+}
+
+wait_for "winlinux> " "$BOOT_TIMEOUT"
+echo "[PASS] booted to shell prompt with virtio-gpu"
+
+check_command "ls /dev/dri" "card0"
+
+# Fill the screen with a distinct solid color (#1188ee) and capture via QEMU screendump.
+printf 'drmtest -c 1188ee -t 0\n' >&"$QIN"
+wait_for "[OK] drmtest: /dev/dri/card0" "$STEP_TIMEOUT"
+wait_for "color=#1188ee" "$STEP_TIMEOUT"
+sleep 0.5
+
+screendump "$DUMP"
+
+python3 - "$DUMP" 0x11 0x88 0xee <<'EOF' || fail "screendump pixel verification failed"
+import sys
+
+path = sys.argv[1]
+exp = (int(sys.argv[2], 0), int(sys.argv[3], 0), int(sys.argv[4], 0))
+
+with open(path, "rb") as f:
+    data = f.read()
+
+# Parse P6 PPM header (skipping comments).
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1  # single whitespace byte after maxval
+
+magic, w_b, h_b, maxv_b = tokens
+if magic != b"P6" or maxv_b != b"255":
+    raise SystemExit(f"unexpected PPM header: {tokens}")
+w, h = int(w_b), int(h_b)
+pixels = data[idx:]
+if w < 320 or h < 200 or len(pixels) < w * h * 3:
+    raise SystemExit(f"unexpected dimensions/payload: {w}x{h}, {len(pixels)} bytes")
+
+samples = [
+    (0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
+    (w // 2, h // 2), (w // 4, h // 3), (3 * w // 4, 2 * h // 3),
+]
+for x, y in samples:
+    off = (y * w + x) * 3
+    got = (pixels[off], pixels[off + 1], pixels[off + 2])
+    if got != exp:
+        raise SystemExit(f"pixel ({x},{y}) expected {exp}, got {got}")
+
+print(f"[PASS] screendump verified {w}x{h} solid color #{exp[0]:02x}{exp[1]:02x}{exp[2]:02x}")
+EOF
+
+# Interrupt drmtest with Ctrl+C and verify clean CRTC restore and exit 0.
+printf '\003' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo \$?" "0"
+
+# Also verify timed run exits cleanly on its own.
+check_command "drmtest -c 22aa44 -t 1 && echo timed_ok" "timed_ok"
+
+printf 'poweroff\n' >&"$QIN"
+wait_for "reboot: Power down" "$STEP_TIMEOUT"
+echo "DRM test passed."

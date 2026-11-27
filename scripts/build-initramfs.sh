@@ -35,6 +35,8 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net
     "$PROJECT_ROOT/src/net/netctl.c" -o "$BUILD_DIR/netctl"
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
     "$PROJECT_ROOT/src/net/fwctl.c" "$PROJECT_ROOT/src/net/fwrule.c" -o "$BUILD_DIR/fwctl"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/gfx" \
+    "$PROJECT_ROOT/src/gfx/drmtest.c" "$PROJECT_ROOT/src/gfx/drm.c" -o "$BUILD_DIR/drmtest"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -71,7 +73,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch netctl; do
+for util in "${UTILS[@]}" fetch netctl drmtest; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done

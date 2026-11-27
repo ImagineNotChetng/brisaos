@@ -3,9 +3,9 @@ INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
 DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
-C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
-TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c tests/test_net.c tests/test_dns.c
-SOURCES      := $(C_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/gfx/drm.c src/gfx/drmtest.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
+TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c tests/test_net.c tests/test_dns.c tests/test_gfx.c
+SOURCES      := $(C_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
@@ -57,6 +57,8 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_input
 	musl-gcc -static -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Isrc/net tests/test_net.c src/net/dhcp.c src/net/http.c src/net/netstate.c src/net/fwrule.c -o $(BUILD_DIR)/test_net
 	./$(BUILD_DIR)/test_net
+	musl-gcc -static -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Isrc/gfx tests/test_gfx.c src/gfx/drm.c -o $(BUILD_DIR)/test_gfx
+	./$(BUILD_DIR)/test_gfx
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(DISK_IMG)
@@ -75,14 +77,15 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-keymap.sh
 	bash scripts/test-dns.sh
 	bash scripts/test-firewall.sh
+	bash scripts/test-drm.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
 	bash scripts/uapi-headers.sh
 	bash scripts/build-mbedtls.sh
-	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -isystem $(BUILD_DIR)/mbedtls/include -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -Isrc/net -c "$$f" -o /dev/null || exit 1; done
+	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -isystem $(BUILD_DIR)/mbedtls/include -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -Isrc/net -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
 	rm -rf rootfs $(BUILD_DIR)/uapi

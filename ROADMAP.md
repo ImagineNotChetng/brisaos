@@ -189,7 +189,7 @@ Goal: the system lives on a disk, not only in RAM.
 
 Goal: draw anything on screen directly through the kernel, no X11.
 
-- [ ] **7.1** DRM/KMS test program (C): open `/dev/dri/card0`, pick connector/CRTC/mode, allocate a dumb buffer, fill it with a color.
+- [x] **7.1** DRM/KMS test program (C): open `/dev/dri/card0`, pick connector/CRTC/mode, allocate a dumb buffer, fill it with a color.
   *Done when:* the QEMU window shows a solid color full-screen.
 - [ ] **7.2** Double buffering with page flips synced to vblank (no tearing).
 - [ ] **7.3** Mode handling: list modes, choose native resolution, handle resolution changes.

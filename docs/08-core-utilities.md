@@ -76,6 +76,12 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `netctl` | [`netctl.c`](../src/net/netctl.c) | `netctl [status \| up IFACE \| down IFACE \| renew IFACE]`: queries and controls the network manager (`/sbin/netd`) |
 | `fwctl` (`/sbin`) | [`fwctl.c`](../src/net/fwctl.c) | `fwctl [apply \| flush \| status]`: configures default `nf_tables` (`inet filter`) firewall policy via `NETLINK_NETFILTER` |
 
+### Graphics
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `drmtest` | [`drmtest.c`](../src/gfx/drmtest.c) | `drmtest [-d DEV] [-c RRGGBB] [-t SECONDS]`: direct DRM/KMS test utility (see [`docs/12`](12-graphics.md)) |
+
 ---
 
 ## Testing
