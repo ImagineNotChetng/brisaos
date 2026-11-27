@@ -47,13 +47,14 @@ Wayland clients locate the compositor socket at `$XDG_RUNTIME_DIR/$WAYLAND_DISPL
 
 [`src/compositor/output.hpp`](../src/compositor/output.hpp) defines `comp::OutputBackend` and the `comp::Output` handle so the compositor core never touches scanout memory or assumes CPU-mapped framebuffers:
 
-- **Frame lifecycle:** `begin_frame()`, `clear()`, `fill_rect()`, `draw_cursor()`, and `present(damage, damage_count, &flip_pending)`.
+- **Frame lifecycle:** `begin_frame()`, `clear()`, `fill_rect()`, `blit_texture()`, `draw_cursor()`, and `present(damage, damage_count, &flip_pending)`.
+- **Client buffer textures (`8.3`):** opaque `comp::SurfaceTexture` handles created/updated by `upload_shm(existing, pixels, w, h, stride, format, damage)` and freed by `destroy_texture()`. Software backends back these with `comp::SoftTexture` (shared between `DrmOutput` and `HeadlessOutput`). When Mesa EGL/GLES2 lands in `8.14`, the GPU backend uploads SHM pixels into GL textures (`glTexImage2D`/`glTexSubImage2D`) and adds `import_dmabuf()` returning the exact same `SurfaceTexture` handle without changing `wl_surface` state or compositing logic.
 - **Asynchronous events:** `drm_fd()`, `handle_page_flip()`, `hotplug_fd()`, and `handle_hotplug()`.
 - **Cursor attachment:** `attach_cursor()` / `detach_cursor()` let DRM backends activate the hardware cursor plane while headless or fallback backends render in software.
 
-Two backends are implemented in `8.2`:
+Two backends are implemented:
 
-1. **`comp::DrmOutput` (`src/compositor/drm_output.cpp`):** opens `/dev/dri/card0`, initializes a double-buffered `drm_swapchain`, renders frames onto the off-screen back buffer with `gfx::Canvas`, submits non-blocking vblank flips via `drm_swapchain_flip_async()` / `drm_swapchain_handle_flip_event()` ([`src/gfx/drm.c`](../src/gfx/drm.c)), and handles DRM hotplug mode resizes.
+1. **`comp::DrmOutput` (`src/compositor/drm_output.cpp`):** opens `/dev/dri/card0`, initializes a double-buffered `drm_swapchain`, renders frames onto the off-screen back buffer with `gfx::Canvas` and `SoftTexture`, submits non-blocking vblank flips via `drm_swapchain_flip_async()` / `drm_swapchain_handle_flip_event()` ([`src/gfx/drm.c`](../src/gfx/drm.c)), and handles DRM hotplug mode resizes.
 2. **`comp::HeadlessOutput` (`src/compositor/output.cpp`):** double-buffered in-memory software output used by host unit tests without requiring `/dev/dri/card0`.
 
 ---
@@ -65,9 +66,30 @@ Two backends are implemented in `8.2`:
 - **Unix socket & client lifecycle:** binds the Wayland listening socket (`wl_display_add_socket_auto()` → `wayland-0`, or `-s SOCKET`), ignores `SIGPIPE`, tracks connecting clients via `wl_display_add_client_created_listener()` (`wl_client_get_credentials()`), and cleans up per-client resources via `wl_client_add_destroy_listener()` so an abruptly disconnecting or crashing client never disrupts the compositor.
 - **Event-loop sources:** multiplexes Wayland client sockets, the DRM vblank event fd, the DRM hotplug netlink fd, every open `/dev/input/event*` fd (dynamically synchronized on input hotplug), `SIGINT`/`SIGTERM` via `wl_event_loop_add_signal()`, and optional duration timers via `wl_event_loop_add_timer()`. When idle (`dirty_ == false` and no flip pending), the loop blocks in `epoll_wait` using ~0% CPU.
 - **Core Wayland globals:**
-  - `wl_compositor` (v4): creates `wl_surface` and `wl_region` resources with clean lifetime tracking (buffer attachment and compositing arrive in `8.3`–`8.4`).
+  - `wl_compositor` (v4): creates `wl_surface` and `wl_region` resources with double-buffered state and clean lifetime tracking.
+  - `wl_shm` (v2, via `wl_display_init_shm()`): advertises `WL_SHM_FORMAT_ARGB8888` and `WL_SHM_FORMAT_XRGB8888` and manages `wl_shm_pool` (`mmap`/`mremap`) and `wl_buffer` creation.
   - `wl_output` (v4): advertises the active output's connector name (`Virtual-1`), physical dimensions, active mode (`width`, `height`, `refresh_mHz`), scale (`1`), and broadcasts updated `mode` + `done` events to bound clients on hotplug resize.
 - **Input & cursor:** drains normalized `gfx_input` events, moves `gfx::Cursor` (updating the DRM hardware cursor plane directly without a full-screen repaint when active, or marking the output dirty for software cursor redraw), and supports `Ctrl+Alt+Backspace` as an emergency exit shortcut.
+
+---
+
+## Shared-Memory Client Buffers (`wl_shm`, 8.3)
+
+Clients share pixel buffers over anonymous shared memory (`memfd_create` or unlinked files under `/dev/shm` / `$XDG_RUNTIME_DIR`) via `wl_shm`:
+
+- **Pixel formats & blending:**
+  - `WL_SHM_FORMAT_ARGB8888`: premultiplied alpha per the Wayland specification, composited with clamped Porter-Duff source-over (`out_c = min(255, src_c + round(dst_c * (255 - src_a) / 255))`), matching future GLES2 `GL_ONE, GL_ONE_MINUS_SRC_ALPHA` in `8.14`.
+  - `WL_SHM_FORMAT_XRGB8888`: opaque; the unused top byte is normalized to `0xFF` on upload and blitted via fast row copies.
+- **Double-buffered `wl_surface` state:**
+  - `wl_surface.attach(buffer, dx, dy)` stages the pending buffer and watches its resource destroy signal so premature `wl_buffer.destroy` before `commit()` cannot leave a dangling pointer. Replacing a pending buffer before `commit()` does not release the replaced buffer. Attaching `NULL` and committing unmaps the surface and frees its `SurfaceTexture`.
+  - `wl_surface.damage` and `wl_surface.damage_buffer` accumulate overflow-safe (`int64_t`) pending bounding boxes (safely clamping `INT32_MAX` rects). On same-size/same-format re-commits with explicit damage, only the damaged sub-rectangle is uploaded.
+  - `wl_surface.set_buffer_scale` and `wl_surface.set_buffer_transform` validate arguments (`WL_SURFACE_ERROR_INVALID_SCALE` / `WL_SURFACE_ERROR_INVALID_TRANSFORM`) and verify buffer dimensions are divisible by the committed scale (`WL_SURFACE_ERROR_INVALID_SIZE`).
+  - `wl_surface.commit()` uploads the SHM pixels into the backend-owned `SurfaceTexture` and immediately sends `wl_buffer.release`, allowing single- or double-buffered clients to reuse or destroy buffers and pools (and resize pools via `wl_shm_pool.resize()`) without stalling or affecting displayed contents.
+  - `wl_surface.frame(callback)` is double-buffered: callbacks move from pending to committed on `commit()`, snapshot into an in-flight list when `render_frame()` presents, and fire with a `CLOCK_MONOTONIC` millisecond timestamp when the frame's vblank flip completes (`on_drm_readable()` on DRM, immediately on `HeadlessOutput`).
+- **Crash & protocol safety:**
+  - Strides `< width * 4` for 32-bit formats post `WL_SHM_ERROR_INVALID_STRIDE` (closing the `stride >= width` gap in `libwayland-server`), and dimensions are bounded (`MAX_SURFACE_DIM = 8192`, `MAX_SURFACE_PIXELS = 32 Mi`).
+  - Every SHM pixel read during upload is bracketed with `wl_shm_buffer_begin_access()` / `wl_shm_buffer_end_access()`. If a client truncates its backing file, `libwayland-server`'s `SIGBUS` handler substitutes a zero page and posts `WL_SHM_ERROR_INVALID_FD` to disconnect the offending client without crashing the compositor.
+  - GPU buffer sharing (`zwp_linux_dmabuf_v1`) is deferred to `8.14` alongside the Mesa EGL/GLES2 backend ([ADR 0012](decisions/0012-gpu-acceleration.md), [ADR 0013](decisions/0013-client-protocol.md)) and plugs into the same `SurfaceTexture` seam in `Compositor::import_surface_buffer()`.
 
 ### CLI (`/bin/compositor`)
 
@@ -81,13 +103,13 @@ compositor [-d /dev/dri/card0] [-m WxH[@HZ]] [-P auto|sw|hw] [-k KEYMAP] [-s SOC
 - `-k KEYMAP`: keymap name or path (default `/etc/keymap`).
 - `-s SOCKET`: Wayland Unix socket name under `$XDG_RUNTIME_DIR` (default `wayland-0`).
 - `-t SECONDS`: exit cleanly after `SECONDS` (`0` runs until `SIGINT`, `SIGTERM`, or `Ctrl+Alt+Backspace`).
-- `-v`: log client connect/disconnect events and completed vblank-synced frames.
+- `-v`: log client connect/disconnect events, SHM commits, and completed vblank-synced frames.
 
 ---
 
 ## Testing
 
 - **Host DRM unit tests (`tests/test_gfx.c`, `make unit-test`):** covers `drm_swapchain_flip_async()` and `drm_swapchain_handle_flip_event()` over a pipe with synthetic `DRM_EVENT_FLIP_COMPLETE` records.
-- **Host compositor unit tests (`tests/test_compositor.cpp`, `make unit-test`):** exercises `comp::Compositor` with `comp::HeadlessOutput` and forked real `libwayland-client` processes over a temporary `$XDG_RUNTIME_DIR` Unix socket: socket creation/unlinking, custom socket names, `wl_compositor` + `wl_output` binding, `wl_surface`/`wl_region`/frame callback handling, concurrent clients including abrupt client crashes, live output resize broadcasting `wl_output.mode`, and synthetic pointer/keyboard input redraws.
-- **Headless QEMU compositor test (`scripts/test-compositor.sh`, `make test`):** boots QEMU with `-display none -vga virtio` and an initramfs overlay containing [`tests/test_wl_client.c`](../tests/test_wl_client.c); verifies `$XDG_RUNTIME_DIR=/run/user/0`, runs `/bin/compositor -m 800x600 -P sw -v -t 0`, connects real static `libwayland-client` processes (including `--crash` abrupt disconnect), injects real PS/2 mouse motion and verifies the moved cursor and `#121c2e` backdrop via QEMU `screendump`, verifies clean `SIGTERM` shutdown and socket unlinking, and verifies `-P auto` activates the hardware cursor plane on `virtio-gpu`.
+- **Host compositor unit tests (`tests/test_compositor.cpp`, `make unit-test`):** exercises `comp::Compositor` with `comp::HeadlessOutput` and forked real `libwayland-client` processes over a temporary `$XDG_RUNTIME_DIR` Unix socket: socket creation/unlinking, custom socket names, `wl_compositor`/`wl_output`/`wl_shm` binding, double-buffered `attach`/`commit`/`frame` semantics, opaque `XRGB8888` X-byte normalization, premultiplied `ARGB8888` alpha blending over both opaque surfaces and backdrop, partial `damage_buffer` updates and `INT32_MAX` damage clamping, `wl_shm_pool.resize()`, buffer/pool destruction persistence, `attach(NULL)` unmapping, premature pending-buffer destruction, protocol error rejection (`stride < width * 4`, invalid scale), `SIGBUS` resilience on truncated SHM fds, concurrent clients including abrupt crashes, live output resize broadcasting `wl_output.mode`, and synthetic pointer/keyboard input redraws.
+- **Headless QEMU compositor test (`scripts/test-compositor.sh`, `make test`):** boots QEMU with `-display none -vga virtio` and an initramfs overlay containing [`tests/test_wl_client.c`](../tests/test_wl_client.c); verifies `$XDG_RUNTIME_DIR=/run/user/0`, runs `/bin/compositor -m 800x600 -P sw -v -t 0`, connects real static `libwayland-client` processes using `memfd_create` + `wl_shm` (including `--crash` abrupt disconnect after SHM commit), runs two concurrent SHM clients (opaque `XRGB8888` + 50% premultiplied `ARGB8888`), injects real PS/2 mouse motion and verifies exact composited surface pixels, alpha blending, cursor position, and surface removal after client termination via QEMU `screendump`, verifies clean `SIGTERM` shutdown and socket unlinking, and verifies `-P auto` activates the hardware cursor plane on `virtio-gpu`.
 - **Boot & environment tests (`scripts/boot-test.sh`, `scripts/test-env.sh`):** verify `XDG_RUNTIME_DIR=/run/user/0` (`0700`) and `/bin/compositor` presence.

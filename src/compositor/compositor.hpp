@@ -25,7 +25,9 @@ struct CompositorStats {
     size_t active_clients;
     uint64_t total_clients;
     size_t active_surfaces;
+    size_t mapped_surfaces;
     size_t active_regions;
+    uint64_t committed_buffers;
     uint64_t flip_count;
 };
 
@@ -89,8 +91,84 @@ class Compositor {
         struct wl_listener destroy_listener;
     };
 
+    struct DamageBox {
+        bool active;
+        int64_t x0;
+        int64_t y0;
+        int64_t x1;
+        int64_t y1;
+
+        void reset() {
+            active = false;
+            x0 = 0;
+            y0 = 0;
+            x1 = 0;
+            y1 = 0;
+        }
+
+        void add(int32_t x, int32_t y, int32_t w, int32_t h) {
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            int64_t nx0 = static_cast<int64_t>(x);
+            int64_t ny0 = static_cast<int64_t>(y);
+            int64_t nx1 = nx0 + static_cast<int64_t>(w);
+            int64_t ny1 = ny0 + static_cast<int64_t>(h);
+            if (!active) {
+                active = true;
+                x0 = nx0;
+                y0 = ny0;
+                x1 = nx1;
+                y1 = ny1;
+                return;
+            }
+            if (nx0 < x0) {
+                x0 = nx0;
+            }
+            if (ny0 < y0) {
+                y0 = ny0;
+            }
+            if (nx1 > x1) {
+                x1 = nx1;
+            }
+            if (ny1 > y1) {
+                y1 = ny1;
+            }
+        }
+    };
+
+    struct FrameCallbackNode {
+        struct wl_resource *resource;
+        struct wl_list link;
+    };
+
     struct SurfaceRecord {
         Compositor *comp;
+        struct wl_resource *resource;
+        struct wl_list link;
+
+        bool pending_buffer_attached;
+        struct wl_resource *pending_buffer;
+        struct wl_listener pending_buffer_destroy;
+        int32_t pending_dx;
+        int32_t pending_dy;
+        DamageBox pending_surface_damage;
+        DamageBox pending_buffer_damage;
+        int32_t pending_scale;
+        int32_t pending_transform;
+        struct wl_list pending_frame_callbacks;
+
+        SurfaceTexture texture;
+        int32_t width;
+        int32_t height;
+        BufferFormat format;
+        int32_t scale;
+        int32_t transform;
+        int32_t x;
+        int32_t y;
+        bool placed;
+        bool mapped;
+        struct wl_list committed_frame_callbacks;
     };
 
     struct RegionRecord {
@@ -98,10 +176,16 @@ class Compositor {
     };
 
     bool render_frame();
+    void finish_frame();
     void sync_input_sources();
     void clear_input_sources();
     void drain_input_queue();
     void send_output_info(struct wl_resource *resource, bool initial);
+    void place_surface_default(SurfaceRecord *surf);
+    void detach_pending_buffer(SurfaceRecord *surf);
+    void unmap_surface(SurfaceRecord *surf);
+    bool import_surface_buffer(SurfaceRecord *surf, struct wl_resource *buf_res, int32_t dx,
+                               int32_t dy);
 
     static int on_drm_readable(int fd, uint32_t mask, void *data);
     static int on_drm_hotplug(int fd, uint32_t mask, void *data);
@@ -111,12 +195,33 @@ class Compositor {
 
     static void on_client_created(struct wl_listener *listener, void *data);
     static void on_client_destroyed(struct wl_listener *listener, void *data);
+    static void on_pending_buffer_destroy(struct wl_listener *listener, void *data);
 
     static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void on_output_resource_destroy(struct wl_resource *resource);
     static void on_surface_resource_destroy(struct wl_resource *resource);
     static void on_region_resource_destroy(struct wl_resource *resource);
+    static void on_frame_callback_destroy(struct wl_resource *resource);
+
+    static void surface_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void surface_attach(struct wl_client *client, struct wl_resource *resource,
+                               struct wl_resource *buffer, int32_t x, int32_t y);
+    static void surface_damage(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                               int32_t y, int32_t width, int32_t height);
+    static void surface_frame(struct wl_client *client, struct wl_resource *resource,
+                              uint32_t callback);
+    static void surface_set_opaque_region(struct wl_client *client, struct wl_resource *resource,
+                                          struct wl_resource *region);
+    static void surface_set_input_region(struct wl_client *client, struct wl_resource *resource,
+                                         struct wl_resource *region);
+    static void surface_commit(struct wl_client *client, struct wl_resource *resource);
+    static void surface_set_buffer_transform(struct wl_client *client, struct wl_resource *resource,
+                                             int32_t transform);
+    static void surface_set_buffer_scale(struct wl_client *client, struct wl_resource *resource,
+                                         int32_t scale);
+    static void surface_damage_buffer(struct wl_client *client, struct wl_resource *resource,
+                                      int32_t x, int32_t y, int32_t width, int32_t height);
 
     static void compositor_create_surface(struct wl_client *client, struct wl_resource *resource,
                                           uint32_t id);
@@ -135,6 +240,8 @@ class Compositor {
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
     struct wl_list output_clients_;
+    struct wl_list surfaces_;
+    struct wl_list inflight_frame_callbacks_;
 
     struct wl_event_source *drm_source_;
     struct wl_event_source *drm_hotplug_source_;
@@ -158,7 +265,10 @@ class Compositor {
     size_t active_clients_;
     uint64_t total_clients_;
     size_t active_surfaces_;
+    size_t mapped_surfaces_;
     size_t active_regions_;
+    uint64_t committed_buffers_;
+    int32_t next_surface_slot_;
 };
 
 } // namespace comp

@@ -9,6 +9,17 @@
 
 namespace comp {
 
+constexpr int32_t MAX_SURFACE_DIM = 8192;
+constexpr uint64_t MAX_SURFACE_PIXELS = 32ull * 1024ull * 1024ull;
+
+enum class BufferFormat : uint8_t {
+    Argb8888 = 0, /* Premultiplied ARGB8888 (WL_SHM_FORMAT_ARGB8888) */
+    Xrgb8888 = 1, /* Opaque XRGB8888 (WL_SHM_FORMAT_XRGB8888; X byte ignored) */
+};
+
+/* Opaque backend-owned handle for an imported client buffer (SoftTexture or future GL texture). */
+using SurfaceTexture = void *;
+
 struct OutputInfo {
     int32_t width;
     int32_t height;
@@ -25,6 +36,15 @@ struct OutputBackend {
     bool (*begin_frame)(void *ctx);
     void (*clear)(void *ctx, gfx::Color color);
     void (*fill_rect)(void *ctx, gfx::Rect rect, gfx::Color color);
+    /* Uploads SHM pixels into a backend texture (reusing/replacing existing on success; leaves
+     * existing valid on failure). damage == nullptr uploads the full buffer.
+     */
+    SurfaceTexture (*upload_shm)(void *ctx, SurfaceTexture existing, const void *pixels,
+                                 int32_t width, int32_t height, uint32_t stride_bytes,
+                                 BufferFormat format, const gfx::Rect *damage);
+    void (*destroy_texture)(void *ctx, SurfaceTexture tex);
+    void (*blit_texture)(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
+                         const gfx::Rect *clip);
     void (*draw_cursor)(void *ctx, const gfx::Cursor &cursor);
     bool (*present)(void *ctx, const gfx::Rect *damage, size_t damage_count,
                     bool *out_flip_pending);
@@ -55,6 +75,29 @@ class Output {
     void fill_rect(gfx::Rect rect, gfx::Color color) {
         if (valid() && ops_->fill_rect) {
             ops_->fill_rect(ctx_, rect, color);
+        }
+    }
+
+    SurfaceTexture upload_shm(SurfaceTexture existing, const void *pixels, int32_t width,
+                              int32_t height, uint32_t stride_bytes, BufferFormat format,
+                              const gfx::Rect *damage = nullptr) {
+        if (!valid() || !ops_->upload_shm) {
+            return nullptr;
+        }
+        return ops_->upload_shm(ctx_, existing, pixels, width, height, stride_bytes, format,
+                                damage);
+    }
+
+    void destroy_texture(SurfaceTexture tex) {
+        if (valid() && ops_->destroy_texture && tex) {
+            ops_->destroy_texture(ctx_, tex);
+        }
+    }
+
+    void blit_texture(SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
+                      const gfx::Rect *clip = nullptr) {
+        if (valid() && ops_->blit_texture && tex) {
+            ops_->blit_texture(ctx_, tex, dst_x, dst_y, clip);
         }
     }
 
@@ -110,6 +153,22 @@ class Output {
     void *ctx_;
 };
 
+/* Shared software texture storage used by HeadlessOutput and DrmOutput. */
+struct SoftTexture {
+    uint32_t *pixels;
+    int32_t width;
+    int32_t height;
+    BufferFormat format;
+};
+
+SoftTexture *soft_texture_upload(SoftTexture *existing, const void *src_pixels, int32_t width,
+                                 int32_t height, uint32_t stride_bytes, BufferFormat format,
+                                 const gfx::Rect *damage);
+void soft_texture_destroy(SoftTexture *tex);
+void soft_texture_blit(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
+                       uint32_t dst_stride_bytes, const SoftTexture *tex, int32_t dst_x,
+                       int32_t dst_y, const gfx::Rect *clip);
+
 /* Double-buffered in-memory software output for host unit tests (no DRM device required). */
 class HeadlessOutput {
   public:
@@ -135,6 +194,12 @@ class HeadlessOutput {
     static bool s_begin_frame(void *ctx);
     static void s_clear(void *ctx, gfx::Color color);
     static void s_fill_rect(void *ctx, gfx::Rect rect, gfx::Color color);
+    static SurfaceTexture s_upload_shm(void *ctx, SurfaceTexture existing, const void *pixels,
+                                       int32_t width, int32_t height, uint32_t stride_bytes,
+                                       BufferFormat format, const gfx::Rect *damage);
+    static void s_destroy_texture(void *ctx, SurfaceTexture tex);
+    static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
+                               const gfx::Rect *clip);
     static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);
