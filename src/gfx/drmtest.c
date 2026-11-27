@@ -24,14 +24,81 @@ static void handle_stop(int sig) {
 
 static void usage(void) {
     printf("Usage: drmtest [-d DEV] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] "
-           "[-t SECONDS]\n");
+           "[-P sw|hw|auto] [-t SECONDS]\n");
     printf("  -d DEV        DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
     printf("  -l            List connected output and available display modes\n");
     printf("  -m WxH[@HZ]   Select a specific mode (default: native/preferred)\n");
     printf("  -r WxH[@HZ]   Dynamically switch resolution mid-run via swapchain resize\n");
     printf("  -c RRGGBB     Background / solid fill color in hex (default: 1e64c8)\n");
     printf("  -f FRAMES     Double-buffered vblank-synced page-flip test for N frames\n");
+    printf("  -P MODE       Cursor plane test: sw (software), hw (DRM plane), or auto\n");
     printf("  -t SECONDS    Hold duration after display; 0 waits for SIGINT/SIGTERM\n");
+}
+
+enum cursor_test_mode {
+    CURSOR_TEST_NONE = 0,
+    CURSOR_TEST_SW = 1,
+    CURSOR_TEST_HW = 2,
+    CURSOR_TEST_AUTO = 3,
+};
+
+/* Builds a crisp 16x16 straight-alpha ARGB8888 arrow cursor (hotspot 0,0). */
+static void build_test_cursor(uint32_t out[16 * 16]) {
+    static const char *const art[16] = {
+        "##..............",
+        "#W#.............",
+        "#WW#............",
+        "#WWW#...........",
+        "#WWWW#..........",
+        "#WWWWW#.........",
+        "#WWWWWW#........",
+        "#WWWWWWW#.......",
+        "#WWWWWWWW#......",
+        "#WWWWWWWWW#.....",
+        "#WWWWW#####.....",
+        "#WW#WW#.........",
+        "#W#.#WW#........",
+        "##..#WW#........",
+        ".....#WW#.......",
+        "......##........",
+    };
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) {
+            char ch = art[y][x];
+            if (ch == '#') {
+                out[y * 16 + x] = 0xff141820u;
+            } else if (ch == 'W') {
+                out[y * 16 + x] = 0xffffffffu;
+            } else {
+                out[y * 16 + x] = 0x00000000u;
+            }
+        }
+    }
+}
+
+/* Draws a 16x16 opaque/transparent ARGB cursor in software into an XRGB8888 dumb framebuffer. */
+static void draw_sw_cursor(struct drm_fb *fb, const uint32_t sprite[16 * 16], int32_t px,
+                           int32_t py) {
+    if (!fb || !fb->map) {
+        return;
+    }
+    for (int32_t y = 0; y < 16; y++) {
+        int32_t dy = py + y;
+        if (dy < 0 || (uint32_t)dy >= fb->height) {
+            continue;
+        }
+        uint32_t *row = (uint32_t *)(void *)(fb->map + (size_t)dy * (size_t)fb->pitch);
+        for (int32_t x = 0; x < 16; x++) {
+            int32_t dx = px + x;
+            if (dx < 0 || (uint32_t)dx >= fb->width) {
+                continue;
+            }
+            uint32_t spx = sprite[y * 16 + x];
+            if (((spx >> 24) & 0xffu) != 0) {
+                row[dx] = spx & 0x00ffffffu;
+            }
+        }
+    }
 }
 
 /* Draws a tear-test frame: solid background with a vertical white bar sweeping left-to-right. */
@@ -141,7 +208,7 @@ static int resolve_mode_arg(const struct drm_device *dev, const char *spec,
 }
 
 static int run_single_buffer(struct drm_device *dev, const char *dev_path, uint32_t color,
-                             int hold_sec) {
+                             enum cursor_test_mode cur_mode, int hold_sec) {
     struct drm_fb fb;
     if (drm_fb_create(dev->fd, dev->mode.hdisplay, dev->mode.vdisplay, &fb) < 0) {
         printf("[ERR] drmtest: dumb buffer allocation failed: %s\n", strerror(errno));
@@ -150,10 +217,44 @@ static int run_single_buffer(struct drm_device *dev, const char *dev_path, uint3
 
     drm_fb_fill_solid(&fb, color);
 
+    uint32_t sprite[16 * 16];
+    struct drm_cursor hw_cur;
+    memset(&hw_cur, 0, sizeof(hw_cur));
+    int hw_active = 0;
+
+    if (cur_mode == CURSOR_TEST_SW) {
+        build_test_cursor(sprite);
+        draw_sw_cursor(&fb, sprite, 120, 80);
+    }
+
     if (drm_set_crtc(dev, &fb) < 0) {
         printf("[ERR] drmtest: modeset failed: %s\n", strerror(errno));
         drm_fb_destroy(dev->fd, &fb);
         return 1;
+    }
+
+    if (cur_mode == CURSOR_TEST_HW || cur_mode == CURSOR_TEST_AUTO) {
+        build_test_cursor(sprite);
+        if (drm_cursor_init(dev, &hw_cur) == 0 &&
+            drm_cursor_set_image(dev, &hw_cur, sprite, 16, 16, 0, 0) == 0 &&
+            drm_cursor_move(dev, &hw_cur, 120, 80) == 0 &&
+            drm_cursor_move(dev, &hw_cur, 240, 140) == 0) {
+            hw_active = 1;
+            printf("[OK] drmtest: hardware cursor plane active (%ux%u, pos=240,140)\n", hw_cur.width,
+                   hw_cur.height);
+        } else {
+            drm_cursor_destroy(dev, &hw_cur);
+            if (cur_mode == CURSOR_TEST_HW) {
+                printf("[ERR] drmtest: hardware cursor plane failed: %s\n", strerror(errno));
+                drm_restore_crtc(dev);
+                drm_fb_destroy(dev->fd, &fb);
+                return 1;
+            }
+            draw_sw_cursor(&fb, sprite, 120, 80);
+            printf("[OK] drmtest: software cursor fallback active (pos=120,80)\n");
+        }
+    } else if (cur_mode == CURSOR_TEST_SW) {
+        printf("[OK] drmtest: software cursor active (pos=120,80)\n");
     }
 
     printf("[OK] drmtest: %s connector=%u crtc=%u mode=%ux%u@%u color=#%06x\n", dev_path,
@@ -163,6 +264,9 @@ static int run_single_buffer(struct drm_device *dev, const char *dev_path, uint3
 
     wait_hold(dev, NULL, color, hold_sec);
 
+    if (hw_active) {
+        drm_cursor_destroy(dev, &hw_cur);
+    }
     drm_restore_crtc(dev);
     drm_fb_destroy(dev->fd, &fb);
     return 0;
@@ -242,6 +346,7 @@ int main(int argc, char **argv) {
     int frames = 0;
     int hold_sec = -1;
     int hold_set = 0;
+    enum cursor_test_mode cur_mode = CURSOR_TEST_NONE;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -255,6 +360,18 @@ int main(int argc, char **argv) {
             mode_spec = argv[++i];
         } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
             resize_spec = argv[++i];
+        } else if (strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (strcmp(m, "sw") == 0) {
+                cur_mode = CURSOR_TEST_SW;
+            } else if (strcmp(m, "hw") == 0) {
+                cur_mode = CURSOR_TEST_HW;
+            } else if (strcmp(m, "auto") == 0) {
+                cur_mode = CURSOR_TEST_AUTO;
+            } else {
+                printf("[ERR] drmtest: invalid cursor mode '%s' (expected sw, hw, or auto)\n", m);
+                return 1;
+            }
         } else if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
             if (drm_parse_color(argv[++i], &color) < 0) {
                 printf("[ERR] drmtest: invalid color '%s' (expected RRGGBB)\n", argv[i]);
@@ -331,7 +448,7 @@ int main(int argc, char **argv) {
     if (frames > 0) {
         rc = run_double_buffer(&dev, dev_path, color, frames, resize_ptr, hold_sec);
     } else {
-        rc = run_single_buffer(&dev, dev_path, color, hold_sec);
+        rc = run_single_buffer(&dev, dev_path, color, cur_mode, hold_sec);
     }
 
     drm_close(&dev);

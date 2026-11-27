@@ -198,6 +198,39 @@ static void test_mode_handling_and_hotplug(void) {
     assert(drm_is_hotplug_uevent(other_sub, sizeof(other_sub)) == 0);
 }
 
+static void test_cursor_premultiply_and_blit(void) {
+    assert(drm_argb_premultiply(0x00abcdefu) == 0x00000000u);
+    assert(drm_argb_premultiply(0xff112233u) == 0xff112233u);
+    assert(drm_argb_premultiply(0x80ffffffu) == 0x80808080u);
+    assert(drm_argb_premultiply(0x80ff0080u) == 0x80800040u);
+
+    /* 4x3 cursor dumb buffer with 20-byte pitch (4-byte trailing row padding). */
+    uint8_t buf[3 * 20];
+    memset(buf, 0xcc, sizeof(buf));
+    struct drm_cursor cur;
+    memset(&cur, 0, sizeof(cur));
+    cur.width = 4;
+    cur.height = 3;
+    cur.pitch = 20;
+    cur.size = sizeof(buf);
+    cur.map = buf;
+
+    uint32_t sprite[2 * 2] = {
+        0xffffffffu, 0x80ffffffu,
+        0x00123456u, 0xff102030u,
+    };
+    drm_cursor_blit_argb(&cur, sprite, 2, 2);
+
+    const uint32_t *r0 = (const uint32_t *)(const void *)(buf + 0);
+    const uint32_t *r1 = (const uint32_t *)(const void *)(buf + 20);
+    const uint32_t *r2 = (const uint32_t *)(const void *)(buf + 40);
+    assert(r0[0] == 0xffffffffu && r0[1] == 0x80808080u && r0[2] == 0u && r0[3] == 0u);
+    assert(r1[0] == 0x00000000u && r1[1] == 0xff102030u && r1[2] == 0u && r1[3] == 0u);
+    assert(r2[0] == 0u && r2[1] == 0u && r2[2] == 0u && r2[3] == 0u);
+    /* Trailing pitch padding untouched. */
+    assert(r0[4] == 0xccccccccu && r1[4] == 0xccccccccu && r2[4] == 0xccccccccu);
+}
+
 int main(void) {
     test_parse_color();
     test_select_preferred_mode();
@@ -205,6 +238,7 @@ int main(void) {
     test_fb_fill_solid();
     test_swapchain_and_flip_events();
     test_mode_handling_and_hotplug();
+    test_cursor_premultiply_and_blit();
     printf("[OK] all gfx DRM unit tests passed\n");
     return 0;
 }

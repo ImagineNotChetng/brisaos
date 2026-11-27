@@ -6,6 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define DRM_DEFAULT_DEVICE "/dev/dri/card0"
 
 /* Kernel enum drm_connector_status value for a connected output. */
@@ -35,6 +39,19 @@ struct drm_swapchain {
     uint64_t flip_count;
     uint32_t last_sequence;
     uint64_t last_time_us;
+};
+
+struct drm_cursor {
+    uint32_t width;
+    uint32_t height;
+    uint32_t pitch;
+    uint64_t size;
+    uint32_t handle;
+    uint8_t *map;
+    int32_t hot_x;
+    int32_t hot_y;
+    int visible;
+    int use_cursor2;
 };
 
 struct drm_device {
@@ -140,5 +157,31 @@ void drm_restore_crtc(struct drm_device *dev);
 
 /* Restores the previous CRTC configuration (if not yet restored), frees modes, and closes fd. */
 void drm_close(struct drm_device *dev);
+
+/* Converts straight-alpha ARGB8888 to premultiplied ARGB8888 for DRM hardware cursor planes. */
+uint32_t drm_argb_premultiply(uint32_t argb);
+
+/* Clears a DRM cursor dumb buffer and copies+premultiplies an ARGB8888 image into it. */
+void drm_cursor_blit_argb(struct drm_cursor *cur, const uint32_t *argb, uint32_t w, uint32_t h);
+
+/* Allocates and mmaps a hardware cursor dumb buffer sized to DRM_CAP_CURSOR_WIDTH/HEIGHT. */
+int drm_cursor_init(struct drm_device *dev, struct drm_cursor *cur);
+
+/* Uploads an ARGB8888 cursor image + hotspot to the CRTC hardware cursor plane. */
+int drm_cursor_set_image(struct drm_device *dev, struct drm_cursor *cur, const uint32_t *argb,
+                         uint32_t w, uint32_t h, int32_t hot_x, int32_t hot_y);
+
+/* Moves the hardware cursor so its hotspot sits at display coordinate (x, y). */
+int drm_cursor_move(struct drm_device *dev, struct drm_cursor *cur, int32_t x, int32_t y);
+
+/* Hides the hardware cursor plane (sets handle=0). */
+int drm_cursor_hide(struct drm_device *dev, struct drm_cursor *cur);
+
+/* Hides, unmaps, and destroys the hardware cursor dumb buffer. */
+void drm_cursor_destroy(struct drm_device *dev, struct drm_cursor *cur);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

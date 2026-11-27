@@ -885,3 +885,224 @@ void drm_close(struct drm_device *dev) {
     dev->mode_count = 0;
     dev->preferred_mode_idx = -1;
 }
+
+static uint32_t div255_round_u32(uint32_t x) {
+    return (x + 128u + ((x + 128u) >> 8)) >> 8;
+}
+
+uint32_t drm_argb_premultiply(uint32_t argb) {
+    uint32_t a = (argb >> 24) & 0xffu;
+    if (a == 0u) {
+        return 0u;
+    }
+    if (a == 255u) {
+        return argb;
+    }
+    uint32_t r = div255_round_u32(((argb >> 16) & 0xffu) * a);
+    uint32_t g = div255_round_u32(((argb >> 8) & 0xffu) * a);
+    uint32_t b = div255_round_u32((argb & 0xffu) * a);
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+void drm_cursor_blit_argb(struct drm_cursor *cur, const uint32_t *argb, uint32_t w, uint32_t h) {
+    if (!cur || !cur->map || cur->width == 0 || cur->height == 0) {
+        return;
+    }
+    for (uint32_t y = 0; y < cur->height; y++) {
+        uint8_t *row = cur->map + (size_t)y * (size_t)cur->pitch;
+        memset(row, 0, (size_t)cur->width * 4u);
+    }
+    if (!argb || w == 0 || h == 0) {
+        return;
+    }
+    uint32_t cw = w < cur->width ? w : cur->width;
+    uint32_t ch = h < cur->height ? h : cur->height;
+    for (uint32_t y = 0; y < ch; y++) {
+        uint8_t *row = cur->map + (size_t)y * (size_t)cur->pitch;
+        uint32_t *dst = (uint32_t *)(void *)row;
+        const uint32_t *src = argb + (size_t)y * (size_t)w;
+        for (uint32_t x = 0; x < cw; x++) {
+            dst[x] = drm_argb_premultiply(src[x]);
+        }
+    }
+}
+
+int drm_cursor_init(struct drm_device *dev, struct drm_cursor *cur) {
+    if (!dev || dev->fd < 0 || !cur) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(cur, 0, sizeof(*cur));
+
+    uint32_t cw = 64u;
+    uint32_t ch = 64u;
+    struct drm_get_cap cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.capability = DRM_CAP_CURSOR_WIDTH;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value > 0 && cap.value <= 256u) {
+        cw = (uint32_t)cap.value;
+    }
+    memset(&cap, 0, sizeof(cap));
+    cap.capability = DRM_CAP_CURSOR_HEIGHT;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value > 0 && cap.value <= 256u) {
+        ch = (uint32_t)cap.value;
+    }
+
+    struct drm_mode_create_dumb creq;
+    memset(&creq, 0, sizeof(creq));
+    creq.width = cw;
+    creq.height = ch;
+    creq.bpp = 32;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_CREATE_DUMB, &creq) < 0) {
+        return -1;
+    }
+
+    struct drm_mode_map_dumb mreq;
+    memset(&mreq, 0, sizeof(mreq));
+    mreq.handle = creq.handle;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_MAP_DUMB, &mreq) < 0) {
+        struct drm_mode_destroy_dumb dreq = {.handle = creq.handle};
+        drm_ioctl(dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dreq);
+        return -1;
+    }
+
+    void *map = mmap(NULL, (size_t)creq.size, PROT_READ | PROT_WRITE, MAP_SHARED, dev->fd,
+                     (off_t)mreq.offset);
+    if (map == MAP_FAILED) {
+        struct drm_mode_destroy_dumb dreq = {.handle = creq.handle};
+        drm_ioctl(dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dreq);
+        return -1;
+    }
+
+    memset(map, 0, (size_t)creq.size);
+    cur->width = cw;
+    cur->height = ch;
+    cur->pitch = creq.pitch;
+    cur->size = creq.size;
+    cur->handle = creq.handle;
+    cur->map = (uint8_t *)map;
+    cur->use_cursor2 = 1;
+    return 0;
+}
+
+int drm_cursor_set_image(struct drm_device *dev, struct drm_cursor *cur, const uint32_t *argb,
+                         uint32_t w, uint32_t h, int32_t hot_x, int32_t hot_y) {
+    if (!dev || dev->fd < 0 || !cur || cur->handle == 0 || !cur->map) {
+        errno = EINVAL;
+        return -1;
+    }
+    drm_cursor_blit_argb(cur, argb, w, h);
+    cur->hot_x = hot_x;
+    cur->hot_y = hot_y;
+
+    if (cur->use_cursor2) {
+        struct drm_mode_cursor2 req2;
+        memset(&req2, 0, sizeof(req2));
+        req2.flags = DRM_MODE_CURSOR_BO;
+        req2.crtc_id = dev->crtc_id;
+        req2.width = cur->width;
+        req2.height = cur->height;
+        req2.handle = cur->handle;
+        req2.hot_x = hot_x;
+        req2.hot_y = hot_y;
+        if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR2, &req2) == 0) {
+            cur->visible = 1;
+            return 0;
+        }
+        if (errno != ENOSYS && errno != ENOTSUP && errno != EINVAL) {
+            return -1;
+        }
+        cur->use_cursor2 = 0;
+    }
+
+    struct drm_mode_cursor req;
+    memset(&req, 0, sizeof(req));
+    req.flags = DRM_MODE_CURSOR_BO;
+    req.crtc_id = dev->crtc_id;
+    req.width = cur->width;
+    req.height = cur->height;
+    req.handle = cur->handle;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR, &req) < 0) {
+        return -1;
+    }
+    cur->visible = 1;
+    return 0;
+}
+
+int drm_cursor_move(struct drm_device *dev, struct drm_cursor *cur, int32_t x, int32_t y) {
+    if (!dev || dev->fd < 0 || !cur || cur->handle == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    int32_t cx = x - cur->hot_x;
+    int32_t cy = y - cur->hot_y;
+    if (cur->use_cursor2) {
+        struct drm_mode_cursor2 req2;
+        memset(&req2, 0, sizeof(req2));
+        req2.flags = DRM_MODE_CURSOR_MOVE;
+        req2.crtc_id = dev->crtc_id;
+        req2.x = cx;
+        req2.y = cy;
+        req2.hot_x = cur->hot_x;
+        req2.hot_y = cur->hot_y;
+        if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR2, &req2) == 0) {
+            return 0;
+        }
+        if (errno != ENOSYS && errno != ENOTSUP && errno != EINVAL) {
+            return -1;
+        }
+        cur->use_cursor2 = 0;
+    }
+
+    struct drm_mode_cursor req;
+    memset(&req, 0, sizeof(req));
+    req.flags = DRM_MODE_CURSOR_MOVE;
+    req.crtc_id = dev->crtc_id;
+    req.x = cx;
+    req.y = cy;
+    return drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR, &req);
+}
+
+int drm_cursor_hide(struct drm_device *dev, struct drm_cursor *cur) {
+    if (!dev || dev->fd < 0 || !cur) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc;
+    if (cur->use_cursor2) {
+        struct drm_mode_cursor2 req2;
+        memset(&req2, 0, sizeof(req2));
+        req2.flags = DRM_MODE_CURSOR_BO;
+        req2.crtc_id = dev->crtc_id;
+        req2.handle = 0;
+        rc = drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR2, &req2);
+    } else {
+        struct drm_mode_cursor req;
+        memset(&req, 0, sizeof(req));
+        req.flags = DRM_MODE_CURSOR_BO;
+        req.crtc_id = dev->crtc_id;
+        req.handle = 0;
+        rc = drm_ioctl(dev->fd, DRM_IOCTL_MODE_CURSOR, &req);
+    }
+    cur->visible = 0;
+    return rc;
+}
+
+void drm_cursor_destroy(struct drm_device *dev, struct drm_cursor *cur) {
+    if (!cur) {
+        return;
+    }
+    if (dev && dev->fd >= 0 && cur->visible) {
+        drm_cursor_hide(dev, cur);
+    }
+    if (cur->map && cur->size > 0) {
+        munmap(cur->map, (size_t)cur->size);
+    }
+    if (dev && dev->fd >= 0 && cur->handle != 0) {
+        struct drm_mode_destroy_dumb dreq;
+        memset(&dreq, 0, sizeof(dreq));
+        dreq.handle = cur->handle;
+        drm_ioctl(dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dreq);
+    }
+    memset(cur, 0, sizeof(*cur));
+}

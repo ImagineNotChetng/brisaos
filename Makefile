@@ -4,16 +4,16 @@ DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/gfx/drm.c src/gfx/drmtest.c src/gfx/keymap.c src/gfx/input.c src/gfx/inputtest.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
-CXX_SOURCES  := src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp
+CXX_SOURCES  := src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp src/gfx/cursor.cpp
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c tests/test_net.c tests/test_dns.c tests/test_gfx.c tests/test_gfx_input.c
-CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp
+CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp tests/test_cursor.cpp
 MUSL_CXX     := REALGCC=g++ musl-gcc
 CXXFLAGS     := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2
 TEXT_INC     := -isystem $(BUILD_DIR)/freetype/include -isystem $(BUILD_DIR)/harfbuzz/include
 TEXT_LIBS    := $(BUILD_DIR)/freetype/lib/libfreetype.a $(BUILD_DIR)/harfbuzz/lib/libharfbuzz.a
 IMAGE_INC    := -isystem $(BUILD_DIR)/imagelibs/include
 IMAGE_LIBS   := $(BUILD_DIR)/imagelibs/lib/libplutosvg.a $(BUILD_DIR)/imagelibs/lib/libplutovg.a $(BUILD_DIR)/imagelibs/lib/libpng.a $(BUILD_DIR)/imagelibs/lib/libz.a $(BUILD_DIR)/imagelibs/lib/libjpeg.a
-SOURCES      := $(C_SOURCES) $(CXX_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+SOURCES      := $(C_SOURCES) $(CXX_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
 
@@ -76,6 +76,9 @@ unit-test: $(INITRAMFS)
 	bash scripts/build-image-libs.sh
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections $(IMAGE_INC) -Isrc/gfx tests/test_image.cpp src/gfx/image.cpp src/gfx/canvas.cpp $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_image
 	./$(BUILD_DIR)/test_image
+	musl-gcc -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -Isrc/gfx -c src/gfx/drm.c -o $(BUILD_DIR)/drm_cursor_test.o
+	$(MUSL_CXX) -static $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi -Isrc/gfx tests/test_cursor.cpp src/gfx/cursor.cpp src/gfx/canvas.cpp $(BUILD_DIR)/drm_cursor_test.o -lm -o $(BUILD_DIR)/test_cursor
+	./$(BUILD_DIR)/test_cursor
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(DISK_IMG)
@@ -104,9 +107,9 @@ check:
 	bash scripts/build-text-deps.sh
 	bash scripts/build-image-libs.sh
 	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -isystem $(BUILD_DIR)/mbedtls/include -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -Isrc/net -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
-	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) $(TEXT_INC) $(IMAGE_INC) -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
+	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/drm_cursor_test.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
 	rm -rf rootfs $(BUILD_DIR)/uapi

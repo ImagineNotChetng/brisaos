@@ -301,6 +301,57 @@ printf '\003' >&"$QIN"
 wait_for "winlinux> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
+# Cursor test (7.9): software cursor verified pixel-for-pixel via screendump, then hardware cursor plane.
+printf 'drmtest -P sw -c 114488 -t 0\n' >&"$QIN"
+wait_for "software cursor active (pos=120,80)" "$STEP_TIMEOUT"
+sleep 0.3
+
+screendump "$DUMP"
+
+python3 - "$DUMP" <<'EOF' || fail "software cursor screendump verification failed"
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1
+
+w, h = int(tokens[1]), int(tokens[2])
+pixels = data[idx:]
+def px(x, y):
+    off = (y * w + x) * 3
+    return (pixels[off], pixels[off + 1], pixels[off + 2])
+
+if px(120, 80) != (0x14, 0x18, 0x20):
+    raise SystemExit(f"expected cursor outline at (120,80), got {px(120, 80)}")
+if px(122, 84) != (0xff, 0xff, 0xff):
+    raise SystemExit(f"expected cursor interior at (122,84), got {px(122, 84)}")
+if px(135, 80) != (0x11, 0x44, 0x88):
+    raise SystemExit(f"expected transparent cursor corner bg at (135,80), got {px(135, 80)}")
+
+print("[PASS] software cursor verified via screendump at (120,80)")
+EOF
+
+printf '\003' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo \$?" "0"
+
+# Hardware cursor plane on virtio-gpu (DRM_IOCTL_MODE_CURSOR2) + auto mode.
+check_command "drmtest -P hw -c 114488 -t 1" "hardware cursor plane active"
+check_command "drmtest -P auto -c 114488 -t 1" "cursor"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
 echo "DRM test passed."
