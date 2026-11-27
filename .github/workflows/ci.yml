@@ -26,6 +26,16 @@ jobs:
             build/mbedtls
           key: mbedtls-v1-${{ hashFiles('scripts/build-mbedtls.sh') }}
 
+      - name: Restore text dependencies cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-text
+            build/freetype
+            build/harfbuzz
+            build/fonts
+          key: text-deps-v1-${{ hashFiles('scripts/build-text-deps.sh') }}
+
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis
         run: make check

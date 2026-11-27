@@ -196,7 +196,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.4** 2D drawing library (C++): rectangles, rounded rectangles, lines, alpha blending, clipping.
   *Done when:* unit tests compare rendered buffers to reference images.
 - [x] **7.5** **[DECISION]** Font rendering: FreeType + HarfBuzz, or a smaller alternative. Pick a default UI font with a license that allows redistribution (e.g. Inter, Noto, Segoe-like alternatives).
-- [ ] **7.6** Text rendering: UTF-8 text with antialiasing, kerning, line layout.
+- [x] **7.6** Text rendering: UTF-8 text with antialiasing, kerning, line layout.
 - [ ] **7.7** Image loading: PNG and JPEG (wallpapers, icons); SVG for icons (decide library).
 - [ ] **7.8** Input from evdev: keyboard events with layout mapping (decide: libxkbcommon or own), mouse/touchpad motion and buttons.
 - [ ] **7.9** Software mouse cursor, then hardware cursor plane when available.

@@ -65,8 +65,25 @@ The first C++ component in WinLinux builds with minimal C++17 linked statically 
 
 ---
 
+## Text Rendering (7.6)
+
+Per [ADR 0009](decisions/0009-font-rendering.md), WinLinux uses **FreeType (`2.14.3`)** for antialiased outline rasterization and **HarfBuzz (`15.2.0`)** for OpenType shaping (`GSUB`/`GPOS` kerning, ligatures, and Unicode scripts), both pinned, SHA-256-verified, and compiled statically with `musl-gcc` by [`scripts/build-text-deps.sh`](../scripts/build-text-deps.sh):
+
+- **Trimmed FreeType (`build/freetype/lib/libfreetype.a`):** compiled with only `truetype`, `cff`, `sfnt`, `autofit`, `pshinter`, `psaux`, `psnames`, `smooth`, and variable-font (`ftmm`) support, without `zlib`/`bzip2`/`png`/`brotli`/HarfBuzz integration (avoiding the FreeType↔HarfBuzz circular dependency).
+- **HarfBuzz amalgamation (`build/harfbuzz/lib/libharfbuzz.a`):** compiled from `harfbuzz.cc` with `-std=c++17 -fno-exceptions -fno-rtti -DHB_NO_MT -DHB_LEAN` and HarfBuzz's built-in OpenType font functions (`hb-ot`). Measured against a static graphical binary (`test_text` linked with `-Wl,--gc-sections`), `HB_LEAN` saves ~340 KB stripped (~1.3 MiB stripped vs ~1.6 MiB stripped with default HarfBuzz, compared to ~89 KiB for `test_canvas` without text) while keeping identical OpenType `GPOS` kerning and rendering output.
+- **Default fonts (`/usr/share/fonts/`):** `Inter-Regular.ttf` (402 KiB), `Inter-SemiBold.ttf` (410 KiB), `CascadiaMono.ttf` (688 KiB), plus `Inter-OFL.txt` and `CascadiaMono-OFL.txt` (~1.5 MiB uncompressed, ~800 KiB compressed in the initramfs).
+
+[`src/gfx/text.hpp`](../src/gfx/text.hpp) and [`src/gfx/text.cpp`](../src/gfx/text.cpp) expose `gfx::Font`, `gfx::TextOptions`, `gfx::TextMetrics`, and `gfx::utf8_decode()`:
+
+- **Memory-backed loading (`load_file`, `load_memory`, `set_pixel_size`):** loads the font once into memory and shares it read-only between `FT_New_Memory_Face` and `hb_blob_create`, synchronizing `FT_Set_Pixel_Sizes` with `hb_font_set_scale` / `hb_font_set_ppem`.
+- **UTF-8 & glyph cache:** validates UTF-8 codepoints (replacing malformed sequences with `U+FFFD`), shapes each line with HarfBuzz (`GPOS` kerning on by default, toggleable via `TextOptions::kerning`), rasterizes 8-bit grayscale glyphs via FreeType (`FT_RENDER_MODE_NORMAL`) into a 256-slot cache, and alpha-blends coverage onto `gfx::Canvas` respecting `canvas.clip()`.
+- **Line layout (`measure_text`, `draw_text`):** supports explicit `\n`/`\r\n` newlines, word wrapping to `max_width` (with UTF-8 codepoint fallback for oversized words), configurable `line_height`, and `Left`/`Center`/`Right` alignment.
+
+---
+
 ## Testing
 
 - **Host DRM unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
 - **Host 2D canvas reference tests (`make unit-test`):** [`tests/test_canvas.cpp`](../tests/test_canvas.cpp) verifies analytical invariants (Porter-Duff values, stride padding preservation, 4-way rounded-corner symmetry, non-overlapping translucent strokes, strict clip boundaries, extreme line coordinates) and compares four 64×64 rendered scenes pixel-for-pixel against plain-text PPM (`P3`) reference images under [`tests/ref/`](../tests/ref/) (`rect_blend.ppm`, `rounded_rect.ppm`, `lines.ppm`, `clipping.ppm`).
-- **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.
+- **Host text rendering tests (`make unit-test`):** [`tests/test_text.cpp`](../tests/test_text.cpp) verifies UTF-8 decoding edge cases, loading of Inter Regular/SemiBold and Cascadia Mono, monospace uniformity, smooth 8-bit antialiasing, real OpenType `GPOS` kerning (`AV`, `To`), explicit newlines, word wrapping, left/center/right alignment, clip enforcement, and pixel-for-pixel comparison against [`tests/ref/text_layout.ppm`](../tests/ref/text_layout.ppm).
+- **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0` and `/usr/share/fonts`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.

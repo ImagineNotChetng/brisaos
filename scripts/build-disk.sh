@@ -84,6 +84,9 @@ mkdir -p "$ROOTFS_DIR/usr/share/keymaps"
 cp "$PROJECT_ROOT/share/keymaps/"*.map "$ROOTFS_DIR/usr/share/keymaps/"
 cp "$PROJECT_ROOT/etc/keymap" "$ROOTFS_DIR/etc/keymap"
 chmod 0644 "$ROOTFS_DIR/usr/share/keymaps/"*.map "$ROOTFS_DIR/etc/keymap"
+mkdir -p "$ROOTFS_DIR/usr/share/fonts"
+cp "$BUILD_DIR/fonts/"* "$ROOTFS_DIR/usr/share/fonts/"
+chmod 0644 "$ROOTFS_DIR/usr/share/fonts/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

@@ -81,6 +81,8 @@ wait_for "winlinux> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt with virtio-gpu"
 
 check_command "ls /dev/dri" "card0"
+check_command "ls /usr/share/fonts" "Inter-Regular.ttf"
+check_command "ls /usr/share/fonts" "CascadiaMono.ttf"
 
 # Fill the screen with a distinct solid color (#1188ee) and capture via QEMU screendump.
 printf 'drmtest -c 1188ee -t 0\n' >&"$QIN"

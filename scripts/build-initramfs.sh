@@ -15,6 +15,7 @@ SBIN_UTILS=(modprobe)
 mkdir -p "$BUILD_DIR"
 bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
 bash "$PROJECT_ROOT/scripts/build-mbedtls.sh"
+bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
@@ -95,6 +96,9 @@ mkdir -p "$STAGE_DIR/usr/share/keymaps"
 cp "$PROJECT_ROOT/share/keymaps/"*.map "$STAGE_DIR/usr/share/keymaps/"
 cp "$PROJECT_ROOT/etc/keymap" "$STAGE_DIR/etc/keymap"
 chmod 0644 "$STAGE_DIR/usr/share/keymaps/"*.map "$STAGE_DIR/etc/keymap"
+mkdir -p "$STAGE_DIR/usr/share/fonts"
+cp "$BUILD_DIR/fonts/"* "$STAGE_DIR/usr/share/fonts/"
+chmod 0644 "$STAGE_DIR/usr/share/fonts/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

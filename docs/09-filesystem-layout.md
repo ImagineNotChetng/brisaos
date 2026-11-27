@@ -13,6 +13,7 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 | `/usr/bin` | Symlink `-> ../bin` | symlink |
 | `/usr/sbin` | Symlink `-> ../sbin` | symlink |
 | `/usr/lib` | Symlink `-> ../lib` | symlink |
+| `/usr/share/fonts` | Default UI (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`) and monospace (`CascadiaMono.ttf`) fonts plus OFL licenses ([`docs/12`](12-graphics.md#text-rendering-76)) | `0755` |
 | `/usr/share/keymaps` | Console keyboard layouts (`us`, `es`, `latam`); `/etc/keymap` names the default ([`docs/10`](10-devices.md#keyboard-layouts-text-console)) | `0755` |
 | `/usr/share/zoneinfo` | Time zone files; `/etc/localtime` links to one of them ([`docs/10`](10-devices.md#time-and-time-zones)) | `0755` |
 | `/etc` | Host-specific configuration (`hostname`, `fstab`, `services.d/`) | `0755` |
