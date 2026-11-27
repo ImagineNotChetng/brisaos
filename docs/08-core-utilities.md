@@ -73,6 +73,7 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `nslookup` | [`nslookup.c`](../src/utils/nslookup.c) | `nslookup HOST`: resolves hostnames via `musl`'s `getaddrinfo()` (`/etc/hosts` and `/etc/resolv.conf`) |
 | `ping` | [`ping.c`](../src/utils/ping.c) | `ping [-c COUNT] [-W TIMEOUT] HOST`: sends ICMP Echo Requests via `SOCK_RAW` and reports RTT |
 | `fetch` | [`fetch.c`](../src/utils/fetch.c) | `fetch [-k] [-C CAFILE] [-o FILE] URL`: minimal HTTP/1.1 & HTTPS (mbedTLS) client with redirects and chunked decoding |
+| `netctl` | [`netctl.c`](../src/net/netctl.c) | `netctl [status \| up IFACE \| down IFACE \| renew IFACE]`: queries and controls the network manager (`/sbin/netd`) |
 
 ---
 

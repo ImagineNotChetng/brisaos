@@ -57,3 +57,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** `sh_readline_fd()` in `src/shell/lineedit.c` only inserted bytes in `0x20..0x7e`, so every byte of a multi-byte UTF-8 character was discarded. Cursor movement, Backspace and Delete also worked on single bytes, which would have split multi-byte characters.
 - **Fix:** Accept bytes `>= 0x80`; Left/Right, Backspace and Delete move over a whole UTF-8 character (skipping continuation bytes), and `redraw_line()` counts characters instead of bytes when repositioning the cursor. Covered by `tests/test_shell_lineedit.c` and `scripts/test-keymap.sh`.
 - **Status:** Fixed (`5.5`)
+
+## BUG-008: `netctl up eth0` hung waiting for EOF because `dhcpc` inherited the accepted control socket
+
+- **Found in:** Phase 6 (`6.6`), `scripts/boot-test.sh` inside QEMU
+- **Symptom:** `netctl up eth0` printed `OK` and `netd` started `dhcpc`, which leased `10.0.2.15/24`, but `netctl up eth0` never exited back to the shell prompt.
+- **Cause:** `handle_ctl_client()` in `src/net/netd.c` opened client connections with `accept()` (without `SOCK_CLOEXEC`) and called `refresh_interfaces()` → `start_dhcp()` → `fork()` + `execl("/sbin/dhcpc", ...)` while `cfd` was still open. Because `dhcpc` runs as a daemon, it kept the inherited `cfd` open across `exec`, preventing `netctl` from ever seeing EOF on the Unix socket.
+- **Fix:** Accept control clients with `accept4(ctl_fd, NULL, NULL, SOCK_CLOEXEC)` so `cfd` closes automatically when `dhcpc` execs.
+- **Status:** Fixed (`6.6`)

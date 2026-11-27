@@ -2,6 +2,7 @@
 
 #include "dhcp.h"
 #include "http.h"
+#include "netstate.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -177,12 +178,54 @@ static void test_http_url_and_headers(void) {
     assert(strcmp(next_url, "https://example.org/v2/file.txt") == 0);
 }
 
+static void test_netstate_and_ctl_parse(void) {
+    assert(net_compute_state(1, 1, 1, 1) == NET_STATE_ONLINE);
+    assert(net_compute_state(0, 0, 0, 0) == NET_STATE_DOWN);
+    assert(net_compute_state(0, 1, 0, 0) == NET_STATE_NO_CARRIER);
+    assert(net_compute_state(0, 1, 1, 0) == NET_STATE_CONFIGURING);
+    assert(net_compute_state(0, 1, 1, 1) == NET_STATE_ONLINE);
+
+    struct net_iface_status st;
+    memset(&st, 0, sizeof(st));
+    st.ifindex = 2;
+    snprintf(st.name, sizeof(st.name), "eth0");
+    st.admin_up = 1;
+    st.carrier = 1;
+    st.state = NET_STATE_ONLINE;
+    st.mtu = 1500;
+    st.has_mac = 1;
+    st.mac[0] = 0x52;
+    st.mac[1] = 0x54;
+    snprintf(st.ip_cidr, sizeof(st.ip_cidr), "10.0.2.15/24");
+    snprintf(st.gateway, sizeof(st.gateway), "10.0.2.2");
+    snprintf(st.dns, sizeof(st.dns), "10.0.2.3");
+
+    char buf[512];
+    assert(net_format_iface_file(&st, buf, sizeof(buf)) > 0);
+    assert(strstr(buf, "state=online\n") != NULL);
+    assert(strstr(buf, "ip=10.0.2.15/24\n") != NULL);
+
+    char sum[512];
+    assert(net_format_summary(&st, 1, sum, sizeof(sum)) > 0);
+    assert(strstr(sum, "connectivity=online\n") != NULL);
+    assert(strstr(sum, "eth0") != NULL);
+
+    char cmd[16], ifn[16];
+    assert(net_parse_ctl_cmd("STATUS\n", cmd, sizeof(cmd), ifn, sizeof(ifn)) == 0);
+    assert(strcmp(cmd, "STATUS") == 0);
+    assert(net_parse_ctl_cmd("DOWN eth0\n", cmd, sizeof(cmd), ifn, sizeof(ifn)) == 0);
+    assert(strcmp(cmd, "DOWN") == 0 && strcmp(ifn, "eth0") == 0);
+    assert(net_parse_ctl_cmd("UP\n", cmd, sizeof(cmd), ifn, sizeof(ifn)) < 0);
+    assert(net_parse_ctl_cmd("BOGUS eth0\n", cmd, sizeof(cmd), ifn, sizeof(ifn)) < 0);
+}
+
 int main(void) {
     RUN_TEST(test_mask_to_prefix);
     RUN_TEST(test_discover_and_request_packets);
     RUN_TEST(test_parse_reply_and_udp_wrap);
     RUN_TEST(test_write_resolv_conf);
     RUN_TEST(test_http_url_and_headers);
+    RUN_TEST(test_netstate_and_ctl_parse);
 
     printf("All %d net unit tests passed.\n", tests_run);
     return 0;

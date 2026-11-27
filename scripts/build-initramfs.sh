@@ -29,6 +29,10 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" -
     "$PROJECT_ROOT/src/devd/blkprobe.c" "$PROJECT_ROOT/init/rootdev.c" -o "$BUILD_DIR/devd"
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
     "$PROJECT_ROOT/src/net/dhcpc.c" "$PROJECT_ROOT/src/net/dhcp.c" "$PROJECT_ROOT/src/net/nl.c" -o "$BUILD_DIR/dhcpc"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/net/netd.c" "$PROJECT_ROOT/src/net/netstate.c" "$PROJECT_ROOT/src/net/nl.c" -o "$BUILD_DIR/netd"
+musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/net/netctl.c" -o "$BUILD_DIR/netctl"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -56,12 +60,14 @@ cp "$BUILD_DIR/devd" "$STAGE_DIR/sbin/devd"
 chmod 0755 "$STAGE_DIR/sbin/devd"
 cp "$BUILD_DIR/dhcpc" "$STAGE_DIR/sbin/dhcpc"
 chmod 0755 "$STAGE_DIR/sbin/dhcpc"
+cp "$BUILD_DIR/netd" "$STAGE_DIR/sbin/netd"
+chmod 0755 "$STAGE_DIR/sbin/netd"
 cp /sbin/e2fsck.static "$STAGE_DIR/sbin/e2fsck"
 chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch; do
+for util in "${UTILS[@]}" fetch netctl; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done

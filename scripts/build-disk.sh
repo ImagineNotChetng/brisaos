@@ -25,7 +25,7 @@ UTILS=(
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/fetch" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fetch" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -47,6 +47,8 @@ cp "$BUILD_DIR/devd" "$ROOTFS_DIR/sbin/devd"
 chmod 0755 "$ROOTFS_DIR/sbin/devd"
 cp "$BUILD_DIR/dhcpc" "$ROOTFS_DIR/sbin/dhcpc"
 chmod 0755 "$ROOTFS_DIR/sbin/dhcpc"
+cp "$BUILD_DIR/netd" "$ROOTFS_DIR/sbin/netd"
+chmod 0755 "$ROOTFS_DIR/sbin/netd"
 
 cp /sbin/e2fsck.static "$ROOTFS_DIR/sbin/e2fsck"
 chmod 0755 "$ROOTFS_DIR/sbin/e2fsck"
@@ -57,7 +59,7 @@ ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
 
-for util in "${UTILS[@]}" fetch; do
+for util in "${UTILS[@]}" fetch netctl; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
     chmod 0755 "$ROOTFS_DIR/bin/$util"
 done

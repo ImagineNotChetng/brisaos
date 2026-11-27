@@ -179,7 +179,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **6.4** Network tools: `ping`, a simple HTTP fetch tool (`fetch`/`curl`-like).
   *Done when:* the boot test downloads a known small file.
 - [x] **6.5** **[DECISION]** TLS library for HTTPS (needed later for updates).
-- [ ] **6.6** Network manager service: tracks interfaces and state, exposes it to the desktop later (Wi-Fi in Phase 15).
+- [x] **6.6** Network manager service: tracks interfaces and state, exposes it to the desktop later (Wi-Fi in Phase 15).
 - [ ] **6.7** Basic firewall defaults (nftables rules: allow outgoing, block unsolicited incoming).
 - [ ] **6.8** Document networking in `docs/11-networking.md`.
 
