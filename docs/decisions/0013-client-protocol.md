@@ -1,6 +1,6 @@
 # 0013: Client protocol for the compositor
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-27
 - **Roadmap task:** 8.1
 
