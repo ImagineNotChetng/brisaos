@@ -9,6 +9,8 @@ import sys
 import tempfile
 import zlib
 
+sys.dont_write_bytecode = True
+
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPARE_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "screenshot-compare.py")
 
