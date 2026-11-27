@@ -301,11 +301,33 @@ static void test_loadkeys_maps(void) {
     unlink(bad);
 }
 
+static void test_ip_netlink(void) {
+    char out[4096];
+
+    char *link_lo[] = {"ip", "link", "show", "lo", NULL};
+    assert(run_util("./build/ip", link_lo, out, sizeof(out)) == 0);
+    assert(strstr(out, "lo:") != NULL && strstr(out, "LOOPBACK") != NULL);
+
+    char *addr_lo[] = {"ip", "addr", "show", "lo", NULL};
+    assert(run_util("./build/ip", addr_lo, out, sizeof(out)) == 0);
+    assert(strstr(out, "127.0.0.1/8") != NULL);
+
+    char *route_show[] = {"ip", "route", "show", NULL};
+    assert(run_util("./build/ip", route_show, out, sizeof(out)) == 0);
+
+    char *bad_cidr[] = {"ip", "addr", "add", "999.999.0.1/24", "dev", "lo", NULL};
+    assert(run_util("./build/ip", bad_cidr, out, sizeof(out)) == 1);
+
+    char *missing_if[] = {"ip", "link", "set", "no_such_if_xyz", "up", NULL};
+    assert(run_util("./build/ip", missing_if, out, sizeof(out)) == 1);
+}
+
 int main(void) {
     RUN_TEST(test_loadkeys_maps);
     RUN_TEST(test_file_ops_utils);
     RUN_TEST(test_sys_and_proc_utils);
     RUN_TEST(test_modprobe_resolution);
+    RUN_TEST(test_ip_netlink);
 
     printf("All %d utility unit tests passed.\n", tests_run);
     return 0;

@@ -65,6 +65,12 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `lsmod` | [`lsmod.c`](../src/utils/lsmod.c) | Lists loaded modules from `/proc/modules` (`Module Size Used by`) |
 | `modprobe` (`/sbin`) | [`modprobe.c`](../src/utils/modprobe.c) | `modprobe [-q] [-n] [-v] [-d MODDIR] NAME\|ALIAS...`: loads modules and their dependencies (see [`docs/10`](10-devices.md#kernel-modules)) |
 
+### Networking
+
+| Utility | Source | Supported Flags / Behavior |
+| :--- | :--- | :--- |
+| `ip` | [`ip.c`](../src/utils/ip.c) | `ip link [show\|set]`, `ip addr [show\|add\|del\|flush]`, `ip route [show\|add\|replace\|del]` via `NETLINK_ROUTE` |
+
 ---
 
 ## Testing
