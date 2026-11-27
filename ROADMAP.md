@@ -201,7 +201,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.8** Input from evdev: keyboard events with layout mapping (decide: libxkbcommon or own), mouse/touchpad motion and buttons.
 - [x] **7.9** Software mouse cursor, then hardware cursor plane when available.
 - [x] **7.10** **[DECISION]** GPU acceleration: Mesa (EGL + OpenGL ES / Vulkan) on `virtio-gpu` and real GPUs, keeping the software renderer as fallback. See [ADR 0012](docs/decisions/0012-gpu-acceleration.md).
-- [ ] **7.11** Demo program: a window-like rectangle with text that follows the mouse at the display's refresh rate.
+- [x] **7.11** Demo program: a window-like rectangle with text that follows the mouse at the display's refresh rate.
   *Done when:* it runs smoothly in QEMU and a screenshot test is captured headless (QEMU `screendump`).
 - [ ] **7.12** Screenshot-based test harness: capture the screen in CI and compare to reference images with a tolerance.
 - [ ] **7.13** Document graphics in `docs/12-graphics.md`.

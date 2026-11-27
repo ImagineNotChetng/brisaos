@@ -123,6 +123,20 @@ WinLinux supports both a composited **software mouse cursor** and a zero-redraw 
 
 ---
 
+## Interactive Graphics Demo (`/bin/gfxdemo`) (7.11)
+
+[`src/gfx/demo_scene.hpp`](../src/gfx/demo_scene.hpp), [`src/gfx/demo_scene.cpp`](../src/gfx/demo_scene.cpp), and [`src/gfx/gfxdemo.cpp`](../src/gfx/gfxdemo.cpp) combine the entire Phase 7 graphics stack into an interactive program installed as `/bin/gfxdemo`:
+
+```bash
+gfxdemo [-d /dev/dri/card0] [-m WxH[@HZ]] [-P auto|sw|hw] [-k KEYMAP] [-x X] [-y Y] [-t SECONDS] [-v]
+```
+
+- **Scene layout (`demo_window_rect`, `demo_render_frame`):** draws a dark Fluent-inspired desktop backdrop, a bottom status bar (`WxH @ Hz`, cursor mode), and a rounded window card with soft drop shadow, titlebar (`Inter-SemiBold`), caption glyphs, wrapped description (`Inter-Regular`), and a live monospace coordinate panel (`CascadiaMono`). The window centers its titlebar under the mouse pointer and clamps cleanly within screen margins and above the status bar; holding the left mouse button highlights the window border in Fluent accent blue (`#4cc2ff`).
+- **Vblank-synced event loop:** opens `/dev/dri/card0` with a double-buffered `drm_swapchain`, initializes `gfx::Cursor` (preferring the DRM hardware cursor plane in `auto` mode, or drawing in software with `-P sw`), reads keyboard/pointer events via `gfx_input`, and reacts to DRM hotplug resizes. Incoming pointer events coalesce per vblank so the window follows the mouse smoothly at the display's refresh rate without tearing, while staying idle in `poll()` when no input arrives. Pressing `Esc`, `Q`, or `Ctrl+C` (or reaching `-t SECONDS`) restores the text console cleanly.
+- **Deterministic test mode (`-v`):** logs each completed vblank-synced frame (`[FRAME] flips=N pos=X,Y win=WX,WY btn=B`) so headless QEMU tests can synchronize `screendump` captures without timing races.
+
+---
+
 ## Testing
 
 - **Host DRM unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, DRM hotplug uevent detection, and premultiplied `ARGB8888` cursor blitting.
@@ -130,6 +144,8 @@ WinLinux supports both a composited **software mouse cursor** and a zero-redraw 
 - **Host text rendering tests (`make unit-test`):** [`tests/test_text.cpp`](../tests/test_text.cpp) verifies UTF-8 decoding edge cases, loading of Inter Regular/SemiBold and Cascadia Mono, monospace uniformity, smooth 8-bit antialiasing, real OpenType `GPOS` kerning (`AV`, `To`), explicit newlines, word wrapping, left/center/right alignment, clip enforcement, and pixel-for-pixel comparison against [`tests/ref/text_layout.ppm`](../tests/ref/text_layout.ppm).
 - **Host image loading tests (`make unit-test`):** [`tests/test_image.cpp`](../tests/test_image.cpp) verifies PNG (interlaced RGBA, palette+`tRNS`, grayscale file), JPEG (baseline RGB, progressive grayscale), SVG (intrinsic size, scaled, aspect-preserving), corrupt/truncated input rejection, alpha blitting, bilinear scaling, clipping, and pixel-for-pixel comparison against [`tests/ref/image_blit.ppm`](../tests/ref/image_blit.ppm).
 - **Host cursor unit tests (`make unit-test`):** [`tests/test_cursor.cpp`](../tests/test_cursor.cpp) verifies procedural `Arrow`/`IBeam`/`Crosshair` cursor sprites, bounds clamping, visibility toggling, automatic software fallback when no hardware plane is attached, edge clipping, and pixel-for-pixel comparison against [`tests/ref/cursor_sw.ppm`](../tests/ref/cursor_sw.ppm).
+- **Host demo scene unit tests (`make unit-test`):** [`tests/test_gfxdemo.cpp`](../tests/test_gfxdemo.cpp) verifies `demo_window_rect()` tracking and clamping, deterministic rendering, title text ink, software cursor compositing, mouse-moved redraws, and left-click accent border highlighting.
 - **Host evdev input tests (`make unit-test`):** [`tests/test_gfx_input.c`](../tests/test_gfx_input.c) loads `us`, `es`, and `latam` keymaps, tests Shift/CapsLock/AltGr/Ctrl and dead-key composition (`ñ`, `Ñ`, `€`, `é`, `ü`, `@`), and feeds synthetic `struct input_event` streams for relative mice, wheel scroll, absolute tablets, and touchpads.
 - **Headless QEMU evdev input test ([`scripts/test-gfx-input.sh`](../scripts/test-gfx-input.sh)):** boots QEMU, runs `inputtest -k es`, injects real keyboard (`ñ`, `é`, `€`) and PS/2 mouse motion + left button events via the QEMU monitor, and verifies every decoded event end-to-end.
 - **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0` and `/usr/share/fonts`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), live resolution switching (`1280x800` → `1024x768`), software cursor rendering (`drmtest -P sw`), and DRM hardware cursor plane activation/movement (`drmtest -P hw` / `-P auto`), verifying dimensions and pixels via QEMU `screendump` at each step.
+- **Headless QEMU graphics demo test ([`scripts/test-gfxdemo.sh`](../scripts/test-gfxdemo.sh)):** boots QEMU with `-display none -vga virtio`, launches `gfxdemo -m 800x600 -P sw -x 400 -y 300 -v -t 0`, captures a `screendump` of the initial frame, injects PS/2 mouse motion (`mouse_move 110 -70`) and left click (`mouse_button 1`), captures a second `screendump` after the vblank flip, verifies the window, text, accent border, and cursor moved cleanly, exits via `sendkey esc`, and confirms `-P auto` activates the hardware cursor plane.

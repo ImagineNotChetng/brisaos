@@ -19,6 +19,9 @@ bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
+TEXT_INC=(-isystem "$BUILD_DIR/freetype/include" -isystem "$BUILD_DIR/harfbuzz/include")
+TEXT_LIBS=("$BUILD_DIR/freetype/lib/libfreetype.a" "$BUILD_DIR/harfbuzz/lib/libharfbuzz.a")
+CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections)
 
 echo "[1/4] Compiling init and devd..."
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/init" \
@@ -41,6 +44,17 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/gfx
 musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" -I"$PROJECT_ROOT/src/utils" -I"$PROJECT_ROOT/src/gfx" \
     "$PROJECT_ROOT/src/gfx/inputtest.c" "$PROJECT_ROOT/src/gfx/input.c" "$PROJECT_ROOT/src/gfx/keymap.c" \
     -o "$BUILD_DIR/inputtest"
+musl-gcc -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections "${UAPI[@]}" -I"$PROJECT_ROOT/src/gfx" \
+    -c "$PROJECT_ROOT/src/gfx/drm.c" -o "$BUILD_DIR/gfx_drm.o"
+musl-gcc -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections "${UAPI[@]}" -I"$PROJECT_ROOT/src/utils" -I"$PROJECT_ROOT/src/gfx" \
+    -c "$PROJECT_ROOT/src/gfx/input.c" -o "$BUILD_DIR/gfx_input.o"
+musl-gcc -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections "${UAPI[@]}" -I"$PROJECT_ROOT/src/gfx" \
+    -c "$PROJECT_ROOT/src/gfx/keymap.c" -o "$BUILD_DIR/gfx_keymap.o"
+REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${TEXT_INC[@]}" -I"$PROJECT_ROOT/src/gfx" \
+    "$PROJECT_ROOT/src/gfx/gfxdemo.cpp" "$PROJECT_ROOT/src/gfx/demo_scene.cpp" \
+    "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/text.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
+    "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
+    "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/gfxdemo"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -77,7 +91,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done

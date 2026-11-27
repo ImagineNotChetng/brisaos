@@ -25,7 +25,7 @@ UTILS=(
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ] || [ ! -x "$BUILD_DIR/gfxdemo" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -61,7 +61,7 @@ ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
 
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
     chmod 0755 "$ROOTFS_DIR/bin/$util"
 done
