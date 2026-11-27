@@ -11,3 +11,5 @@ rootfs/
 # Editor / OS junk
 .DS_Store
 Thumbs.db
+
+costo-roadmap.txt
