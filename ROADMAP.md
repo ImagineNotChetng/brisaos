@@ -192,7 +192,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.1** DRM/KMS test program (C): open `/dev/dri/card0`, pick connector/CRTC/mode, allocate a dumb buffer, fill it with a color.
   *Done when:* the QEMU window shows a solid color full-screen.
 - [x] **7.2** Double buffering with page flips synced to vblank (no tearing).
-- [ ] **7.3** Mode handling: list modes, choose native resolution, handle resolution changes.
+- [x] **7.3** Mode handling: list modes, choose native resolution, handle resolution changes.
 - [ ] **7.4** 2D drawing library (C++): rectangles, rounded rectangles, lines, alpha blending, clipping.
   *Done when:* unit tests compare rendered buffers to reference images.
 - [ ] **7.5** **[DECISION]** Font rendering: FreeType + HarfBuzz, or a smaller alternative. Pick a default UI font with a license that allows redistribution (e.g. Inter, Noto, Segoe-like alternatives).

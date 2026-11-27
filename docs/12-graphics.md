@@ -25,21 +25,33 @@ WinLinux talks directly to `/dev/dri/card0` through the kernel's DRM UAPI header
 2. **Off-screen rendering (`drm_swapchain_back`):** returns `&bufs[front ^ 1]` so all pixel writes happen off-screen while the display scans out the front buffer.
 3. **Vblank-synced presentation (`drm_swapchain_flip`):** submits `DRM_IOCTL_MODE_PAGE_FLIP` with `DRM_MODE_PAGE_FLIP_EVENT` and a monotonically increasing `user_data` cookie, then uses `poll()` + `read()` on the DRM file descriptor until `drm_parse_flip_events()` matches the corresponding `DRM_EVENT_FLIP_COMPLETE` event. Only after vblank completion does `front` swap.
 
+### Mode Handling and Resolution Changes (7.3)
+
+`struct drm_device` retains the connector's complete mode table (`modes`, `mode_count`, `preferred_mode_idx`) and physical dimensions (`mm_width`, `mm_height`):
+
+- **Native resolution selection (`drm_select_preferred_mode`):** prefers modes tagged with `DRM_MODE_TYPE_PREFERRED`, falling back to the highest pixel area and refresh rate (`drm_mode_refresh_hz`, computed from `clock / (htotal * vtotal)` when `vrefresh` is zero).
+- **Mode lookup (`drm_parse_mode_spec`, `drm_find_mode`):** parses `WxH` or `WxH@HZ` specs and matches exact refresh rates or picks the preferred/highest refresh rate for a given resolution.
+- **Glitch-free resolution changes (`drm_swapchain_resize`):** allocates a new pair of dumb buffers at the target resolution, switches the CRTC atomically with `DRM_IOCTL_MODE_SETCRTC`, and only destroys the old buffers after the new framebuffer is scanning out (preserving the previous mode on failure).
+- **Hotplug refresh (`drm_open_hotplug_socket`, `drm_poll_hotplug`, `drm_refresh_modes`):** listens for kernel `NETLINK_KOBJECT_UEVENT` messages carrying `SUBSYSTEM=drm` + `HOTPLUG=1`, force-probes the connector (`count_modes = 0`), and resizes the active swapchain when the preferred mode changes (e.g., on QEMU window resize).
+
 ### Test Program (`/bin/drmtest`)
 
 [`src/gfx/drmtest.c`](../src/gfx/drmtest.c) is installed as `/bin/drmtest`:
 
 ```bash
-drmtest [-d /dev/dri/card0] [-c RRGGBB] [-f FRAMES] [-t SECONDS]
+drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] [-t SECONDS]
 ```
 
+- `-l`: prints the connected output (`Virtual-1`, physical size in mm) and every supported mode with `(preferred)` / `(current)` markers.
+- `-m WxH[@HZ]`: overrides the default native/preferred resolution with a specific mode.
+- `-r WxH[@HZ]`: runs `FRAMES` flips in the starting mode, dynamically resizes the swapchain to `WxH[@HZ]` via `drm_swapchain_resize()`, and performs `FRAMES` more flips at the new resolution.
 - `-c RRGGBB`: fills the screen (or tear-test background) with `XRGB8888` color (default `1e64c8`).
 - `-f FRAMES`: runs `FRAMES` double-buffered, vblank-synced page flips with a white vertical bar sweeping smoothly left-to-right across the screen (classic tear test).
-- `-t SECONDS`: holds the final frame for `SECONDS` (`0` waits until `SIGINT`/`SIGTERM`; defaults to `3` in single-buffer mode and immediate exit after `-f FRAMES`), then cleanly restores the text console.
+- `-t SECONDS`: holds the final frame for `SECONDS` (`0` waits until `SIGINT`/`SIGTERM`; defaults to `3` in single-buffer mode and immediate exit after `-f FRAMES`), reacting to DRM hotplug resize events while holding a swapchain, then cleanly restores the text console.
 
 ---
 
 ## Testing
 
-- **Host unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, preferred mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, and `DRM_EVENT_FLIP_COMPLETE` stream parsing.
-- **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0`, tests single-buffer solid fill (`#1188ee`) and double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), captures each scanned-out framebuffer via the QEMU monitor's `screendump` command, verifies pixel colors and final flipped bar position, and checks clean CRTC restoration on exit.
+- **Host unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
+- **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.

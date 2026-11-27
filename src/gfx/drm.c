@@ -4,12 +4,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -61,6 +63,118 @@ int drm_parse_color(const char *str, uint32_t *out_xrgb) {
     return 0;
 }
 
+const char *drm_connector_type_name(uint32_t connector_type) {
+    switch (connector_type) {
+    case DRM_MODE_CONNECTOR_VGA:
+        return "VGA";
+    case DRM_MODE_CONNECTOR_DVII:
+        return "DVI-I";
+    case DRM_MODE_CONNECTOR_DVID:
+        return "DVI-D";
+    case DRM_MODE_CONNECTOR_DVIA:
+        return "DVI-A";
+    case DRM_MODE_CONNECTOR_Composite:
+        return "Composite";
+    case DRM_MODE_CONNECTOR_SVIDEO:
+        return "SVIDEO";
+    case DRM_MODE_CONNECTOR_LVDS:
+        return "LVDS";
+    case DRM_MODE_CONNECTOR_Component:
+        return "Component";
+    case DRM_MODE_CONNECTOR_9PinDIN:
+        return "DIN";
+    case DRM_MODE_CONNECTOR_DisplayPort:
+        return "DP";
+    case DRM_MODE_CONNECTOR_HDMIA:
+        return "HDMI-A";
+    case DRM_MODE_CONNECTOR_HDMIB:
+        return "HDMI-B";
+    case DRM_MODE_CONNECTOR_TV:
+        return "TV";
+    case DRM_MODE_CONNECTOR_eDP:
+        return "eDP";
+    case DRM_MODE_CONNECTOR_VIRTUAL:
+        return "Virtual";
+    case DRM_MODE_CONNECTOR_DSI:
+        return "DSI";
+    case DRM_MODE_CONNECTOR_DPI:
+        return "DPI";
+    case DRM_MODE_CONNECTOR_WRITEBACK:
+        return "Writeback";
+    default:
+        return "Unknown";
+    }
+}
+
+uint32_t drm_mode_refresh_hz(const struct drm_mode_modeinfo *mode) {
+    if (!mode) {
+        return 0;
+    }
+    if (mode->vrefresh != 0) {
+        return mode->vrefresh;
+    }
+    if (mode->htotal == 0 || mode->vtotal == 0) {
+        return 0;
+    }
+    uint64_t denom = (uint64_t)mode->htotal * (uint64_t)mode->vtotal;
+    if (mode->vscan > 1) {
+        denom *= (uint64_t)mode->vscan;
+    }
+    return (uint32_t)(((uint64_t)mode->clock * 1000ull + denom / 2ull) / denom);
+}
+
+static int parse_u32_part(const char **p, uint32_t max_val, uint32_t *out) {
+    const char *s = *p;
+    if (*s < '0' || *s > '9') {
+        return -1;
+    }
+    uint64_t v = 0;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10u + (uint64_t)(*s - '0');
+        if (v > max_val) {
+            return -1;
+        }
+        s++;
+    }
+    if (v == 0) {
+        return -1;
+    }
+    *p = s;
+    *out = (uint32_t)v;
+    return 0;
+}
+
+int drm_parse_mode_spec(const char *spec, uint32_t *out_w, uint32_t *out_h, uint32_t *out_hz) {
+    if (!spec || !out_w || !out_h || !out_hz) {
+        return -1;
+    }
+    const char *p = spec;
+    uint32_t w = 0, h = 0, hz = 0;
+    if (parse_u32_part(&p, 16384u, &w) < 0) {
+        return -1;
+    }
+    if (*p != 'x' && *p != 'X') {
+        return -1;
+    }
+    p++;
+    if (parse_u32_part(&p, 16384u, &h) < 0) {
+        return -1;
+    }
+    if (*p == '@') {
+        p++;
+        if (parse_u32_part(&p, 1000u, &hz) < 0) {
+            return -1;
+        }
+    }
+    if (*p != '\0') {
+        return -1;
+    }
+    *out_w = w;
+    *out_h = h;
+    *out_hz = hz;
+    return 0;
+}
+
 int drm_select_preferred_mode(const struct drm_mode_modeinfo *modes, uint32_t count) {
     if (!modes || count == 0) {
         return -1;
@@ -73,7 +187,7 @@ int drm_select_preferred_mode(const struct drm_mode_modeinfo *modes, uint32_t co
     for (uint32_t i = 0; i < count; i++) {
         int pref = (modes[i].type & DRM_MODE_TYPE_PREFERRED) != 0;
         uint64_t area = (uint64_t)modes[i].hdisplay * (uint64_t)modes[i].vdisplay;
-        uint32_t hz = modes[i].vrefresh;
+        uint32_t hz = drm_mode_refresh_hz(&modes[i]);
         if (pref && !found_pref) {
             found_pref = 1;
             best = (int)i;
@@ -90,6 +204,45 @@ int drm_select_preferred_mode(const struct drm_mode_modeinfo *modes, uint32_t co
     return best;
 }
 
+int drm_find_mode(const struct drm_mode_modeinfo *modes, uint32_t count, uint32_t w, uint32_t h,
+                  uint32_t hz) {
+    if (!modes || count == 0 || w == 0 || h == 0) {
+        return -1;
+    }
+    int best = -1;
+    int best_pref = 0;
+    uint32_t best_hz = 0;
+
+    for (uint32_t i = 0; i < count; i++) {
+        if (modes[i].hdisplay != w || modes[i].vdisplay != h) {
+            continue;
+        }
+        uint32_t mhz = drm_mode_refresh_hz(&modes[i]);
+        if (hz > 0) {
+            if (mhz == hz) {
+                return (int)i;
+            }
+            continue;
+        }
+        int pref = (modes[i].type & DRM_MODE_TYPE_PREFERRED) != 0;
+        if (best < 0 || (pref && !best_pref) || (pref == best_pref && mhz > best_hz)) {
+            best = (int)i;
+            best_pref = pref;
+            best_hz = mhz;
+        }
+    }
+    return best;
+}
+
+int drm_modes_equal(const struct drm_mode_modeinfo *a, const struct drm_mode_modeinfo *b) {
+    if (!a || !b) {
+        return 0;
+    }
+    return a->hdisplay == b->hdisplay && a->vdisplay == b->vdisplay && a->clock == b->clock &&
+           a->htotal == b->htotal && a->vtotal == b->vtotal && a->flags == b->flags &&
+           drm_mode_refresh_hz(a) == drm_mode_refresh_hz(b);
+}
+
 uint32_t drm_select_crtc_from_mask(const uint32_t *crtc_ids, uint32_t crtc_count,
                                    uint32_t possible_crtcs) {
     if (!crtc_ids) {
@@ -102,6 +255,29 @@ uint32_t drm_select_crtc_from_mask(const uint32_t *crtc_ids, uint32_t crtc_count
         }
     }
     return 0;
+}
+
+int drm_is_hotplug_uevent(const char *buf, size_t len) {
+    if (!buf || len == 0) {
+        return 0;
+    }
+    int is_drm = 0;
+    int is_hotplug = 0;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && buf[end] != '\0') {
+            end++;
+        }
+        size_t slen = end - pos;
+        if (slen == 13 && memcmp(buf + pos, "SUBSYSTEM=drm", 13) == 0) {
+            is_drm = 1;
+        } else if (slen == 9 && memcmp(buf + pos, "HOTPLUG=1", 9) == 0) {
+            is_hotplug = 1;
+        }
+        pos = end + 1;
+    }
+    return is_drm && is_hotplug;
 }
 
 void drm_fb_fill_solid(struct drm_fb *fb, uint32_t xrgb) {
@@ -239,8 +415,14 @@ static int probe_connector(int fd, uint32_t conn_id, const uint32_t *crtc_ids, u
             dev->connector_id = conn.connector_id;
             dev->connector_type = conn.connector_type;
             dev->connector_type_id = conn.connector_type_id;
+            dev->mm_width = conn.mm_width;
+            dev->mm_height = conn.mm_height;
             dev->crtc_id = crtc_id;
+            dev->modes = modes;
+            dev->mode_count = got_modes;
+            dev->preferred_mode_idx = mode_idx;
             dev->mode = modes[mode_idx];
+            modes = NULL; /* ownership transferred to dev */
             rc = 0;
         }
     }
@@ -256,6 +438,7 @@ int drm_open(const char *path, struct drm_device *dev) {
     }
     memset(dev, 0, sizeof(*dev));
     dev->fd = -1;
+    dev->preferred_mode_idx = -1;
 
     const char *dev_path = path ? path : DRM_DEFAULT_DEVICE;
     int fd = open(dev_path, O_RDWR | O_CLOEXEC);
@@ -335,6 +518,100 @@ int drm_open(const char *path, struct drm_device *dev) {
         dev->saved_crtc_valid = 1;
     }
     return 0;
+}
+
+int drm_refresh_modes(struct drm_device *dev) {
+    if (!dev || dev->fd < 0 || dev->connector_id == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    /* count_modes == 0 asks the kernel to force-probe the connector for fresh modes/EDID. */
+    struct drm_mode_get_connector conn;
+    memset(&conn, 0, sizeof(conn));
+    conn.connector_id = dev->connector_id;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+        return -1;
+    }
+    if (conn.connection != DRM_CONN_CONNECTED || conn.count_modes == 0 ||
+        conn.count_modes > DRM_MAX_RES_ITEMS) {
+        errno = ENODEV;
+        return -1;
+    }
+
+    struct drm_mode_modeinfo *modes = calloc(conn.count_modes, sizeof(*modes));
+    if (!modes) {
+        return -1;
+    }
+    uint32_t want_modes = conn.count_modes;
+    memset(&conn, 0, sizeof(conn));
+    conn.connector_id = dev->connector_id;
+    conn.modes_ptr = (uint64_t)(uintptr_t)modes;
+    conn.count_modes = want_modes;
+    if (drm_ioctl(dev->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0 ||
+        conn.connection != DRM_CONN_CONNECTED || conn.count_modes == 0) {
+        free(modes);
+        errno = ENODEV;
+        return -1;
+    }
+
+    uint32_t got_modes = conn.count_modes < want_modes ? conn.count_modes : want_modes;
+    int pref = drm_select_preferred_mode(modes, got_modes);
+    free(dev->modes);
+    dev->modes = modes;
+    dev->mode_count = got_modes;
+    dev->preferred_mode_idx = pref;
+    dev->mm_width = conn.mm_width;
+    dev->mm_height = conn.mm_height;
+    return 0;
+}
+
+int drm_set_mode(struct drm_device *dev, const struct drm_mode_modeinfo *mode) {
+    if (!dev || !mode || mode->hdisplay == 0 || mode->vdisplay == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    dev->mode = *mode;
+    return 0;
+}
+
+int drm_open_hotplug_socket(void) {
+    int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_nl addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.nl_family = AF_NETLINK;
+    addr.nl_groups = 1;
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int drm_poll_hotplug(int nl_fd) {
+    if (nl_fd < 0) {
+        return 0;
+    }
+    int saw_hotplug = 0;
+    char buf[4096];
+    while (1) {
+        struct sockaddr_nl from;
+        socklen_t from_len = sizeof(from);
+        ssize_t n = recvfrom(nl_fd, buf, sizeof(buf), 0, (struct sockaddr *)&from, &from_len);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (from_len == sizeof(from) && from.nl_pid == 0 &&
+            drm_is_hotplug_uevent(buf, (size_t)n)) {
+            saw_hotplug = 1;
+        }
+    }
+    return saw_hotplug;
 }
 
 int drm_fb_create(int fd, uint32_t width, uint32_t height, struct drm_fb *fb) {
@@ -466,6 +743,42 @@ int drm_swapchain_init(struct drm_device *dev, struct drm_swapchain *sc) {
     return 0;
 }
 
+int drm_swapchain_resize(struct drm_device *dev, struct drm_swapchain *sc,
+                         const struct drm_mode_modeinfo *new_mode, uint32_t fill_color) {
+    if (!dev || dev->fd < 0 || !sc || !new_mode || new_mode->hdisplay == 0 ||
+        new_mode->vdisplay == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct drm_fb next_bufs[2];
+    if (drm_fb_create(dev->fd, new_mode->hdisplay, new_mode->vdisplay, &next_bufs[0]) < 0) {
+        return -1;
+    }
+    if (drm_fb_create(dev->fd, new_mode->hdisplay, new_mode->vdisplay, &next_bufs[1]) < 0) {
+        drm_fb_destroy(dev->fd, &next_bufs[0]);
+        return -1;
+    }
+    drm_fb_fill_solid(&next_bufs[0], fill_color);
+    drm_fb_fill_solid(&next_bufs[1], fill_color);
+
+    struct drm_mode_modeinfo prev_mode = dev->mode;
+    dev->mode = *new_mode;
+    if (drm_set_crtc(dev, &next_bufs[0]) < 0) {
+        dev->mode = prev_mode;
+        drm_fb_destroy(dev->fd, &next_bufs[1]);
+        drm_fb_destroy(dev->fd, &next_bufs[0]);
+        return -1;
+    }
+
+    /* Old buffers are no longer scanned out; destroy them cleanly now. */
+    drm_fb_destroy(dev->fd, &sc->bufs[0]);
+    drm_fb_destroy(dev->fd, &sc->bufs[1]);
+    sc->bufs[0] = next_bufs[0];
+    sc->bufs[1] = next_bufs[1];
+    sc->front = 0;
+    return 0;
+}
+
 struct drm_fb *drm_swapchain_back(struct drm_swapchain *sc) {
     if (!sc) {
         return NULL;
@@ -559,10 +872,16 @@ void drm_restore_crtc(struct drm_device *dev) {
 }
 
 void drm_close(struct drm_device *dev) {
-    if (!dev || dev->fd < 0) {
+    if (!dev) {
         return;
     }
-    drm_restore_crtc(dev);
-    close(dev->fd);
-    dev->fd = -1;
+    if (dev->fd >= 0) {
+        drm_restore_crtc(dev);
+        close(dev->fd);
+        dev->fd = -1;
+    }
+    free(dev->modes);
+    dev->modes = NULL;
+    dev->mode_count = 0;
+    dev->preferred_mode_idx = -1;
 }

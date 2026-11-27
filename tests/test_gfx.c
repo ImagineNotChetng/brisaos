@@ -145,12 +145,66 @@ static void test_swapchain_and_flip_events(void) {
     assert(drm_parse_flip_events((const uint8_t *)&bad, sizeof(bad), 0, &out) == -1);
 }
 
+static void test_mode_handling_and_hotplug(void) {
+    assert(strcmp(drm_connector_type_name(DRM_MODE_CONNECTOR_VIRTUAL), "Virtual") == 0);
+    assert(strcmp(drm_connector_type_name(DRM_MODE_CONNECTOR_HDMIA), "HDMI-A") == 0);
+    assert(strcmp(drm_connector_type_name(DRM_MODE_CONNECTOR_DisplayPort), "DP") == 0);
+    assert(strcmp(drm_connector_type_name(999), "Unknown") == 0);
+
+    /* Mode spec parsing: WxH and WxH@HZ. */
+    uint32_t w = 0, h = 0, hz = 0;
+    assert(drm_parse_mode_spec("1280x800", &w, &h, &hz) == 0 && w == 1280 && h == 800 && hz == 0);
+    assert(drm_parse_mode_spec("1920X1080@60", &w, &h, &hz) == 0 && w == 1920 && h == 1080 &&
+           hz == 60);
+    assert(drm_parse_mode_spec("0x600", &w, &h, &hz) < 0);
+    assert(drm_parse_mode_spec("800x600@0", &w, &h, &hz) < 0);
+    assert(drm_parse_mode_spec("800x600@", &w, &h, &hz) < 0);
+    assert(drm_parse_mode_spec("800x600@60hz", &w, &h, &hz) < 0);
+    assert(drm_parse_mode_spec("bad", &w, &h, &hz) < 0);
+
+    /* Refresh rate calculation fallback when vrefresh == 0. */
+    struct drm_mode_modeinfo m[3];
+    memset(m, 0, sizeof(m));
+    m[0].hdisplay = 1024;
+    m[0].vdisplay = 768;
+    m[0].clock = 65000; /* 65 MHz / (1344 * 806) ~= 60 Hz */
+    m[0].htotal = 1344;
+    m[0].vtotal = 806;
+    assert(drm_mode_refresh_hz(&m[0]) == 60);
+
+    m[1].hdisplay = 1024;
+    m[1].vdisplay = 768;
+    m[1].vrefresh = 75;
+
+    m[2].hdisplay = 1280;
+    m[2].vdisplay = 800;
+    m[2].vrefresh = 60;
+    m[2].type = DRM_MODE_TYPE_PREFERRED;
+
+    assert(drm_find_mode(m, 3, 1024, 768, 60) == 0);
+    assert(drm_find_mode(m, 3, 1024, 768, 75) == 1);
+    assert(drm_find_mode(m, 3, 1024, 768, 0) == 1); /* highest refresh when hz == 0 */
+    assert(drm_find_mode(m, 3, 1280, 800, 0) == 2);
+    assert(drm_find_mode(m, 3, 640, 480, 0) == -1);
+    assert(drm_modes_equal(&m[0], &m[0]) == 1);
+    assert(drm_modes_equal(&m[0], &m[1]) == 0);
+
+    /* DRM hotplug uevent parsing. */
+    const char hp_ev[] = "change@/devices/pci0000:00/drm/card0\0SUBSYSTEM=drm\0HOTPLUG=1\0";
+    const char non_hp[] = "change@/devices/pci0000:00/drm/card0\0SUBSYSTEM=drm\0HOTPLUG=0\0";
+    const char other_sub[] = "change@/devices/usb\0SUBSYSTEM=usb\0HOTPLUG=1\0";
+    assert(drm_is_hotplug_uevent(hp_ev, sizeof(hp_ev)) == 1);
+    assert(drm_is_hotplug_uevent(non_hp, sizeof(non_hp)) == 0);
+    assert(drm_is_hotplug_uevent(other_sub, sizeof(other_sub)) == 0);
+}
+
 int main(void) {
     test_parse_color();
     test_select_preferred_mode();
     test_select_crtc_from_mask();
     test_fb_fill_solid();
     test_swapchain_and_flip_events();
+    test_mode_handling_and_hotplug();
     printf("[OK] all gfx DRM unit tests passed\n");
     return 0;
 }

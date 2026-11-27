@@ -197,6 +197,108 @@ check_command "echo \$?" "0"
 # Non-holding flip run exits on its own with status 0.
 check_command "drmtest -f 5 && echo flips_ok" "flips_ok"
 
+# Mode handling (7.3): list modes, reject unsupported mode, explicit mode selection, and live resize.
+check_command "drmtest -l" "Virtual-1"
+check_command "drmtest -l" "(preferred)"
+check_command "drmtest -l" "1024x768@"
+check_command "drmtest -m 9999x9999 || echo bad_mode_rejected" "not supported"
+
+# Explicit mode selection: 800x600 solid #cc3311 verified by screendump dimensions and pixels.
+printf 'drmtest -m 800x600 -c cc3311 -t 0\n' >&"$QIN"
+wait_for "mode=800x600@" "$STEP_TIMEOUT"
+sleep 0.3
+
+screendump "$DUMP"
+
+python3 - "$DUMP" 800 600 0xcc 0x33 0x11 <<'EOF' || fail "explicit 800x600 mode verification failed"
+import sys
+
+path = sys.argv[1]
+exp_w, exp_h = int(sys.argv[2]), int(sys.argv[3])
+exp = (int(sys.argv[4], 0), int(sys.argv[5], 0), int(sys.argv[6], 0))
+
+with open(path, "rb") as f:
+    data = f.read()
+
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1
+
+w, h = int(tokens[1]), int(tokens[2])
+if (w, h) != (exp_w, exp_h):
+    raise SystemExit(f"expected {exp_w}x{exp_h}, got {w}x{h}")
+pixels = data[idx:]
+for x, y in ((0, 0), (w // 2, h // 2), (w - 1, h - 1)):
+    off = (y * w + x) * 3
+    got = (pixels[off], pixels[off + 1], pixels[off + 2])
+    if got != exp:
+        raise SystemExit(f"pixel ({x},{y}) expected {exp}, got {got}")
+
+print(f"[PASS] explicit mode verified {w}x{h} solid color #{exp[0]:02x}{exp[1]:02x}{exp[2]:02x}")
+EOF
+
+printf '\003' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo \$?" "0"
+
+# Dynamic resolution switch: start in native 1280x800, resize live to 1024x768, flip, verify screendump.
+printf 'drmtest -f 4 -r 1024x768 -c 33aa55 -t 0\n' >&"$QIN"
+wait_for "resized mode from 1280x800 to 1024x768@" "$STEP_TIMEOUT"
+wait_for "completed 8 vblank-synced page flips (1024x768@" "$STEP_TIMEOUT"
+sleep 0.3
+
+screendump "$DUMP"
+
+python3 - "$DUMP" <<'EOF' || fail "dynamic resize screendump verification failed"
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1
+
+w, h = int(tokens[1]), int(tokens[2])
+if (w, h) != (1024, 768):
+    raise SystemExit(f"expected resized 1024x768, got {w}x{h}")
+pixels = data[idx:]
+def px(x, y):
+    off = (y * w + x) * 3
+    return (pixels[off], pixels[off + 1], pixels[off + 2])
+
+if px(10, h // 2) != (0x33, 0xaa, 0x55):
+    raise SystemExit(f"expected bg (0x33,0xaa,0x55), got {px(10, h // 2)}")
+if px(w - 10, h // 2) != (0xff, 0xff, 0xff):
+    raise SystemExit(f"expected bar (0xff,0xff,0xff), got {px(w - 10, h // 2)}")
+
+print("[PASS] dynamic resolution resize verified (1280x800 -> 1024x768, bg=#33aa55, bar=#ffffff)")
+EOF
+
+printf '\003' >&"$QIN"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+check_command "echo \$?" "0"
+
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
 echo "DRM test passed."
