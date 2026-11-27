@@ -81,9 +81,23 @@ Per [ADR 0009](decisions/0009-font-rendering.md), WinLinux uses **FreeType (`2.1
 
 ---
 
+## Image Loading (PNG, JPEG, SVG) (7.7)
+
+Per [ADR 0010](decisions/0010-image-libraries.md), WinLinux decodes raster and vector images using pinned, SHA-256-verified pure-C libraries compiled statically with `musl-gcc` by [`scripts/build-image-libs.sh`](../scripts/build-image-libs.sh) into `build/imagelibs/` (zero extra host build tools such as `cmake` or `meson`):
+
+- **PNG (`zlib 1.4` + `libpng 1.6.59`):** handles RGB, RGBA, grayscale, palette + `tRNS`, 16-bit (stripped to 8-bit), and interlaced PNGs with `setjmp` error handling and strict dimension/pixel-count caps (`16384` max side, `64M` max pixels).
+- **JPEG (IJG `libjpeg 9f`):** decodes baseline, progressive, RGB, and grayscale JPEGs via `jpeg_mem_src` with a custom `setjmp` error manager so malformed inputs fail cleanly instead of exiting.
+- **SVG (`plutovg 1.3.3` + `plutosvg 0.0.8`):** rasterizes SVG icons (paths, rounded shapes, strokes, opacity, linear/radial gradients, transforms, `viewBox`) at intrinsic, aspect-preserving, or explicit target pixel dimensions, un-premultiplying `plutovg`'s premultiplied ARGB32 surface back to straight-alpha `ARGB8888`.
+- **Measured footprint:** the full static `test_image` binary (linking `libplutosvg`, `libplutovg`, `libpng`, `libz`, `libjpeg`, and `gfx::Canvas` with `-Wl,--gc-sections`) is ~694 KiB stripped (~755 KiB unstripped).
+
+[`src/gfx/image.hpp`](../src/gfx/image.hpp) and [`src/gfx/image.cpp`](../src/gfx/image.cpp) provide `gfx::Image` (move-only straight-alpha `ARGB8888` pixel buffer), `gfx::detect_image_format()` (magic-byte/XML detection for `load_memory`/`load_file`), `gfx::blit_image()`, and `gfx::blit_image_scaled()` (premultiplied-space bilinear filtering with active clip enforcement).
+
+---
+
 ## Testing
 
 - **Host DRM unit tests (`make unit-test`):** [`tests/test_gfx.c`](../tests/test_gfx.c) verifies hex color parsing, connector type naming, refresh rate calculation, `WxH[@HZ]` parsing, preferred/matching mode selection, CRTC bitmask matching, stride-aware framebuffer fills and clipped rectangles, swapchain front/back alternation, `DRM_EVENT_FLIP_COMPLETE` stream parsing, and DRM hotplug uevent detection.
 - **Host 2D canvas reference tests (`make unit-test`):** [`tests/test_canvas.cpp`](../tests/test_canvas.cpp) verifies analytical invariants (Porter-Duff values, stride padding preservation, 4-way rounded-corner symmetry, non-overlapping translucent strokes, strict clip boundaries, extreme line coordinates) and compares four 64×64 rendered scenes pixel-for-pixel against plain-text PPM (`P3`) reference images under [`tests/ref/`](../tests/ref/) (`rect_blend.ppm`, `rounded_rect.ppm`, `lines.ppm`, `clipping.ppm`).
 - **Host text rendering tests (`make unit-test`):** [`tests/test_text.cpp`](../tests/test_text.cpp) verifies UTF-8 decoding edge cases, loading of Inter Regular/SemiBold and Cascadia Mono, monospace uniformity, smooth 8-bit antialiasing, real OpenType `GPOS` kerning (`AV`, `To`), explicit newlines, word wrapping, left/center/right alignment, clip enforcement, and pixel-for-pixel comparison against [`tests/ref/text_layout.ppm`](../tests/ref/text_layout.ppm).
+- **Host image loading tests (`make unit-test`):** [`tests/test_image.cpp`](../tests/test_image.cpp) verifies PNG (interlaced RGBA, palette+`tRNS`, grayscale file), JPEG (baseline RGB, progressive grayscale), SVG (intrinsic size, scaled, aspect-preserving), corrupt/truncated input rejection, alpha blitting, bilinear scaling, clipping, and pixel-for-pixel comparison against [`tests/ref/image_blit.ppm`](../tests/ref/image_blit.ppm).
 - **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0` and `/usr/share/fonts`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), and live resolution switching (`1280x800` → `1024x768`), verifying dimensions and pixels via QEMU `screendump` at each step.

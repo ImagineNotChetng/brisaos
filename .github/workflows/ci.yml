@@ -36,6 +36,14 @@ jobs:
             build/fonts
           key: text-deps-v1-${{ hashFiles('scripts/build-text-deps.sh') }}
 
+      - name: Restore image libraries cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-imagelibs
+            build/imagelibs
+          key: image-libs-v1-${{ hashFiles('scripts/build-image-libs.sh') }}
+
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis
         run: make check
