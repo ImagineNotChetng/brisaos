@@ -80,7 +80,9 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 
 | Utility | Source | Supported Flags / Behavior |
 | :--- | :--- | :--- |
-| `drmtest` | [`drmtest.c`](../src/gfx/drmtest.c) | `drmtest [-d DEV] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] [-t SECONDS]`: direct DRM/KMS mode listing, resolution switching, solid-fill and vblank-synced page-flip utility (see [`docs/12`](12-graphics.md)) |
+| `drmtest` | [`drmtest.c`](../src/gfx/drmtest.c) | `drmtest [-d DEV] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] [-P sw\|hw\|auto] [-t SECONDS]`: direct DRM/KMS mode listing, resolution switching, solid-fill, cursor plane, and vblank-synced page-flip utility (see [`docs/12`](12-graphics.md)) |
+| `inputtest` | [`inputtest.c`](../src/gfx/inputtest.c) | `inputtest [-k KEYMAP] [-n MAX_EVENTS] [-t TIMEOUT_MS]`: polls `/dev/input/event*` and prints normalized keyboard and pointer events (see [`docs/12`](12-graphics.md)) |
+| `gfxdemo` | [`gfxdemo.cpp`](../src/gfx/gfxdemo.cpp) | `gfxdemo [-d DEV] [-m WxH[@HZ]] [-P auto\|sw\|hw] [-k KEYMAP] [-x X] [-y Y] [-t SECONDS] [-v]`: interactive vblank-synced graphics demo following the pointer (see [`docs/12`](12-graphics.md)) |
 
 ---
 

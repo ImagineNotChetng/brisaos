@@ -34,7 +34,7 @@ WinLinux 1.0 is released when all of the following are true:
 | `v0.5` | 4. Persistent storage & root filesystem | Boots from a disk with a real ext4 root ✅ |
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles ✅ |
 | `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM ✅ |
-| `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS |
+| `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS ✅ |
 | `v0.9` | 8. Compositor & window system | Multiple client windows composited and usable |
 | `v0.10` | 9. UI toolkit | C++ widget toolkit with the Windows 11 look |
 | `v0.11` | 10. Desktop shell | Taskbar, Start menu, notifications, login |
@@ -204,7 +204,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **7.11** Demo program: a window-like rectangle with text that follows the mouse at the display's refresh rate.
   *Done when:* it runs smoothly in QEMU and a screenshot test is captured headless (QEMU `screendump`).
 - [x] **7.12** Screenshot-based test harness: capture the screen in CI and compare to reference images with a tolerance.
-- [ ] **7.13** Document graphics in `docs/12-graphics.md`.
+- [x] **7.13** Document graphics in `docs/12-graphics.md`.
 
 ---
 

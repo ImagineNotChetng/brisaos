@@ -1,6 +1,23 @@
 # Graphics Foundation
 
-This document covers WinLinux's direct kernel graphics stack (roadmap Phase 7): talking directly to Linux DRM/KMS without X11 or external display libraries, and building the C++ 2D rendering primitives used by later phases.
+This document covers WinLinux's direct kernel graphics stack (roadmap Phase 7, milestone `v0.8`): talking directly to Linux DRM/KMS and `evdev` without X11 or external display servers, rendering 2D primitives, shaped UTF-8 text, and raster/vector images in C++, managing software and hardware cursors, and verifying visual output via headless QEMU screenshot tests.
+
+---
+
+## Overview
+
+| Component | Installed as / Output | Source | Purpose |
+| :--- | :--- | :--- | :--- |
+| DRM/KMS backend | linked into `drmtest`, `gfxdemo` | [`src/gfx/drm.h`](../src/gfx/drm.h), [`drm.c`](../src/gfx/drm.c) | Connector/CRTC/mode discovery, dumb buffers, vblank page flips, hotplug resize, HW cursor plane |
+| 2D canvas | linked into `gfxdemo` | [`src/gfx/canvas.hpp`](../src/gfx/canvas.hpp), [`canvas.cpp`](../src/gfx/canvas.cpp) | `ARGB8888`/`XRGB8888` Porter-Duff alpha blending, clipping, rects, rounded rects, lines |
+| Text & fonts | linked into `gfxdemo`; `/usr/share/fonts/*` | [`src/gfx/text.hpp`](../src/gfx/text.hpp), [`text.cpp`](../src/gfx/text.cpp) | UTF-8 decoding, HarfBuzz shaping (`GPOS` kerning), FreeType antialiasing, glyph cache, wrapping |
+| Image loader | unit-tested (`test_image`) | [`src/gfx/image.hpp`](../src/gfx/image.hpp), [`image.cpp`](../src/gfx/image.cpp) | PNG, JPEG, and SVG decoding into `ARGB8888` plus alpha/bilinear scaled blitting |
+| Evdev input & keymaps | linked into `inputtest`, `gfxdemo` | [`src/gfx/input.h`](../src/gfx/input.h), [`input.c`](../src/gfx/input.c), [`keymap.h`](../src/gfx/keymap.h), [`keymap.c`](../src/gfx/keymap.c) | Non-blocking `/dev/input/event*` polling, hotplug, touchpad/tablet/mouse normalization, `.map` + dead keys |
+| Mouse cursor | linked into `gfxdemo` | [`src/gfx/cursor.hpp`](../src/gfx/cursor.hpp), [`cursor.cpp`](../src/gfx/cursor.cpp) | Procedural `Arrow`/`IBeam`/`Crosshair` sprites with HW cursor plane and SW fallback |
+| DRM/KMS CLI test | `/bin/drmtest` | [`src/gfx/drmtest.c`](../src/gfx/drmtest.c) | Mode listing, solid fills, tear-test flips, live resolution switching, cursor plane tests |
+| Input CLI test | `/bin/inputtest` | [`src/gfx/inputtest.c`](../src/gfx/inputtest.c) | Prints normalized keyboard and pointer events from active `evdev` devices |
+| Interactive demo | `/bin/gfxdemo` | [`src/gfx/gfxdemo.cpp`](../src/gfx/gfxdemo.cpp), [`demo_scene.hpp`](../src/gfx/demo_scene.hpp), [`demo_scene.cpp`](../src/gfx/demo_scene.cpp) | Vblank-synced window card following the mouse with live font, cursor, and click feedback |
+| Screenshot harness | CI / `make screenshot-test` | [`scripts/screenshot-compare.py`](../scripts/screenshot-compare.py), [`screenshot-harness.sh`](../scripts/screenshot-harness.sh) | Captures headless QEMU `screendump`s and compares them against PNG references in [`tests/screenshots/`](../tests/screenshots/) |
 
 ---
 
@@ -39,7 +56,7 @@ WinLinux talks directly to `/dev/dri/card0` through the kernel's DRM UAPI header
 [`src/gfx/drmtest.c`](../src/gfx/drmtest.c) is installed as `/bin/drmtest`:
 
 ```bash
-drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] [-t SECONDS]
+drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRAMES] [-P sw|hw|auto] [-t SECONDS]
 ```
 
 - `-l`: prints the connected output (`Virtual-1`, physical size in mm) and every supported mode with `(preferred)` / `(current)` markers.
@@ -47,6 +64,7 @@ drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRA
 - `-r WxH[@HZ]`: runs `FRAMES` flips in the starting mode, dynamically resizes the swapchain to `WxH[@HZ]` via `drm_swapchain_resize()`, and performs `FRAMES` more flips at the new resolution.
 - `-c RRGGBB`: fills the screen (or tear-test background) with `XRGB8888` color (default `1e64c8`).
 - `-f FRAMES`: runs `FRAMES` double-buffered, vblank-synced page flips with a white vertical bar sweeping smoothly left-to-right across the screen (classic tear test).
+- `-P sw|hw|auto`: exercises software cursor compositing (`sw`), the DRM hardware cursor plane (`hw`), or automatic hardware-with-software fallback (`auto`) in single-buffer mode.
 - `-t SECONDS`: holds the final frame for `SECONDS` (`0` waits until `SIGINT`/`SIGTERM`; defaults to `3` in single-buffer mode and immediate exit after `-f FRAMES`), reacting to DRM hotplug resize events while holding a swapchain, then cleanly restores the text console.
 
 ---
@@ -123,6 +141,14 @@ WinLinux supports both a composited **software mouse cursor** and a zero-redraw 
 
 ---
 
+## GPU Acceleration Strategy (7.10)
+
+Per [ADR 0012](decisions/0012-gpu-acceleration.md), Phase 7 stays **software-only** (`gfx::Canvas` + DRM dumb buffers + DRM hardware cursor plane) so all binaries remain statically linked against `musl`, no extra host build tools (`meson`/`ninja`/LLVM) are required yet, and headless QEMU `screendump` tests remain deterministic on GPU-free CI runners.
+
+GPU-accelerated composition (**Mesa EGL + OpenGL ES 2/3 on GBM** with gallium drivers `virgl`, `iris`, and `radeonsi`) is scheduled as task 8.14 in Phase 8 behind the compositor's output/present/damage interface, keeping `gfx::Canvas` as the universal fallback when no GPU driver is available.
+
+---
+
 ## Interactive Graphics Demo (`/bin/gfxdemo`) (7.11)
 
 [`src/gfx/demo_scene.hpp`](../src/gfx/demo_scene.hpp), [`src/gfx/demo_scene.cpp`](../src/gfx/demo_scene.cpp), and [`src/gfx/gfxdemo.cpp`](../src/gfx/gfxdemo.cpp) combine the entire Phase 7 graphics stack into an interactive program installed as `/bin/gfxdemo`:
@@ -161,3 +187,13 @@ To catch visual regressions in CI without requiring a display or third-party ima
 - **Headless QEMU DRM test ([`scripts/test-drm.sh`](../scripts/test-drm.sh)):** boots QEMU with `-display none -vga virtio`, checks `/dev/dri/card0` and `/usr/share/fonts`, tests single-buffer solid fill (`#1188ee`), double-buffered vblank-synced page flips (`drmtest -f 8 -c 224488 -t 0`), mode listing (`drmtest -l`), unsupported mode rejection (`drmtest -m 9999x9999`), explicit mode selection (`800x600`), live resolution switching (`1280x800` → `1024x768`), software cursor rendering (`drmtest -P sw`), and DRM hardware cursor plane activation/movement (`drmtest -P hw` / `-P auto`), verifying dimensions and pixels via QEMU `screendump` at each step.
 - **Headless QEMU graphics demo test ([`scripts/test-gfxdemo.sh`](../scripts/test-gfxdemo.sh)):** boots QEMU with `-display none -vga virtio`, launches `gfxdemo -m 800x600 -P sw -x 400 -y 300 -v -t 0`, captures a `screendump` of the initial frame, injects PS/2 mouse motion (`mouse_move 110 -70`) and left click (`mouse_button 1`), captures a second `screendump` after the vblank flip, verifies the window, text, accent border, and cursor moved cleanly, exits via `sendkey esc`, and confirms `-P auto` activates the hardware cursor plane.
 - **Headless QEMU screenshot suite ([`scripts/test-screenshots.sh`](../scripts/test-screenshots.sh)):** boots QEMU once with `-display none -vga virtio` and verifies full-frame `screendump` captures (`drm_solid_800x600`, `gfxdemo_initial`, `gfxdemo_moved_clicked`) against committed lossless PNG references under [`tests/screenshots/`](../tests/screenshots/) using configurable channel and pixel-ratio tolerances.
+
+---
+
+## Known Limitations and Future Work
+
+- **Software rendering only:** Phase 7 renders all frames on the CPU into DRM dumb buffers (aside from the hardware cursor plane); GPU composition via Mesa EGL/GLES2 on GBM arrives in Phase 8 (`8.14`) per [ADR 0012](decisions/0012-gpu-acceleration.md).
+- **Single display output:** `drm_open()` selects the first connected connector; multi-monitor arrangement and per-display HiDPI scale factors are deferred to Phase 8 (`8.7`–`8.8`).
+- **Fixed font paths:** `gfx::Font` loads `/usr/share/fonts/` paths directly without `fontconfig`; script-fallback fonts (e.g. Noto) and `fontconfig` integration will be evaluated when third-party Wayland clients arrive.
+- **Console keymap reuse:** `src/gfx/keymap.c` reads `/usr/share/keymaps/*.map` (`us`, `es`, `latam`); adopting `libxkbcommon` is deferred to Phase 8 if Wayland `wl_keyboard.keymap` support is chosen (`8.1`).
+- **Image decoders not yet in initramfs binaries:** `build/imagelibs/` (`libpng`, `libjpeg`, `plutosvg`, `plutovg`, `zlib`) is compiled and verified in `make check` and `make unit-test` (`test_image`), ready to be linked into the compositor, desktop shell wallpaper/icons, and Image Viewer in Phases 8–11.
