@@ -104,3 +104,13 @@ jobs:
           name: boot-test-log
           path: build/boot-test.log
           if-no-files-found: ignore
+
+      - name: Upload screenshot test artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshot-test-artifacts
+          path: |
+            build/test-screenshots.log
+            build/screenshots/
+          if-no-files-found: ignore

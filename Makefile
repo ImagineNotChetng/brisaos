@@ -15,7 +15,7 @@ IMAGE_INC    := -isystem $(BUILD_DIR)/imagelibs/include
 IMAGE_LIBS   := $(BUILD_DIR)/imagelibs/lib/libplutosvg.a $(BUILD_DIR)/imagelibs/lib/libplutovg.a $(BUILD_DIR)/imagelibs/lib/libpng.a $(BUILD_DIR)/imagelibs/lib/libz.a $(BUILD_DIR)/imagelibs/lib/libjpeg.a
 SOURCES      := $(C_SOURCES) $(CXX_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
-.PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test test check clean
+.PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test screenshot-test update-screenshots test check clean
 
 all: $(INITRAMFS)
 
@@ -81,6 +81,15 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_cursor
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) -Isrc/gfx tests/test_gfxdemo.cpp src/gfx/demo_scene.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/drm_cursor_test.o $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_gfxdemo
 	./$(BUILD_DIR)/test_gfxdemo
+	python3 tests/test_screenshot_harness.py
+
+# Headless QEMU screenshot regression tests against tests/screenshots/*.png.
+screenshot-test: $(INITRAMFS)
+	bash scripts/test-screenshots.sh
+
+# Captures and updates committed reference PNGs under tests/screenshots/.
+update-screenshots: $(INITRAMFS)
+	UPDATE_SCREENSHOT_REFS=1 bash scripts/test-screenshots.sh
 
 # Runs host unit tests, headless boot test and QEMU integration tests.
 test: unit-test $(DISK_IMG)
@@ -102,6 +111,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-drm.sh
 	bash scripts/test-gfx-input.sh
 	bash scripts/test-gfxdemo.sh
+	bash scripts/test-screenshots.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
@@ -115,4 +125,4 @@ check:
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
 	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/gfxdemo $(BUILD_DIR)/drm_cursor_test.o $(BUILD_DIR)/gfx_*.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
-	rm -rf rootfs $(BUILD_DIR)/uapi
+	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots
