@@ -27,3 +27,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0010](0010-image-libraries.md) | Image loading libraries (`zlib`, `libpng`, `libjpeg`, `plutosvg`/`plutovg`) | Accepted |
 | [0011](0011-keyboard-layout-mapping.md) | Keyboard layout mapping for evdev (own engine reusing `/usr/share/keymaps/*.map`) | Accepted |
 | [0012](0012-gpu-acceleration.md) | GPU acceleration (software now; Mesa EGL + GLES backend in 8.14, software fallback) | Accepted |
+| [0013](0013-client-protocol.md) | Compositor client protocol (Wayland on `libwayland-server`, own compositor) | Proposed |
