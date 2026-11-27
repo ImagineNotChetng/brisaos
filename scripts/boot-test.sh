@@ -11,11 +11,37 @@ BOOT_TIMEOUT=180   # seconds; generous because software emulation (no KVM) is sl
 STEP_TIMEOUT=30    # seconds for each command after boot
 
 : > "$LOG"
+HTTP_DIR="$(mktemp -d)"
+printf 'winlinux_http_ok\n' > "$HTTP_DIR/hello.txt"
+HTTP_PORT_FILE="$HTTP_DIR/port"
+python3 - "$HTTP_DIR" "$HTTP_PORT_FILE" <<'EOF' &
+import http.server, socketserver, sys, os
+os.chdir(sys.argv[1])
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+with socketserver.TCPServer(("127.0.0.1", 0), QuietHandler) as httpd:
+    with open(sys.argv[2], "w") as f:
+        f.write(str(httpd.server_address[1]))
+    httpd.serve_forever()
+EOF
+HTTP_PID=$!
+for _ in $(seq 50); do
+    [ -s "$HTTP_PORT_FILE" ] && break
+    sleep 0.1
+done
+HTTP_PORT="$(cat "$HTTP_PORT_FILE")"
+
 coproc QEMU { exec bash "$PROJECT_ROOT/scripts/run-qemu.sh" serial 2>&1; }
 VM_PID=$QEMU_PID
 # Keep our own copies: bash unsets the coproc variables and descriptors when it exits.
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
-trap 'kill "$VM_PID" 2>/dev/null' EXIT
+cleanup() {
+    [ -n "${VM_PID:-}" ] && kill "$VM_PID" 2>/dev/null || true
+    [ -n "${HTTP_PID:-}" ] && kill "$HTTP_PID" 2>/dev/null || true
+    rm -rf "$HTTP_DIR"
+}
+trap cleanup EXIT
 
 BUF=""
 
@@ -192,6 +218,9 @@ check_command "ip route show" "default via 10.0.2.2 dev eth0"
 check_command "cat /etc/resolv.conf" "nameserver 10.0.2.3"
 check_command "nslookup localhost" "127.0.0.1"
 check_command "nslookup 10.0.2.2" "10.0.2.2"
+check_command "ping -c 1 127.0.0.1" "1 packets received"
+check_command "ping -c 1 10.0.2.2" "1 packets received"
+check_command "fetch -o /tmp/hello.txt http://10.0.2.2:$HTTP_PORT/hello.txt && cat /tmp/hello.txt" "winlinux_http_ok"
 check_command "ip addr add 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.99/24"
 check_command "ip addr del 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.15/24"
 check_command "lsinput" "AT Translated Set 2 keyboard"

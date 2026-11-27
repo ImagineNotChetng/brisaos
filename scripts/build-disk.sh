@@ -21,11 +21,11 @@ ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup
+    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/fetch" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -57,7 +57,7 @@ ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
 
-for util in "${UTILS[@]}"; do
+for util in "${UTILS[@]}" fetch; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
     chmod 0755 "$ROOTFS_DIR/bin/$util"
 done

@@ -176,7 +176,7 @@ Goal: the system lives on a disk, not only in RAM.
 - [x] **6.2** DHCP client service (own or chosen; record decision).
   *Done when:* the VM gets an address from QEMU's user-mode network.
 - [x] **6.3** DNS: `/etc/resolv.conf` from DHCP; resolution works with the chosen libc.
-- [ ] **6.4** Network tools: `ping`, a simple HTTP fetch tool (`fetch`/`curl`-like).
+- [x] **6.4** Network tools: `ping`, a simple HTTP fetch tool (`fetch`/`curl`-like).
   *Done when:* the boot test downloads a known small file.
 - [ ] **6.5** **[DECISION]** TLS library for HTTPS (needed later for updates).
 - [ ] **6.6** Network manager service: tracks interfaces and state, exposes it to the desktop later (Wi-Fi in Phase 15).

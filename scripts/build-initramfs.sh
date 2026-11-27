@@ -8,7 +8,7 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup
+    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping
 )
 SBIN_UTILS=(modprobe)
 
@@ -35,6 +35,8 @@ musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
 for util in "${UTILS[@]}" "${SBIN_UTILS[@]}"; do
     musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
 done
+musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/net" \
+    "$PROJECT_ROOT/src/utils/fetch.c" "$PROJECT_ROOT/src/net/http.c" -o "$BUILD_DIR/fetch"
 
 echo "[3/4] Preparing minimal root filesystem..."
 rm -rf "$STAGE_DIR"
@@ -56,7 +58,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}"; do
+for util in "${UTILS[@]}" fetch; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done

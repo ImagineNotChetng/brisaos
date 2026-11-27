@@ -71,6 +71,8 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | :--- | :--- | :--- |
 | `ip` | [`ip.c`](../src/utils/ip.c) | `ip link [show\|set]`, `ip addr [show\|add\|del\|flush]`, `ip route [show\|add\|replace\|del]` via `NETLINK_ROUTE` |
 | `nslookup` | [`nslookup.c`](../src/utils/nslookup.c) | `nslookup HOST`: resolves hostnames via `musl`'s `getaddrinfo()` (`/etc/hosts` and `/etc/resolv.conf`) |
+| `ping` | [`ping.c`](../src/utils/ping.c) | `ping [-c COUNT] [-W TIMEOUT] HOST`: sends ICMP Echo Requests via `SOCK_RAW` and reports RTT |
+| `fetch` | [`fetch.c`](../src/utils/fetch.c) | `fetch [-o FILE] URL`: minimal HTTP/1.1 client with redirects and chunked transfer decoding |
 
 ---
 

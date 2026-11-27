@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "dhcp.h"
+#include "http.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -134,11 +135,54 @@ static void test_write_resolv_conf(void) {
     unlink(path);
 }
 
+static void test_http_url_and_headers(void) {
+    struct http_url u;
+    assert(http_parse_url("http://10.0.2.2:8080/hello.txt", &u) == 0);
+    assert(u.is_https == 0);
+    assert(strcmp(u.host, "10.0.2.2") == 0);
+    assert(strcmp(u.port, "8080") == 0);
+    assert(strcmp(u.path, "/hello.txt") == 0);
+
+    assert(http_parse_url("https://example.org", &u) == 0);
+    assert(u.is_https == 1);
+    assert(strcmp(u.host, "example.org") == 0);
+    assert(strcmp(u.port, "443") == 0);
+    assert(strcmp(u.path, "/") == 0);
+
+    assert(http_parse_url("ftp://example.org/a", &u) < 0);
+    assert(http_parse_url("http:///bad", &u) < 0);
+
+    const char *hdr =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Length: 17\r\n"
+        "Content-Type: text/plain\r\n"
+        "\r\n";
+    struct http_response_meta meta;
+    assert(http_parse_headers(hdr, strlen(hdr), &meta) == 0);
+    assert(meta.status_code == 200);
+    assert(meta.content_length == 17);
+    assert(meta.chunked == 0);
+
+    const char *redir =
+        "HTTP/1.1 302 Found\r\n"
+        "Location: /v2/file.txt\r\n"
+        "Transfer-Encoding: chunked\r\n"
+        "\r\n";
+    assert(http_parse_headers(redir, strlen(redir), &meta) == 0);
+    assert(meta.status_code == 302);
+    assert(meta.chunked == 1);
+    assert(http_parse_url("https://example.org", &u) == 0);
+    char next_url[256];
+    assert(http_resolve_redirect(&u, meta.location, next_url, sizeof(next_url)) == 0);
+    assert(strcmp(next_url, "https://example.org/v2/file.txt") == 0);
+}
+
 int main(void) {
     RUN_TEST(test_mask_to_prefix);
     RUN_TEST(test_discover_and_request_packets);
     RUN_TEST(test_parse_reply_and_udp_wrap);
     RUN_TEST(test_write_resolv_conf);
+    RUN_TEST(test_http_url_and_headers);
 
     printf("All %d net unit tests passed.\n", tests_run);
     return 0;
