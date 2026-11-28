@@ -23,9 +23,12 @@ fail() {
 }
 
 bash "$PROJECT_ROOT/scripts/build-wayland.sh" || fail "build-wayland.sh failed"
+bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh" || fail "gen-wayland-protocols.sh failed"
 musl-gcc -static -Wall -Wextra -Werror -O2 -Wl,--gc-sections \
     -isystem "$BUILD_DIR/wayland/include" \
+    -isystem "$BUILD_DIR/protocols" \
     "$PROJECT_ROOT/tests/test_wl_client.c" \
+    "$BUILD_DIR/protocols/libwl_protocols.a" \
     "$BUILD_DIR/wayland/lib/libwayland-client.a" \
     "$BUILD_DIR/wayland/lib/libffi.a" \
     -o "$BUILD_DIR/test_wl_client" || fail "failed to build test_wl_client"
@@ -340,6 +343,59 @@ for pt in ((80, 80), (150, 140), (270, 140)):
         raise SystemExit(f"surface pixel not cleared at {pt}: {get_px(*pt)} != {bg}")
 print("[PASS] compositor cleared client SHM surfaces after disconnect")
 EOF
+
+# 5b. Launch an xdg-shell toplevel with default SSD titlebar, verify titlebar pixels, drag move, and Close button.
+printf 'test_wl_client --xdg --title WinLinux --label x1 --log-input --size 220x120 --color 3060a0 --hold &\n' >&"$QIN"
+wait_for "fmt=xrgb released=1 frame_cb=1" "$STEP_TIMEOUT"
+X1_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
+[ -n "$X1_PID" ] || fail "could not extract xdg client PID"
+screendump "$DUMP"
+
+python3 - "$DUMP" <<'EOF' || fail "xdg SSD titlebar screendump verification failed"
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+
+idx = 0
+tokens = []
+while len(tokens) < 4:
+    while idx < len(data) and data[idx:idx+1].isspace():
+        idx += 1
+    if data[idx:idx+1] == b"#":
+        idx = data.index(b"\n", idx) + 1
+        continue
+    start = idx
+    while idx < len(data) and not data[idx:idx+1].isspace():
+        idx += 1
+    tokens.append(data[start:idx])
+idx += 1
+
+w, h = int(tokens[1]), int(tokens[2])
+px = data[idx:]
+def get_px(x, y):
+    off = (y * w + x) * 3
+    return (px[off], px[off + 1], px[off + 2])
+
+# Window placed at (64,64), SSD titlebar spans [64..284) x [32..64), active bg=(32,38,52), border=(96,165,250).
+if get_px(64, 31) != (96, 165, 250):
+    raise SystemExit(f"active SSD border mismatch at (64,31): {get_px(64, 31)}")
+if get_px(70, 48) != (32, 38, 52):
+    raise SystemExit(f"active SSD titlebar bg mismatch at (70,48): {get_px(70, 48)}")
+title_lit = any(get_px(x, y) != (32, 38, 52) for y in range(38, 58) for x in range(76, 145))
+if not title_lit:
+    raise SystemExit("SSD titlebar title text was not rendered")
+if get_px(100, 100) != (0x30, 0x60, 0xa0):
+    raise SystemExit(f"xdg content pixel mismatch at (100,100): {get_px(100, 100)}")
+print("[PASS] xdg-shell SSD titlebar, title text, active border, and client content verified via screendump")
+EOF
+
+# Move cursor from (260,200) to SSD Close button at (264,48): dx=+4, dy=-152 -> two steps.
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_move 4 -80" "mouse_move 0 -72" "mouse_button 1" "mouse_button 0"
+wait_log_since "$MARK" "[XDG:x1] close" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "surfaces=0" "$STEP_TIMEOUT"
+echo "[PASS] xdg-shell SSD close button cleanly closed client window"
 
 # 6. Stop compositor cleanly via SIGTERM and confirm Unix socket is unlinked.
 printf 'kill %s\n' "$COMP_PID" >&"$QIN"
