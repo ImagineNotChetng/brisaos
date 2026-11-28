@@ -90,6 +90,85 @@ bool parse_output_mode_spec(const char *arg, OutputModeSpec *out) {
     return out->mode_str[0] != '\0' || out->has_pos;
 }
 
+bool parse_scale_120(const char *s, uint32_t *out_scale_120) {
+    if (!s || !s[0] || !out_scale_120) {
+        return false;
+    }
+    size_t len = strlen(s);
+    if (s[len - 1] == '%') {
+        if (len < 2 || len > 5) {
+            return false;
+        }
+        char buf[8];
+        memcpy(buf, s, len - 1);
+        buf[len - 1] = '\0';
+        char *end = nullptr;
+        long pct = strtol(buf, &end, 10);
+        if (!end || *end != '\0' || pct < 100 || pct > 400) {
+            return false;
+        }
+        *out_scale_120 = static_cast<uint32_t>((pct * 120 + 50) / 100);
+        return true;
+    }
+
+    char *end = nullptr;
+    long whole = strtol(s, &end, 10);
+    if (!end || end == s || whole < 1 || whole > 4) {
+        return false;
+    }
+    uint32_t frac_100 = 0;
+    if (*end == '.') {
+        const char *fp = end + 1;
+        if (*fp < '0' || *fp > '9') {
+            return false;
+        }
+        int digits = 0;
+        long fval = 0;
+        while (*fp >= '0' && *fp <= '9') {
+            if (digits < 2) {
+                fval = fval * 10 + (*fp - '0');
+            }
+            digits++;
+            fp++;
+        }
+        if (*fp != '\0' || digits > 3) {
+            return false;
+        }
+        if (digits == 1) {
+            fval *= 10;
+        }
+        frac_100 = static_cast<uint32_t>(fval);
+    } else if (*end != '\0') {
+        return false;
+    }
+
+    uint32_t pct = static_cast<uint32_t>(whole) * 100u + frac_100;
+    if (pct < 100u || pct > 400u) {
+        return false;
+    }
+    *out_scale_120 = (pct * 120u + 50u) / 100u;
+    return true;
+}
+
+bool parse_output_scale_spec(const char *arg, OutputModeSpec *out) {
+    if (!arg || !arg[0] || !out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    const char *rest = arg;
+    const char *colon = strchr(arg, ':');
+    if (colon) {
+        size_t nlen = static_cast<size_t>(colon - arg);
+        if (nlen == 0 || nlen >= sizeof(out->name)) {
+            return false;
+        }
+        memcpy(out->name, arg, nlen);
+        out->name[nlen] = '\0';
+        rest = colon + 1;
+    }
+    return parse_scale_120(rest, &out->scale_120);
+}
+
 DrmOutput::DrmOutput()
     : mgr_(nullptr),
       hotplug_fd_(-1),
@@ -289,6 +368,22 @@ void DrmOutput::s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int
                       static_cast<const SoftTexture *>(tex), dst_x, dst_y, clip);
 }
 
+void DrmOutput::s_blit_texture_scaled(void *ctx, SurfaceTexture tex, gfx::Rect src_rect,
+                                      gfx::Rect dst_rect, const gfx::Rect *clip) {
+    auto *self = static_cast<DrmOutput *>(ctx);
+    if (!self->in_frame_) {
+        return;
+    }
+    struct drm_fb *back = drm_swapchain_back(&self->sc_);
+    if (!back || !back->map) {
+        return;
+    }
+    soft_texture_blit_scaled(reinterpret_cast<uint32_t *>(back->map),
+                             static_cast<int32_t>(back->width), static_cast<int32_t>(back->height),
+                             back->pitch, static_cast<const SoftTexture *>(tex), src_rect, dst_rect,
+                             clip);
+}
+
 void DrmOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip) {
     auto *self = static_cast<DrmOutput *>(ctx);
     if (!self->in_frame_) {
@@ -420,6 +515,7 @@ Output DrmOutput::output() {
         &DrmOutput::s_upload_shm,
         &DrmOutput::s_destroy_texture,
         &DrmOutput::s_blit_texture,
+        &DrmOutput::s_blit_texture_scaled,
         &DrmOutput::s_draw_cursor,
         &DrmOutput::s_present,
         &DrmOutput::s_handle_page_flip,
@@ -436,6 +532,9 @@ Output DrmOutput::output() {
 DrmOutputManager::DrmOutputManager() : count_(0), drm_fd_(-1), hotplug_fd_(-1) {
     memset(init_x_, 0, sizeof(init_x_));
     memset(init_y_, 0, sizeof(init_y_));
+    for (size_t i = 0; i < DRM_MAX_OUTPUTS; i++) {
+        init_scale_120_[i] = 120u;
+    }
     memset(hotplug_pending_, 0, sizeof(hotplug_pending_));
 }
 
@@ -465,21 +564,30 @@ bool DrmOutputManager::init(const char *dev_path, const char *default_mode,
         snprintf(cname, sizeof(cname), "%s-%u", drm_connector_type_name(devs[i].connector_type),
                  devs[i].connector_type_id);
 
-        const OutputModeSpec *matched = nullptr;
+        const char *mode_str = nullptr;
+        bool has_pos = false;
+        int32_t spec_x = 0;
+        int32_t spec_y = 0;
+        uint32_t scale_120 = 120u;
         for (size_t s = 0; s < spec_count; s++) {
-            if (specs[s].name[0] != '\0') {
-                if (strcmp(specs[s].name, cname) == 0) {
-                    matched = &specs[s];
-                }
-            } else if (i == 0) {
-                matched = &specs[s];
+            bool matches = (specs[s].name[0] != '\0') ? (strcmp(specs[s].name, cname) == 0)
+                                                      : (i == 0);
+            if (!matches) {
+                continue;
+            }
+            if (specs[s].mode_str[0] != '\0') {
+                mode_str = specs[s].mode_str;
+            }
+            if (specs[s].has_pos) {
+                has_pos = true;
+                spec_x = specs[s].x;
+                spec_y = specs[s].y;
+            }
+            if (specs[s].scale_120 >= 120u) {
+                scale_120 = specs[s].scale_120;
             }
         }
-
-        const char *mode_str = nullptr;
-        if (matched && matched->mode_str[0] != '\0') {
-            mode_str = matched->mode_str;
-        } else if (i == 0 && default_mode && default_mode[0] != '\0') {
+        if (!mode_str && i == 0 && default_mode && default_mode[0] != '\0') {
             mode_str = default_mode;
         }
 
@@ -493,14 +601,21 @@ bool DrmOutputManager::init(const char *dev_path, const char *default_mode,
         }
 
         OutputInfo info = outputs_[created].output().info();
-        if (matched && matched->has_pos) {
-            init_x_[created] = matched->x;
-            init_y_[created] = matched->y;
+        init_scale_120_[created] = scale_120;
+        int32_t log_w =
+            static_cast<int32_t>((static_cast<int64_t>(info.width) * 120 + scale_120 / 2) /
+                                 scale_120);
+        if (log_w < 1) {
+            log_w = 1;
+        }
+        if (has_pos) {
+            init_x_[created] = spec_x;
+            init_y_[created] = spec_y;
         } else {
             init_x_[created] = next_x;
             init_y_[created] = 0;
         }
-        int32_t right_edge = init_x_[created] + info.width;
+        int32_t right_edge = init_x_[created] + log_w;
         if (right_edge > next_x) {
             next_x = right_edge;
         }

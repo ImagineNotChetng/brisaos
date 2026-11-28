@@ -402,7 +402,18 @@ printf 'kill %s\n' "$COMP_PID" >&"$QIN"
 wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
 check_command "ls /run/user/0 | grep wayland-0 || echo socket_removed" "socket_removed"
 
-# 7. Also verify per-output -o mode/position flag and native resolution with auto hardware cursor plane + timer exit.
+# 7. Verify HiDPI 150% fractional scaling (-S 150%) with wp_fractional_scale_v1 + zxdg_output_v1.
+printf 'compositor -m 1280x800 -S 150%% -P sw -t 0 &\n' >&"$QIN"
+wait_for "logical=853x533" "$STEP_TIMEOUT"
+HD_PID="$(grep 'listening on .*scale=150%' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
+[ -n "$HD_PID" ] || fail "could not extract HiDPI compositor PID from log"
+check_command "test_wl_client" "xdg_out=853x533+0+0 mode=1280x800@"
+check_command "test_wl_client" "scale=2 pref_scale=180"
+printf 'kill %s\n' "$HD_PID" >&"$QIN"
+wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+echo "[PASS] HiDPI 150% fractional scaling verified in QEMU (logical=853x533, scale=2, pref_scale=180)"
+
+# 8. Also verify per-output -o mode/position flag and native resolution with auto hardware cursor plane + timer exit.
 check_command "compositor -o Virtual-1:800x600+0+0 -P auto -t 1" "cursor=hw"
 check_command "echo \$?" "0"
 

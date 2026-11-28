@@ -17,6 +17,8 @@ PROTOCOLS=(
     "xdg-shell|$WLP/stable/xdg-shell/xdg-shell.xml"
     "xdg-decoration-unstable-v1|$WLP/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
     "xdg-output-unstable-v1|$WLP/unstable/xdg-output/xdg-output-unstable-v1.xml"
+    "viewporter|$WLP/stable/viewporter/viewporter.xml"
+    "fractional-scale-v1|$WLP/staging/fractional-scale/fractional-scale-v1.xml"
 )
 
 mkdir -p "$PROTO_DIR"

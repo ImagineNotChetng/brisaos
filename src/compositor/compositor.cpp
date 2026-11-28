@@ -2,6 +2,7 @@
 #include "xkb_keymap.hpp"
 
 #include <errno.h>
+#include <fractional-scale-v1-server-protocol.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
@@ -11,6 +12,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <viewporter-server-protocol.h>
 #include <wayland-server-protocol.h>
 
 namespace comp {
@@ -20,6 +22,126 @@ namespace {
 constexpr gfx::Color BACKDROP_COLOR = gfx::Color::rgb(18, 28, 46); /* #121c2e */
 constexpr int32_t DEFAULT_REPEAT_RATE = 25;
 constexpr int32_t DEFAULT_REPEAT_DELAY = 400;
+
+inline int32_t logical_to_phys_coord(int32_t v, uint32_t scale_120) {
+    if (scale_120 <= SCALE_100) {
+        return v;
+    }
+    int64_t n = static_cast<int64_t>(v) * static_cast<int64_t>(scale_120);
+    if (n >= 0) {
+        return static_cast<int32_t>((n + 60) / 120);
+    }
+    return -static_cast<int32_t>((-n + 60) / 120);
+}
+
+inline int32_t phys_to_logical_dim(int32_t phys, uint32_t scale_120) {
+    if (phys <= 0) {
+        return 0;
+    }
+    if (scale_120 <= SCALE_100) {
+        return phys;
+    }
+    int32_t d = static_cast<int32_t>(
+        (static_cast<int64_t>(phys) * 120 + static_cast<int64_t>(scale_120) / 2) / scale_120);
+    return d > 0 ? d : 1;
+}
+
+inline gfx::Rect logical_to_phys_rect(const gfx::Rect &r, uint32_t scale_120) {
+    if (r.empty()) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    if (scale_120 <= SCALE_100) {
+        return r;
+    }
+    int32_t x0 = logical_to_phys_coord(r.x, scale_120);
+    int32_t y0 = logical_to_phys_coord(r.y, scale_120);
+    int32_t x1 = logical_to_phys_coord(r.x + r.w, scale_120);
+    int32_t y1 = logical_to_phys_coord(r.y + r.h, scale_120);
+    if (x1 <= x0 || y1 <= y0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+inline gfx::Rect logical_damage_to_phys(const gfx::Rect &r, uint32_t scale_120, int32_t phys_w,
+                                        int32_t phys_h) {
+    if (r.empty() || phys_w <= 0 || phys_h <= 0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    if (scale_120 <= SCALE_100) {
+        return r.intersect(gfx::Rect{0, 0, phys_w, phys_h});
+    }
+    int64_t x0 = (static_cast<int64_t>(r.x) * scale_120) / 120 - 1;
+    int64_t y0 = (static_cast<int64_t>(r.y) * scale_120) / 120 - 1;
+    int64_t x1 = (static_cast<int64_t>(r.x + r.w) * scale_120 + 119) / 120 + 1;
+    int64_t y1 = (static_cast<int64_t>(r.y + r.h) * scale_120 + 119) / 120 + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > phys_w) x1 = phys_w;
+    if (y1 > phys_h) y1 = phys_h;
+    if (x1 <= x0 || y1 <= y0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{static_cast<int32_t>(x0), static_cast<int32_t>(y0),
+                     static_cast<int32_t>(x1 - x0), static_cast<int32_t>(y1 - y0)};
+}
+
+inline gfx::Rect logical_opaque_to_phys(const gfx::Rect &r, uint32_t scale_120) {
+    if (r.empty()) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    if (scale_120 <= SCALE_100) {
+        return r;
+    }
+    int64_t x0 = (static_cast<int64_t>(r.x) * scale_120 + 119) / 120;
+    int64_t y0 = (static_cast<int64_t>(r.y) * scale_120 + 119) / 120;
+    int64_t x1 = (static_cast<int64_t>(r.x + r.w) * scale_120) / 120;
+    int64_t y1 = (static_cast<int64_t>(r.y + r.h) * scale_120) / 120;
+    if (x1 <= x0 || y1 <= y0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{static_cast<int32_t>(x0), static_cast<int32_t>(y0),
+                     static_cast<int32_t>(x1 - x0), static_cast<int32_t>(y1 - y0)};
+}
+
+/* Scales a straight-alpha CursorSprite for HiDPI outputs (clamped to CURSOR_MAX_DIM = 64). */
+gfx::CursorSprite scale_cursor_sprite(const gfx::CursorSprite &src, uint32_t scale_120) {
+    if (scale_120 <= SCALE_100 || !src.valid()) {
+        return src;
+    }
+    int32_t nw = logical_to_phys_coord(src.width, scale_120);
+    int32_t nh = logical_to_phys_coord(src.height, scale_120);
+    if (nw > gfx::CURSOR_MAX_DIM) nw = gfx::CURSOR_MAX_DIM;
+    if (nh > gfx::CURSOR_MAX_DIM) nh = gfx::CURSOR_MAX_DIM;
+    if (nw < 1) nw = 1;
+    if (nh < 1) nh = 1;
+
+    gfx::CursorSprite dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.width = nw;
+    dst.height = nh;
+    dst.hot_x = static_cast<int32_t>((static_cast<int64_t>(src.hot_x) * nw + src.width / 2) /
+                                     src.width);
+    dst.hot_y = static_cast<int32_t>((static_cast<int64_t>(src.hot_y) * nh + src.height / 2) /
+                                     src.height);
+    if (dst.hot_x < 0) dst.hot_x = 0;
+    if (dst.hot_y < 0) dst.hot_y = 0;
+    if (dst.hot_x >= nw) dst.hot_x = nw - 1;
+    if (dst.hot_y >= nh) dst.hot_y = nh - 1;
+
+    for (int32_t y = 0; y < nh; y++) {
+        int32_t sy = static_cast<int32_t>((static_cast<int64_t>(y) * src.height) / nh);
+        if (sy >= src.height) sy = src.height - 1;
+        const uint32_t *srow = src.pixels + static_cast<size_t>(sy) * static_cast<size_t>(src.width);
+        uint32_t *drow = dst.pixels + static_cast<size_t>(y) * static_cast<size_t>(nw);
+        for (int32_t x = 0; x < nw; x++) {
+            int32_t sx = static_cast<int32_t>((static_cast<int64_t>(x) * src.width) / nw);
+            if (sx >= src.width) sx = src.width - 1;
+            drow[x] = srow[sx];
+        }
+    }
+    return dst;
+}
 
 /* Standard XKB modifier bit positions matching xkb_keymap.cpp modifier_map. */
 constexpr uint32_t XKB_MOD_SHIFT = 1u << 0;
@@ -231,6 +353,9 @@ Compositor::OutputSlot::OutputSlot()
       y(0),
       width(0),
       height(0),
+      phys_width(0),
+      phys_height(0),
+      scale_120(SCALE_100),
       refresh_hz(60),
       mm_width(0),
       mm_height(0),
@@ -263,6 +388,8 @@ Compositor::Compositor()
       xdg_wm_base_global_(nullptr),
       decoration_manager_global_(nullptr),
       xdg_output_manager_global_(nullptr),
+      viewporter_global_(nullptr),
+      fractional_scale_manager_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
       hotplug_source_count_(0),
@@ -341,12 +468,16 @@ Compositor::~Compositor() {
     destroy();
 }
 
-bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x, int32_t init_y) {
+bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x, int32_t init_y,
+                      uint32_t scale_120) {
     destroy();
 
     if (!output.valid()) {
         printf("[ERR] compositor: invalid output backend\n");
         return false;
+    }
+    if (scale_120 < SCALE_100 || scale_120 > 480u) {
+        scale_120 = SCALE_100;
     }
     if (!ensure_runtime_dir(runtime_dir_, sizeof(runtime_dir_))) {
         printf("[ERR] compositor: failed to prepare XDG_RUNTIME_DIR: %s\n", strerror(errno));
@@ -419,8 +550,8 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     seat_global_ = wl_global_create(display_, &wl_seat_interface, 7, this, &Compositor::bind_seat);
     init_xdg_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
-        !decoration_manager_global_ || !xdg_output_manager_global_ ||
-        wl_display_init_shm(display_) < 0) {
+        !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
+        !fractional_scale_manager_global_ || wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -481,13 +612,15 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     running_ = true;
     exit_rc_ = 0;
 
-    if (add_output(output, init_x, init_y) == 0) {
+    if (add_output(output, init_x, init_y, scale_120) == 0) {
         printf("[ERR] compositor: failed to initialize primary output (cursor plane or DRM fd)\n");
         destroy();
         return false;
     }
 
-    set_pointer_position(init_x + info.width / 2, init_y + info.height / 2);
+    int32_t log_w = phys_to_logical_dim(info.width, scale_120);
+    int32_t log_h = phys_to_logical_dim(info.height, scale_120);
+    set_pointer_position(init_x + log_w / 2, init_y + log_h / 2);
     for (size_t i = 0; i < MAX_OUTPUTS; i++) {
         if (outputs_[i].active) {
             outputs_[i].last_sw_cursor_rect = output_cursor_local_rect(&outputs_[i]);
@@ -679,18 +812,19 @@ void Compositor::sync_output_cursors(bool sprite_changed) {
             continue;
         }
         bool should_show = cursor_.visible() && (slot == owner);
-        int32_t lx = ptr_x_ - slot->x;
-        int32_t ly = ptr_y_ - slot->y;
+        int32_t phys_lx = logical_to_phys_coord(ptr_x_ - slot->x, slot->scale_120);
+        int32_t phys_ly = logical_to_phys_coord(ptr_y_ - slot->y, slot->scale_120);
 
         bool was_vis = slot->out_cursor.visible();
         int32_t old_lx = slot->out_cursor.x();
         int32_t old_ly = slot->out_cursor.y();
 
         if (sprite_changed) {
-            slot->out_cursor.set_sprite(cursor_.sprite());
+            gfx::CursorSprite scaled = scale_cursor_sprite(cursor_.sprite(), slot->scale_120);
+            slot->out_cursor.set_sprite(scaled);
         }
         if (should_show) {
-            slot->out_cursor.move_to(lx, ly);
+            slot->out_cursor.move_to(phys_lx, phys_ly);
         }
         if (was_vis != should_show) {
             slot->out_cursor.set_visible(should_show);
@@ -763,6 +897,108 @@ void Compositor::update_surface_outputs(SurfaceRecord *surf) {
         }
     }
     surf->entered_outputs_mask = new_mask;
+    notify_surface_preferred_scale(surf);
+}
+
+uint32_t Compositor::preferred_scale_for_surface(const SurfaceRecord *surf) const {
+    uint32_t best_scale = 0;
+    if (surf && surf->entered_outputs_mask != 0) {
+        for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+            if (outputs_[i].active && (surf->entered_outputs_mask & (1u << i)) != 0) {
+                if (outputs_[i].scale_120 > best_scale) {
+                    best_scale = outputs_[i].scale_120;
+                }
+            }
+        }
+    }
+    if (best_scale == 0) {
+        const OutputSlot *out = output_for_surface(surf);
+        best_scale = out ? out->scale_120 : SCALE_100;
+    }
+    return best_scale >= SCALE_100 ? best_scale : SCALE_100;
+}
+
+void Compositor::notify_surface_preferred_scale(SurfaceRecord *surf) {
+    if (!surf || !surf->fractional_scale || !surf->fractional_scale->resource) {
+        return;
+    }
+    uint32_t pref = preferred_scale_for_surface(surf);
+    if (pref != surf->last_preferred_scale_120) {
+        surf->last_preferred_scale_120 = pref;
+        wp_fractional_scale_v1_send_preferred_scale(surf->fractional_scale->resource, pref);
+    }
+}
+
+bool Compositor::apply_surface_geometry(SurfaceRecord *surf, int32_t buf_w, int32_t buf_h) {
+    if (!surf || buf_w <= 0 || buf_h <= 0) {
+        return false;
+    }
+    if ((buf_w % surf->scale) != 0 || (buf_h % surf->scale) != 0) {
+        wl_resource_post_error(surf->resource, WL_SURFACE_ERROR_INVALID_SIZE,
+                               "buffer size %dx%d not divisible by scale %d", buf_w, buf_h,
+                               surf->scale);
+        return false;
+    }
+
+    int32_t base_w = buf_w / surf->scale;
+    int32_t base_h = buf_h / surf->scale;
+    gfx::Rect src_rect{0, 0, buf_w, buf_h};
+    int32_t log_w = base_w;
+    int32_t log_h = base_h;
+
+    if (surf->vp_has_src) {
+        int64_t end_x = static_cast<int64_t>(surf->vp_src_x) + static_cast<int64_t>(surf->vp_src_w);
+        int64_t end_y = static_cast<int64_t>(surf->vp_src_y) + static_cast<int64_t>(surf->vp_src_h);
+        int64_t max_x = static_cast<int64_t>(wl_fixed_from_int(base_w));
+        int64_t max_y = static_cast<int64_t>(wl_fixed_from_int(base_h));
+        if (surf->vp_src_x < 0 || surf->vp_src_y < 0 || surf->vp_src_w <= 0 ||
+            surf->vp_src_h <= 0 || end_x > max_x || end_y > max_y) {
+            struct wl_resource *err_res =
+                surf->viewport ? surf->viewport->resource : surf->resource;
+            wl_resource_post_error(err_res, WP_VIEWPORT_ERROR_OUT_OF_BUFFER,
+                                   "viewport source rect exceeds buffer bounds");
+            return false;
+        }
+        if (!surf->vp_has_dst) {
+            if ((surf->vp_src_w & 0xff) != 0 || (surf->vp_src_h & 0xff) != 0) {
+                struct wl_resource *err_res =
+                    surf->viewport ? surf->viewport->resource : surf->resource;
+                wl_resource_post_error(err_res, WP_VIEWPORT_ERROR_BAD_SIZE,
+                                       "non-integer viewport source size without destination size");
+                return false;
+            }
+            log_w = wl_fixed_to_int(surf->vp_src_w);
+            log_h = wl_fixed_to_int(surf->vp_src_h);
+        }
+
+        int64_t sx0 = (static_cast<int64_t>(surf->vp_src_x) * surf->scale + 128) >> 8;
+        int64_t sy0 = (static_cast<int64_t>(surf->vp_src_y) * surf->scale + 128) >> 8;
+        int64_t sx1 = (end_x * surf->scale + 128) >> 8;
+        int64_t sy1 = (end_y * surf->scale + 128) >> 8;
+        if (sx0 < 0) sx0 = 0;
+        if (sy0 < 0) sy0 = 0;
+        if (sx1 > buf_w) sx1 = buf_w;
+        if (sy1 > buf_h) sy1 = buf_h;
+        if (sx1 <= sx0) sx1 = sx0 < buf_w ? sx0 + 1 : buf_w;
+        if (sy1 <= sy0) sy1 = sy0 < buf_h ? sy0 + 1 : buf_h;
+        src_rect = gfx::Rect{static_cast<int32_t>(sx0), static_cast<int32_t>(sy0),
+                             static_cast<int32_t>(sx1 - sx0), static_cast<int32_t>(sy1 - sy0)};
+    }
+
+    if (surf->vp_has_dst) {
+        log_w = surf->vp_dst_w;
+        log_h = surf->vp_dst_h;
+    }
+    if (log_w <= 0 || log_h <= 0) {
+        return false;
+    }
+
+    surf->buf_width = buf_w;
+    surf->buf_height = buf_h;
+    surf->src_rect = src_rect;
+    surf->width = log_w;
+    surf->height = log_h;
+    return true;
 }
 
 void Compositor::update_all_surface_outputs() {
@@ -772,8 +1008,11 @@ void Compositor::update_all_surface_outputs() {
     }
 }
 
-uint32_t Compositor::add_output(Output output, int32_t x, int32_t y) {
+uint32_t Compositor::add_output(Output output, int32_t x, int32_t y, uint32_t scale_120) {
     if (!initialized_ || !output.valid()) {
+        return 0;
+    }
+    if (scale_120 < SCALE_100 || scale_120 > 480u) {
         return 0;
     }
 
@@ -800,15 +1039,18 @@ uint32_t Compositor::add_output(Output output, int32_t x, int32_t y) {
     slot->backend = output;
     slot->x = x;
     slot->y = y;
-    slot->width = info.width;
-    slot->height = info.height;
+    slot->phys_width = info.width;
+    slot->phys_height = info.height;
+    slot->scale_120 = scale_120;
+    slot->width = phys_to_logical_dim(info.width, scale_120);
+    slot->height = phys_to_logical_dim(info.height, scale_120);
     slot->refresh_hz = info.refresh_hz > 0 ? info.refresh_hz : 60u;
     slot->mm_width = info.mm_width;
     slot->mm_height = info.mm_height;
     snprintf(slot->name, sizeof(slot->name), "%s", info.name[0] ? info.name : "OUT");
 
-    slot->out_cursor.set_bounds(slot->width, slot->height);
-    slot->out_cursor.set_sprite(cursor_.sprite());
+    slot->out_cursor.set_bounds(slot->phys_width, slot->phys_height);
+    slot->out_cursor.set_sprite(scale_cursor_sprite(cursor_.sprite(), slot->scale_120));
     slot->out_cursor.set_visible(false);
     if (!slot->backend.attach_cursor(&slot->out_cursor, cursor_mode_)) {
         slot->active = false;
@@ -970,6 +1212,57 @@ bool Compositor::set_output_position(uint32_t output_id, int32_t x, int32_t y) {
     return true;
 }
 
+bool Compositor::set_output_scale(uint32_t output_id, uint32_t scale_120) {
+    if (!initialized_ || scale_120 < SCALE_100 || scale_120 > 480u) {
+        return false;
+    }
+    OutputSlot *slot = find_output_by_id(output_id);
+    if (!slot) {
+        return false;
+    }
+    if (slot->scale_120 == scale_120) {
+        return true;
+    }
+    slot->scale_120 = scale_120;
+    slot->width = phys_to_logical_dim(slot->phys_width, scale_120);
+    slot->height = phys_to_logical_dim(slot->phys_height, scale_120);
+
+    OutputResourceNode *node = nullptr;
+    wl_list_for_each(node, &slot->clients, link) {
+        send_output_info(slot, node->resource, false);
+    }
+    broadcast_xdg_output_info(slot);
+
+    update_desktop_bounds();
+    sync_output_cursors(true);
+    set_pointer_position(ptr_x_, ptr_y_);
+    update_all_surface_outputs();
+
+    /* Re-configure any maximized/fullscreen windows on this output to the new logical size. */
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if (!surf->xdg_surface || !surf->xdg_surface->toplevel ||
+            output_for_surface(surf) != slot) {
+            continue;
+        }
+        XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+        if (tl->fullscreen) {
+            surf->x = slot->x;
+            surf->y = slot->y;
+            send_toplevel_configure(surf, slot->width, slot->height);
+        } else if (tl->maximized) {
+            int32_t top_off = has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0;
+            surf->x = slot->x;
+            surf->y = slot->y + top_off;
+            send_toplevel_configure(surf, slot->width,
+                                    slot->height > top_off ? slot->height - top_off : 1);
+        }
+    }
+
+    damage_all();
+    return true;
+}
+
 OutputLayoutInfo Compositor::output_layout(size_t index) const {
     OutputLayoutInfo info{};
     size_t seen = 0;
@@ -983,6 +1276,9 @@ OutputLayoutInfo Compositor::output_layout(size_t index) const {
             info.y = outputs_[i].y;
             info.width = outputs_[i].width;
             info.height = outputs_[i].height;
+            info.phys_width = outputs_[i].phys_width;
+            info.phys_height = outputs_[i].phys_height;
+            info.scale_120 = outputs_[i].scale_120;
             info.refresh_hz = outputs_[i].refresh_hz;
             snprintf(info.name, sizeof(info.name), "%s", outputs_[i].name);
             return info;
@@ -1016,8 +1312,12 @@ void Compositor::add_damage_rect(const gfx::Rect &r) {
         gfx::Rect inter = r.intersect(output_slot_rect(slot));
         if (!inter.empty()) {
             gfx::Rect local{inter.x - slot->x, inter.y - slot->y, inter.w, inter.h};
-            slot->pending_damage.add(local);
-            slot->dirty = true;
+            gfx::Rect phys =
+                logical_damage_to_phys(local, slot->scale_120, slot->phys_width, slot->phys_height);
+            if (!phys.empty()) {
+                slot->pending_damage.add(phys);
+                slot->dirty = true;
+            }
         }
     }
 }
@@ -1029,8 +1329,8 @@ void Compositor::damage_output(OutputSlot *slot) {
     slot->full_repaint_remaining = 2;
     slot->prev_damage.clear();
     slot->pending_damage.clear();
-    if (slot->width > 0 && slot->height > 0) {
-        slot->pending_damage.add(gfx::Rect{0, 0, slot->width, slot->height});
+    if (slot->phys_width > 0 && slot->phys_height > 0) {
+        slot->pending_damage.add(gfx::Rect{0, 0, slot->phys_width, slot->phys_height});
         slot->dirty = true;
     }
 }
@@ -1747,35 +2047,35 @@ bool Compositor::render_output(OutputSlot *slot) {
         return false;
     }
 
-    gfx::Rect local_full{0, 0, slot->width, slot->height};
-    if (local_full.empty()) {
+    gfx::Rect phys_full{0, 0, slot->phys_width, slot->phys_height};
+    if (phys_full.empty()) {
         return false;
     }
 
-    /* Fold coalesced software cursor movement on this output into local damage once per frame. */
+    /* Fold coalesced software cursor movement on this output into physical damage once per frame. */
     if (slot->cursor_dirty) {
         gfx::Rect cur = output_cursor_local_rect(slot);
         if (!slot->last_sw_cursor_rect.empty()) {
-            slot->pending_damage.add(slot->last_sw_cursor_rect.intersect(local_full));
+            slot->pending_damage.add(slot->last_sw_cursor_rect.intersect(phys_full));
         }
         if (!cur.empty()) {
-            slot->pending_damage.add(cur.intersect(local_full));
+            slot->pending_damage.add(cur.intersect(phys_full));
         }
         slot->last_sw_cursor_rect = cur;
         slot->cursor_dirty = false;
     }
 
     Region scene_damage = slot->pending_damage;
-    scene_damage.intersect_rect(local_full);
+    scene_damage.intersect_rect(phys_full);
 
     /* Double-buffered swapchain (buffer age = 2): back buffer needs prev_damage U scene_damage. */
     Region repaint;
     if (slot->full_repaint_remaining > 0) {
-        repaint.add(local_full);
+        repaint.add(phys_full);
     } else {
         repaint = scene_damage;
         repaint.union_with(slot->prev_damage);
-        repaint.intersect_rect(local_full);
+        repaint.intersect_rect(phys_full);
     }
 
     if (!slot->backend.begin_frame()) {
@@ -1786,45 +2086,64 @@ bool Compositor::render_output(OutputSlot *slot) {
     uint64_t drawn_surfaces = 0;
     const int32_t ox = slot->x;
     const int32_t oy = slot->y;
+    const uint32_t sc120 = slot->scale_120;
+    int32_t border_px = logical_to_phys_coord(SSD_BORDER_WIDTH, sc120);
+    if (border_px < 1) {
+        border_px = 1;
+    }
 
     if (!repaint.empty()) {
         SurfaceRecord *surf = nullptr;
         wl_list_for_each(surf, &surfaces_, link) {
             if (is_surface_visible(surf) && has_ssd(surf)) {
-                ensure_titlebar_texture(surf);
+                ensure_titlebar_texture(surf, sc120);
             }
         }
 
-        /* Top-to-bottom visibility pass in output-local coordinates. */
+        /* Top-to-bottom visibility pass in output-physical coordinates. */
         Region visible = repaint;
         wl_list_for_each_reverse(surf, &surfaces_, link) {
             surf->render_clip.clear();
             if (!is_surface_visible(surf) || visible.empty()) {
                 continue;
             }
-            gfx::Rect frect = window_frame_rect(surf);
-            if (frect.empty()) {
+            bool ssd = has_ssd(surf);
+            gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
+            gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
+            if (phys_srect.empty()) {
                 continue;
             }
-            gfx::Rect local_frect{frect.x - ox, frect.y - oy, frect.w, frect.h};
+            gfx::Rect phys_tbrect{0, 0, 0, 0};
+            gfx::Rect phys_frect = phys_srect;
+            if (ssd) {
+                gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT, surf->width,
+                                   SSD_TITLEBAR_HEIGHT};
+                phys_tbrect = logical_to_phys_rect(local_tb, sc120);
+                phys_frect = gfx::Rect{
+                    phys_srect.x - border_px,
+                    phys_tbrect.y - border_px,
+                    phys_srect.w + border_px * 2,
+                    phys_tbrect.h + phys_srect.h + border_px * 2,
+                };
+            }
             surf->render_clip = visible;
-            surf->render_clip.intersect_rect(local_frect);
+            surf->render_clip.intersect_rect(phys_frect);
             if (surf->render_clip.empty()) {
                 continue;
             }
-            gfx::Rect srect = surface_rect(surf);
-            gfx::Rect local_srect{srect.x - ox, srect.y - oy, srect.w, srect.h};
             if (surf->format == BufferFormat::Xrgb8888) {
-                visible.subtract(local_srect, true);
+                visible.subtract(phys_srect, true);
             } else if (!surf->opaque_region.empty()) {
                 Region op = surf->opaque_region;
-                op.intersect_rect(gfx::Rect{0, 0, srect.w, srect.h});
-                op.translate(local_srect.x, local_srect.y);
-                visible.subtract_region(op, true);
+                op.intersect_rect(gfx::Rect{0, 0, surf->width, surf->height});
+                for (size_t oi = 0; oi < op.count(); oi++) {
+                    const gfx::Rect &r = op.rects()[oi];
+                    gfx::Rect local_op{local_srect.x + r.x, local_srect.y + r.y, r.w, r.h};
+                    visible.subtract(logical_opaque_to_phys(local_op, sc120), true);
+                }
             }
-            if (has_ssd(surf)) {
-                gfx::Rect tb = ssd_titlebar_rect(surf->x - ox, surf->y - oy, surf->width);
-                visible.subtract(tb, true);
+            if (ssd && !phys_tbrect.empty()) {
+                visible.subtract(phys_tbrect, true);
             }
         }
 
@@ -1842,19 +2161,27 @@ bool Compositor::render_output(OutputSlot *slot) {
             drawn_surfaces++;
             bool ssd = has_ssd(surf);
             XdgToplevelRecord *tl = ssd ? surf->xdg_surface->toplevel : nullptr;
-            int32_t sx = surf->x - ox;
-            int32_t sy = surf->y - oy;
+            gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
+            gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
+            gfx::Rect phys_tbrect{0, 0, 0, 0};
+            if (ssd) {
+                gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT, surf->width,
+                                   SSD_TITLEBAR_HEIGHT};
+                phys_tbrect = logical_to_phys_rect(local_tb, sc120);
+            }
             for (size_t i = 0; i < surf->render_clip.count(); i++) {
                 const gfx::Rect &clip = surf->render_clip.rects()[i];
                 if (ssd && tl) {
-                    if (tl->titlebar_tex) {
-                        slot->backend.blit_texture(tl->titlebar_tex, sx, sy - SSD_TITLEBAR_HEIGHT,
-                                                   &clip);
+                    if (tl->titlebar_tex && !phys_tbrect.empty()) {
+                        gfx::Rect tb_src{0, 0, tl->titlebar_phys_w, tl->titlebar_phys_h};
+                        slot->backend.blit_texture_scaled(tl->titlebar_tex, tb_src, phys_tbrect,
+                                                          &clip);
                     }
-                    DecorationRenderer::draw_border(slot->backend, sx, sy, surf->width,
-                                                    surf->height, tl->activated, clip);
+                    DecorationRenderer::draw_border(slot->backend, phys_srect.x, phys_srect.y,
+                                                    phys_srect.w, phys_srect.h, tl->activated, clip,
+                                                    border_px, phys_tbrect.h);
                 }
-                slot->backend.blit_texture(surf->texture, sx, sy, &clip);
+                slot->backend.blit_texture_scaled(surf->texture, surf->src_rect, phys_srect, &clip);
             }
         }
 
@@ -2179,14 +2506,18 @@ void Compositor::send_output_info(OutputSlot *slot, struct wl_resource *resource
     }
     uint32_t version = static_cast<uint32_t>(wl_resource_get_version(resource));
     int32_t refresh_mhz = static_cast<int32_t>(slot->refresh_hz * 1000u);
+    int32_t int_scale = static_cast<int32_t>((slot->scale_120 + 119u) / 120u);
+    if (int_scale < 1) {
+        int_scale = 1;
+    }
 
     wl_output_send_geometry(resource, slot->x, slot->y, static_cast<int32_t>(slot->mm_width),
                             static_cast<int32_t>(slot->mm_height), WL_OUTPUT_SUBPIXEL_UNKNOWN,
                             "WinLinux", slot->name, WL_OUTPUT_TRANSFORM_NORMAL);
-    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, slot->width,
-                        slot->height, refresh_mhz);
-    if (initial && version >= WL_OUTPUT_SCALE_SINCE_VERSION) {
-        wl_output_send_scale(resource, 1);
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
+                        slot->phys_width, slot->phys_height, refresh_mhz);
+    if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) {
+        wl_output_send_scale(resource, int_scale);
     }
     if (initial && version >= WL_OUTPUT_NAME_SINCE_VERSION) {
         wl_output_send_name(resource, slot->name);
@@ -2213,8 +2544,10 @@ void Compositor::notify_output_changed(uint32_t output_id) {
         }
         OutputInfo info = slot->backend.info();
         if (info.width > 0 && info.height > 0) {
-            slot->width = info.width;
-            slot->height = info.height;
+            slot->phys_width = info.width;
+            slot->phys_height = info.height;
+            slot->width = phys_to_logical_dim(info.width, slot->scale_120);
+            slot->height = phys_to_logical_dim(info.height, slot->scale_120);
         }
         if (info.refresh_hz > 0) {
             slot->refresh_hz = info.refresh_hz;
@@ -2224,7 +2557,7 @@ void Compositor::notify_output_changed(uint32_t output_id) {
         if (info.name[0]) {
             snprintf(slot->name, sizeof(slot->name), "%s", info.name);
         }
-        slot->out_cursor.set_bounds(slot->width, slot->height);
+        slot->out_cursor.set_bounds(slot->phys_width, slot->phys_height);
         slot->flip_pending = false;
         slot->last_sw_cursor_rect = output_cursor_local_rect(slot);
         slot->cursor_dirty = false;
@@ -2439,6 +2772,9 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         free(surf->cursor_sprite);
         surf->cursor_sprite = nullptr;
     }
+    surf->buf_width = 0;
+    surf->buf_height = 0;
+    surf->src_rect = gfx::Rect{0, 0, 0, 0};
     surf->width = 0;
     surf->height = 0;
 
@@ -2507,14 +2843,14 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
                                "invalid stride %d for width %d", stride, w);
         return false;
     }
-    if ((w % surf->scale) != 0 || (h % surf->scale) != 0) {
-        wl_resource_post_error(surf->resource, WL_SURFACE_ERROR_INVALID_SIZE,
-                               "buffer size %dx%d not divisible by scale %d", w, h, surf->scale);
-        return false;
-    }
-
     /* Cursor surfaces only need a straight-alpha CursorSprite and must not map as windows. */
     if (surf->is_cursor) {
+        if ((w % surf->scale) != 0 || (h % surf->scale) != 0) {
+            wl_resource_post_error(surf->resource, WL_SURFACE_ERROR_INVALID_SIZE,
+                                   "buffer size %dx%d not divisible by scale %d", w, h,
+                                   surf->scale);
+            return false;
+        }
         wl_shm_buffer_begin_access(shm);
         void *data = wl_shm_buffer_get_data(shm);
         gfx::CursorSprite *sp =
@@ -2524,8 +2860,10 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
 
         free(surf->cursor_sprite);
         surf->cursor_sprite = sp;
-        surf->width = w;
-        surf->height = h;
+        surf->buf_width = w;
+        surf->buf_height = h;
+        surf->width = w / surf->scale;
+        surf->height = h / surf->scale;
         surf->format = fmt;
         committed_buffers_++;
         if (surf == cursor_surface_) {
@@ -2534,19 +2872,26 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         return true;
     }
 
+    bool was_mapped = surf->mapped;
+    int32_t old_w = surf->width;
+    int32_t old_h = surf->height;
+    int32_t old_buf_w = surf->buf_width;
+    int32_t old_buf_h = surf->buf_height;
+    gfx::Rect old_src_rect = surf->src_rect;
+    gfx::Rect old_rect = window_frame_rect(surf);
+
+    if (!apply_surface_geometry(surf, w, h)) {
+        return false;
+    }
+
     OutputSlot *tex_out = first_active_output();
     if (!tex_out) {
         wl_client_post_no_memory(client);
         return false;
     }
 
-    bool was_mapped = surf->mapped;
-    int32_t old_w = surf->width;
-    int32_t old_h = surf->height;
-    gfx::Rect old_rect = window_frame_rect(surf);
-
-    bool same_layout =
-        (surf->texture != nullptr && surf->width == w && surf->height == h && surf->format == fmt);
+    bool same_layout = (surf->texture != nullptr && old_buf_w == w && old_buf_h == h &&
+                        surf->format == fmt);
     bool has_explicit_damage =
         surf->pending_surface_damage.active || surf->pending_buffer_damage.active;
     gfx::Rect damage_rect{0, 0, w, h};
@@ -2556,11 +2901,24 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     if (same_layout && has_explicit_damage) {
         gfx::Rect s_dmg{0, 0, 0, 0};
         if (surf->pending_surface_damage.active) {
-            int64_t sc = static_cast<int64_t>(surf->scale);
-            s_dmg = clamp_box(surf->pending_surface_damage.x0 * sc,
-                              surf->pending_surface_damage.y0 * sc,
-                              surf->pending_surface_damage.x1 * sc,
-                              surf->pending_surface_damage.y1 * sc, w, h);
+            if (surf->width > 0 && surf->height > 0 && surf->width == w && surf->height == h &&
+                !surf->vp_has_src) {
+                s_dmg = clamp_box(surf->pending_surface_damage.x0, surf->pending_surface_damage.y0,
+                                  surf->pending_surface_damage.x1, surf->pending_surface_damage.y1,
+                                  w, h);
+            } else {
+                int64_t lw = surf->width > 0 ? surf->width : 1;
+                int64_t lh = surf->height > 0 ? surf->height : 1;
+                int64_t sx0 = surf->src_rect.x +
+                              (surf->pending_surface_damage.x0 * surf->src_rect.w) / lw;
+                int64_t sy0 = surf->src_rect.y +
+                              (surf->pending_surface_damage.y0 * surf->src_rect.h) / lh;
+                int64_t sx1 = surf->src_rect.x +
+                              (surf->pending_surface_damage.x1 * surf->src_rect.w + lw - 1) / lw;
+                int64_t sy1 = surf->src_rect.y +
+                              (surf->pending_surface_damage.y1 * surf->src_rect.h + lh - 1) / lh;
+                s_dmg = clamp_box(sx0, sy0, sx1, sy1, w, h);
+            }
         }
         gfx::Rect b_dmg{0, 0, 0, 0};
         if (surf->pending_buffer_damage.active) {
@@ -2599,8 +2957,6 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     wl_buffer_send_release(buf_res);
 
     surf->texture = new_tex;
-    surf->width = w;
-    surf->height = h;
     surf->format = fmt;
     if (!surf->placed) {
         place_surface_default(surf);
@@ -2617,17 +2973,39 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     update_surface_outputs(surf);
 
     gfx::Rect new_rect = window_frame_rect(surf);
+    bool src_changed = (old_src_rect.x != surf->src_rect.x || old_src_rect.y != surf->src_rect.y ||
+                        old_src_rect.w != surf->src_rect.w || old_src_rect.h != surf->src_rect.h);
     bool moved_or_resized = (!was_mapped || old_rect.x != new_rect.x || old_rect.y != new_rect.y ||
-                             old_rect.w != new_rect.w || old_rect.h != new_rect.h);
+                             old_rect.w != new_rect.w || old_rect.h != new_rect.h || src_changed);
     if (moved_or_resized || !same_layout || !has_explicit_damage || opaque_changed) {
         if (was_mapped) {
             add_damage_rect(old_rect);
         }
         add_damage_rect(new_rect);
     } else if (!skip_upload) {
-        add_damage_rect(
-            gfx::Rect{surf->x + damage_rect.x, surf->y + damage_rect.y, damage_rect.w,
-                      damage_rect.h});
+        if (surf->width == w && surf->height == h && !surf->vp_has_src) {
+            add_damage_rect(gfx::Rect{surf->x + damage_rect.x, surf->y + damage_rect.y,
+                                      damage_rect.w, damage_rect.h});
+        } else if (surf->src_rect.w > 0 && surf->src_rect.h > 0) {
+            gfx::Rect sub = damage_rect.intersect(surf->src_rect);
+            if (!sub.empty()) {
+                int64_t lx0 = (static_cast<int64_t>(sub.x - surf->src_rect.x) * surf->width) /
+                              surf->src_rect.w;
+                int64_t ly0 = (static_cast<int64_t>(sub.y - surf->src_rect.y) * surf->height) /
+                              surf->src_rect.h;
+                int64_t lx1 = (static_cast<int64_t>(sub.right() - surf->src_rect.x) * surf->width +
+                               surf->src_rect.w - 1) /
+                              surf->src_rect.w;
+                int64_t ly1 = (static_cast<int64_t>(sub.bottom() - surf->src_rect.y) * surf->height +
+                               surf->src_rect.h - 1) /
+                              surf->src_rect.h;
+                gfx::Rect ldmg = clamp_box(lx0, ly0, lx1, ly1, surf->width, surf->height);
+                if (!ldmg.empty()) {
+                    add_damage_rect(
+                        gfx::Rect{surf->x + ldmg.x, surf->y + ldmg.y, ldmg.w, ldmg.h});
+                }
+            }
+        }
     }
 
     if (!was_mapped && is_surface_visible(surf)) {
@@ -2973,8 +3351,25 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
         return;
     }
     Compositor *self = surf->comp;
+    bool geom_props_changed =
+        (surf->scale != surf->pending_scale) || (surf->vp_has_src != surf->pending_vp_has_src) ||
+        (surf->vp_has_dst != surf->pending_vp_has_dst) ||
+        (surf->pending_vp_has_src &&
+         (surf->vp_src_x != surf->pending_vp_src_x || surf->vp_src_y != surf->pending_vp_src_y ||
+          surf->vp_src_w != surf->pending_vp_src_w || surf->vp_src_h != surf->pending_vp_src_h)) ||
+        (surf->pending_vp_has_dst &&
+         (surf->vp_dst_w != surf->pending_vp_dst_w || surf->vp_dst_h != surf->pending_vp_dst_h));
+
     surf->scale = surf->pending_scale;
     surf->transform = surf->pending_transform;
+    surf->vp_has_src = surf->pending_vp_has_src;
+    surf->vp_src_x = surf->pending_vp_src_x;
+    surf->vp_src_y = surf->pending_vp_src_y;
+    surf->vp_src_w = surf->pending_vp_src_w;
+    surf->vp_src_h = surf->pending_vp_src_h;
+    surf->vp_has_dst = surf->pending_vp_has_dst;
+    surf->vp_dst_w = surf->pending_vp_dst_w;
+    surf->vp_dst_h = surf->pending_vp_dst_h;
 
     bool opaque_changed = !surf->opaque_region.equals(surf->pending_opaque_region);
     bool input_changed = (surf->has_input_region != surf->pending_has_input_region) ||
@@ -3005,22 +3400,54 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
             self->import_surface_buffer(surf, buf_res, dx, dy, opaque_changed);
         }
     } else if (surf->mapped && !surf->is_cursor) {
-        if (opaque_changed) {
+        if (geom_props_changed) {
+            gfx::Rect old_rect = self->window_frame_rect(surf);
+            int32_t old_w = surf->width;
+            int32_t old_h = surf->height;
+            if (!self->apply_surface_geometry(surf, surf->buf_width, surf->buf_height)) {
+                surf->pending_surface_damage.reset();
+                surf->pending_buffer_damage.reset();
+                return;
+            }
+            self->on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+            self->update_surface_outputs(surf);
+            self->add_damage_rect(old_rect);
+            self->add_damage_rect(self->window_frame_rect(surf));
+            if (self->pressed_button_count_ == 0) {
+                self->update_pointer_focus(self->ptr_x_, self->ptr_y_, monotonic_ms(), false);
+            }
+        } else if (opaque_changed) {
             self->add_damage_rect(self->surface_rect(surf));
         } else if (surf->pending_surface_damage.active || surf->pending_buffer_damage.active) {
             gfx::Rect s_dmg{0, 0, 0, 0};
             if (surf->pending_surface_damage.active) {
-                int64_t sc = static_cast<int64_t>(surf->scale);
-                s_dmg = clamp_box(surf->pending_surface_damage.x0 * sc,
-                                  surf->pending_surface_damage.y0 * sc,
-                                  surf->pending_surface_damage.x1 * sc,
-                                  surf->pending_surface_damage.y1 * sc, surf->width, surf->height);
+                s_dmg = clamp_box(surf->pending_surface_damage.x0, surf->pending_surface_damage.y0,
+                                  surf->pending_surface_damage.x1, surf->pending_surface_damage.y1,
+                                  surf->width, surf->height);
             }
             gfx::Rect b_dmg{0, 0, 0, 0};
-            if (surf->pending_buffer_damage.active) {
-                b_dmg = clamp_box(surf->pending_buffer_damage.x0, surf->pending_buffer_damage.y0,
-                                  surf->pending_buffer_damage.x1, surf->pending_buffer_damage.y1,
-                                  surf->width, surf->height);
+            if (surf->pending_buffer_damage.active && surf->src_rect.w > 0 && surf->src_rect.h > 0) {
+                gfx::Rect b_raw = clamp_box(surf->pending_buffer_damage.x0,
+                                            surf->pending_buffer_damage.y0,
+                                            surf->pending_buffer_damage.x1,
+                                            surf->pending_buffer_damage.y1, surf->buf_width,
+                                            surf->buf_height)
+                                      .intersect(surf->src_rect);
+                if (!b_raw.empty()) {
+                    int64_t lx0 = (static_cast<int64_t>(b_raw.x - surf->src_rect.x) * surf->width) /
+                                  surf->src_rect.w;
+                    int64_t ly0 = (static_cast<int64_t>(b_raw.y - surf->src_rect.y) * surf->height) /
+                                  surf->src_rect.h;
+                    int64_t lx1 = (static_cast<int64_t>(b_raw.right() - surf->src_rect.x) *
+                                       surf->width +
+                                   surf->src_rect.w - 1) /
+                                  surf->src_rect.w;
+                    int64_t ly1 = (static_cast<int64_t>(b_raw.bottom() - surf->src_rect.y) *
+                                       surf->height +
+                                   surf->src_rect.h - 1) /
+                                  surf->src_rect.h;
+                    b_dmg = clamp_box(lx0, ly0, lx1, ly1, surf->width, surf->height);
+                }
             }
             gfx::Rect combined = rect_union(s_dmg, b_dmg);
             if (!combined.empty()) {
@@ -3089,6 +3516,14 @@ void Compositor::on_surface_resource_destroy(struct wl_resource *resource) {
     auto *surf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(resource));
     if (!surf) {
         return;
+    }
+    if (surf->viewport) {
+        surf->viewport->surface = nullptr;
+        surf->viewport = nullptr;
+    }
+    if (surf->fractional_scale) {
+        surf->fractional_scale->surface = nullptr;
+        surf->fractional_scale = nullptr;
     }
     if (surf->comp) {
         surf->comp->detach_pending_buffer(surf);

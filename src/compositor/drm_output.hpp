@@ -11,17 +11,24 @@ namespace comp {
 
 constexpr size_t DRM_MAX_OUTPUTS = 8;
 
-/* Per-output CLI mode and placement override parsed from NAME:WxH[@HZ][+X+Y] or WxH[@HZ][+X+Y]. */
+/* Per-output CLI mode, placement, and scale override parsed from -o and -S flags. */
 struct OutputModeSpec {
     char name[32];     /* empty -> matches primary output */
     char mode_str[32]; /* empty -> keep preferred mode */
     bool has_pos;
     int32_t x;
     int32_t y;
+    uint32_t scale_120; /* 0 -> unset (default 120 = 100%) */
 };
 
 /* Parses "[NAME:]WxH[@HZ][+X+Y]" or "NAME:+X+Y" into OutputModeSpec. */
 bool parse_output_mode_spec(const char *arg, OutputModeSpec *out);
+
+/* Parses a scale string ("1", "1.25", "1.5", "2", "100%", "125%", "150%", "200%") into 1/120ths. */
+bool parse_scale_120(const char *s, uint32_t *out_scale_120);
+
+/* Parses "[NAME:]SCALE" into OutputModeSpec (scale_120 populated, mode_str empty). */
+bool parse_output_scale_spec(const char *arg, OutputModeSpec *out);
 
 class DrmOutputManager;
 
@@ -65,6 +72,8 @@ class DrmOutput {
     static void s_destroy_texture(void *ctx, SurfaceTexture tex);
     static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                                const gfx::Rect *clip);
+    static void s_blit_texture_scaled(void *ctx, SurfaceTexture tex, gfx::Rect src_rect,
+                                      gfx::Rect dst_rect, const gfx::Rect *clip);
     static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);
@@ -110,6 +119,9 @@ class DrmOutputManager {
     Output output(size_t index);
     int32_t initial_x(size_t index) const { return index < count_ ? init_x_[index] : 0; }
     int32_t initial_y(size_t index) const { return index < count_ ? init_y_[index] : 0; }
+    uint32_t initial_scale_120(size_t index) const {
+        return index < count_ ? init_scale_120_[index] : 120u;
+    }
 
     /* Drains all pending FLIP_COMPLETE events from the shared DRM fd and routes each by CRTC. */
     void pump_flip_events();
@@ -121,6 +133,7 @@ class DrmOutputManager {
     DrmOutput outputs_[DRM_MAX_OUTPUTS];
     int32_t init_x_[DRM_MAX_OUTPUTS];
     int32_t init_y_[DRM_MAX_OUTPUTS];
+    uint32_t init_scale_120_[DRM_MAX_OUTPUTS];
     size_t count_;
     int drm_fd_;
     int hotplug_fd_;

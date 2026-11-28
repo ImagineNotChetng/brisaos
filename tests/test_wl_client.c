@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fractional-scale-v1-client-protocol.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <viewporter-client-protocol.h>
 #include <wayland-client.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
 #include <xdg-output-unstable-v1-client-protocol.h>
@@ -26,6 +28,10 @@ struct client_state {
     struct wl_output *output;
     struct zxdg_output_manager_v1 *xdg_out_mgr;
     struct zxdg_output_v1 *xdg_out;
+    struct wp_viewporter *viewporter;
+    struct wp_fractional_scale_manager_v1 *frac_mgr;
+    struct wp_fractional_scale_v1 *frac_scale;
+    uint32_t pref_scale_120;
     int output_count;
     int32_t xdg_out_x;
     int32_t xdg_out_y;
@@ -469,6 +475,16 @@ static const struct zxdg_output_v1_listener xdg_out_listener = {
     .description = on_xdg_out_desc,
 };
 
+static void on_frac_preferred_scale(void *data, struct wp_fractional_scale_v1 *fs, uint32_t scale) {
+    (void)fs;
+    struct client_state *st = (struct client_state *)data;
+    st->pref_scale_120 = scale;
+}
+
+static const struct wp_fractional_scale_v1_listener frac_scale_listener = {
+    .preferred_scale = on_frac_preferred_scale,
+};
+
 static void on_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
                       uint32_t version) {
     struct client_state *st = (struct client_state *)data;
@@ -487,6 +503,12 @@ static void on_global(void *data, struct wl_registry *reg, uint32_t name, const 
         uint32_t v = version < 3u ? version : 3u;
         st->xdg_out_mgr = (struct zxdg_output_manager_v1 *)wl_registry_bind(
             reg, name, &zxdg_output_manager_v1_interface, v);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+        st->viewporter =
+            (struct wp_viewporter *)wl_registry_bind(reg, name, &wp_viewporter_interface, 1u);
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+        st->frac_mgr = (struct wp_fractional_scale_manager_v1 *)wl_registry_bind(
+            reg, name, &wp_fractional_scale_manager_v1_interface, 1u);
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         uint32_t v = version < 1u ? version : 1u;
         st->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, v);
@@ -665,6 +687,10 @@ int main(int argc, char **argv) {
         printf("[ERR] wl_client: failed to create surface/region\n");
         goto cleanup;
     }
+    if (st.frac_mgr) {
+        st.frac_scale = wp_fractional_scale_manager_v1_get_fractional_scale(st.frac_mgr, surf);
+        wp_fractional_scale_v1_add_listener(st.frac_scale, &frac_scale_listener, &st);
+    }
 
     if (use_xdg) {
         if (!st.wm_base) {
@@ -772,13 +798,13 @@ int main(int argc, char **argv) {
     }
 
     printf("[OK] wl_client: connected pid=%d make=%s output=%s outputs=%d xdg_out=%dx%d+%d+%d "
-           "mode=%dx%d@%d scale=%d done=%d shm=argb,xrgb seat=%s keymap=%u repeat=%d,%d "
-           "buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
+           "mode=%dx%d@%d scale=%d pref_scale=%u done=%d shm=argb,xrgb seat=%s keymap=%u "
+           "repeat=%d,%d buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
            (int)getpid(), st.make, st.name, st.output_count, st.xdg_out_w, st.xdg_out_h,
            st.xdg_out_x, st.xdg_out_y, st.width, st.height, st.refresh_mhz, st.scale,
-           st.done_count, st.seat_name[0] ? st.seat_name : "none", st.keymap_size, st.repeat_rate,
-           st.repeat_delay, buf_w, buf_h, use_argb ? "argb" : "xrgb", st.buffer_released,
-           st.frame_cb_fired);
+           st.pref_scale_120, st.done_count, st.seat_name[0] ? st.seat_name : "none",
+           st.keymap_size, st.repeat_rate, st.repeat_delay, buf_w, buf_h,
+           use_argb ? "argb" : "xrgb", st.buffer_released, st.frame_cb_fired);
     fflush(stdout);
 
     if (hold_mode) {
@@ -853,6 +879,15 @@ cleanup:
     }
     if (st.shm) {
         wl_shm_destroy(st.shm);
+    }
+    if (st.frac_scale) {
+        wp_fractional_scale_v1_destroy(st.frac_scale);
+    }
+    if (st.frac_mgr) {
+        wp_fractional_scale_manager_v1_destroy(st.frac_mgr);
+    }
+    if (st.viewporter) {
+        wp_viewporter_destroy(st.viewporter);
     }
     if (st.xdg_out) {
         zxdg_output_v1_destroy(st.xdg_out);

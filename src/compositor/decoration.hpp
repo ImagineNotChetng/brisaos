@@ -54,11 +54,11 @@ gfx::Rect ssd_outer_rect(int32_t content_x, int32_t content_y, int32_t content_w
 /* Returns the 32 px SSD titlebar rect directly above the client content area. */
 gfx::Rect ssd_titlebar_rect(int32_t content_x, int32_t content_y, int32_t content_w);
 
-/* Hit-tests a global screen point (px, py) against an SSD window's chrome and resize borders. */
+/* Hit-tests a global logical point (px, py) against an SSD window's chrome and resize borders. */
 WindowHit ssd_hit_test(int32_t px, int32_t py, int32_t content_x, int32_t content_y,
                        int32_t content_w, int32_t content_h, bool maximized);
 
-/* Renders Windows 11-inspired SSD titlebars into backend-agnostic Output SurfaceTextures. */
+/* Renders Windows 11-inspired SSD titlebars at any HiDPI scale into Output SurfaceTextures. */
 class DecorationRenderer {
   public:
     DecorationRenderer();
@@ -71,18 +71,31 @@ class DecorationRenderer {
     void init();
     void destroy();
 
-    /* Renders and uploads a cached titlebar texture (width x SSD_TITLEBAR_HEIGHT, XRGB8888). */
-    SurfaceTexture render_titlebar(Output &out, SurfaceTexture existing, int32_t width,
+    /* Renders and uploads a cached titlebar texture scaled by scale_120/120 (XRGB8888). */
+    SurfaceTexture render_titlebar(Output &out, SurfaceTexture existing, int32_t logical_width,
                                    const char *title, bool active, bool maximized,
-                                   DecoButton hovered) const;
+                                   DecoButton hovered, uint32_t scale_120 = 120u);
 
-    /* Draws the 1 px crisp window border around an SSD window clipped to clip_rect. */
+    /* Draws the crisp window border around an SSD window in output-physical coordinates. */
     static void draw_border(Output &out, int32_t content_x, int32_t content_y, int32_t content_w,
-                            int32_t content_h, bool active, const gfx::Rect &clip_rect);
+                            int32_t content_h, bool active, const gfx::Rect &clip_rect,
+                            int32_t border_px = SSD_BORDER_WIDTH,
+                            int32_t titlebar_h = SSD_TITLEBAR_HEIGHT);
 
   private:
-    gfx::Font font_;
-    bool font_loaded_;
+    static constexpr size_t MAX_FONT_CACHE = 4;
+
+    struct FontSlot {
+        uint32_t px_size;
+        gfx::Font font;
+        bool loaded;
+    };
+
+    const gfx::Font *font_for_size(uint32_t px_size);
+
+    char font_path_[128];
+    FontSlot fonts_[MAX_FONT_CACHE];
+    size_t next_evict_;
 };
 
 } // namespace comp
