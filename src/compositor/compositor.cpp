@@ -2,6 +2,7 @@
 #include "xkb_keymap.hpp"
 
 #include <errno.h>
+#include <limits.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -221,19 +222,50 @@ bool ensure_runtime_dir(char *out_dir, size_t out_sz) {
     return true;
 }
 
+Compositor::OutputSlot::OutputSlot()
+    : comp(nullptr),
+      id(0),
+      slot_index(0),
+      active(false),
+      x(0),
+      y(0),
+      width(0),
+      height(0),
+      refresh_hz(60),
+      mm_width(0),
+      mm_height(0),
+      out_cursor(1280, 800),
+      cursor_attached(false),
+      global(nullptr),
+      full_repaint_remaining(0),
+      last_sw_cursor_rect{0, 0, 0, 0},
+      cursor_dirty(false),
+      dirty(false),
+      flip_pending(false) {
+    memset(name, 0, sizeof(name));
+    wl_list_init(&clients);
+    wl_list_init(&xdg_outputs);
+    wl_list_init(&inflight_frame_callbacks);
+}
+
 Compositor::Compositor()
-    : cursor_(1280, 800),
+    : output_count_(0),
+      next_output_id_(1),
+      cursor_mode_(gfx::CursorMode::Auto),
+      cursor_(1280, 800),
+      ptr_x_(0),
+      ptr_y_(0),
       input_initialized_(false),
       display_(nullptr),
       loop_(nullptr),
       compositor_global_(nullptr),
-      output_global_(nullptr),
       seat_global_(nullptr),
       xdg_wm_base_global_(nullptr),
       decoration_manager_global_(nullptr),
+      xdg_output_manager_global_(nullptr),
       client_listener_added_(false),
-      drm_source_(nullptr),
-      drm_hotplug_source_(nullptr),
+      drm_source_count_(0),
+      hotplug_source_count_(0),
       input_hotplug_source_(nullptr),
       input_source_count_(0),
       sigint_source_(nullptr),
@@ -268,13 +300,8 @@ Compositor::Compositor()
       repeat_key_(0),
       repeat_active_(false),
       key_repeat_ticks_(0),
-      full_repaint_remaining_(0),
-      last_sw_cursor_rect_{0, 0, 0, 0},
-      cursor_dirty_(false),
       initialized_(false),
       running_(false),
-      dirty_(false),
-      flip_pending_(false),
       verbose_(false),
       exit_rc_(0),
       active_clients_(0),
@@ -293,25 +320,28 @@ Compositor::Compositor()
     memset(&input_, 0, sizeof(input_));
     input_.hotplug_fd = -1;
     memset(&client_created_hook_, 0, sizeof(client_created_hook_));
-    wl_list_init(&output_clients_);
     wl_list_init(&seat_resources_);
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
-    wl_list_init(&inflight_frame_callbacks_);
+    memset(drm_sources_, 0, sizeof(drm_sources_));
+    memset(hotplug_sources_, 0, sizeof(hotplug_sources_));
     memset(input_sources_, 0, sizeof(input_sources_));
     memset(&grab_, 0, sizeof(grab_));
     memset(pressed_buttons_, 0, sizeof(pressed_buttons_));
     memset(pressed_keys_, 0, sizeof(pressed_keys_));
     memset(runtime_dir_, 0, sizeof(runtime_dir_));
     memset(socket_name_, 0, sizeof(socket_name_));
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        outputs_[i].slot_index = static_cast<uint8_t>(i);
+    }
 }
 
 Compositor::~Compositor() {
     destroy();
 }
 
-bool Compositor::init(Output output, const CompositorConfig &cfg) {
+bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x, int32_t init_y) {
     destroy();
 
     if (!output.valid()) {
@@ -326,8 +356,8 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
     /* Abruptly disconnected Wayland clients must never kill the compositor with SIGPIPE. */
     signal(SIGPIPE, SIG_IGN);
 
-    output_ = output;
     verbose_ = cfg.verbose;
+    cursor_mode_ = cfg.cursor_mode;
 
     if (cfg.repeat_rate < 0) {
         repeat_rate_ = 0;
@@ -338,23 +368,18 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
     }
     repeat_delay_ = cfg.repeat_delay > 0 ? cfg.repeat_delay : DEFAULT_REPEAT_DELAY;
 
-    OutputInfo info = output_.info();
+    OutputInfo info = output.info();
     if (info.width <= 0 || info.height <= 0) {
         printf("[ERR] compositor: invalid output dimensions %dx%d\n", info.width, info.height);
         return false;
     }
 
-    cursor_.set_bounds(info.width, info.height);
-    cursor_.move_to(info.width / 2, info.height / 2);
-    if (!output_.attach_cursor(&cursor_, cfg.cursor_mode)) {
-        printf("[ERR] compositor: hardware cursor plane unavailable\n");
-        return false;
-    }
+    cursor_.set_shape(gfx::CursorShape::Arrow);
+    cursor_.set_visible(true);
 
     if (cfg.open_evdev) {
         if (gfx_input_init(&input_, cfg.keymap_name, info.width, info.height) < 0) {
             printf("[ERR] compositor: failed to initialize evdev input: %s\n", strerror(errno));
-            output_.detach_cursor(&cursor_);
             return false;
         }
     } else {
@@ -380,12 +405,10 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
         return false;
     }
 
-    wl_list_init(&output_clients_);
     wl_list_init(&seat_resources_);
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
-    wl_list_init(&inflight_frame_callbacks_);
     client_created_hook_.comp = this;
     client_created_hook_.listener.notify = &Compositor::on_client_created;
     wl_display_add_client_created_listener(display_, &client_created_hook_.listener);
@@ -393,12 +416,11 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
 
     compositor_global_ =
         wl_global_create(display_, &wl_compositor_interface, 4, this, &Compositor::bind_compositor);
-    output_global_ =
-        wl_global_create(display_, &wl_output_interface, 4, this, &Compositor::bind_output);
     seat_global_ = wl_global_create(display_, &wl_seat_interface, 7, this, &Compositor::bind_seat);
     init_xdg_globals();
-    if (!compositor_global_ || !output_global_ || !seat_global_ || !xdg_wm_base_global_ ||
-        !decoration_manager_global_ || wl_display_init_shm(display_) < 0) {
+    if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
+        !decoration_manager_global_ || !xdg_output_manager_global_ ||
+        wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -420,23 +442,6 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
             return false;
         }
         snprintf(socket_name_, sizeof(socket_name_), "%s", auto_name);
-    }
-
-    int dfd = output_.drm_fd();
-    if (dfd >= 0) {
-        drm_source_ =
-            wl_event_loop_add_fd(loop_, dfd, WL_EVENT_READABLE, &Compositor::on_drm_readable, this);
-        if (!drm_source_) {
-            printf("[ERR] compositor: failed to register DRM fd in event loop\n");
-            destroy();
-            return false;
-        }
-    }
-
-    int hfd = output_.hotplug_fd();
-    if (hfd >= 0) {
-        drm_hotplug_source_ =
-            wl_event_loop_add_fd(loop_, hfd, WL_EVENT_READABLE, &Compositor::on_drm_hotplug, this);
     }
 
     if (input_.hotplug_fd >= 0) {
@@ -474,20 +479,522 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
 
     initialized_ = true;
     running_ = true;
-    flip_pending_ = false;
     exit_rc_ = 0;
-    last_sw_cursor_rect_ = cursor_screen_rect();
-    cursor_dirty_ = false;
+
+    if (add_output(output, init_x, init_y) == 0) {
+        printf("[ERR] compositor: failed to initialize primary output (cursor plane or DRM fd)\n");
+        destroy();
+        return false;
+    }
+
+    set_pointer_position(init_x + info.width / 2, init_y + info.height / 2);
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            outputs_[i].last_sw_cursor_rect = output_cursor_local_rect(&outputs_[i]);
+            outputs_[i].cursor_dirty = false;
+            damage_output(&outputs_[i]);
+        }
+    }
+    return true;
+}
+
+Compositor::OutputSlot *Compositor::first_active_output() {
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+const Compositor::OutputSlot *Compositor::first_active_output() const {
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+Compositor::OutputSlot *Compositor::find_output_by_id(uint32_t id) {
+    if (id == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active && outputs_[i].id == id) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+const Compositor::OutputSlot *Compositor::find_output_by_id(uint32_t id) const {
+    if (id == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active && outputs_[i].id == id) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+gfx::Rect Compositor::output_slot_rect(const OutputSlot *slot) const {
+    if (!slot || !slot->active || slot->width <= 0 || slot->height <= 0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{slot->x, slot->y, slot->width, slot->height};
+}
+
+gfx::Rect Compositor::desktop_bounds() const {
+    gfx::Rect bounds{0, 0, 0, 0};
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            bounds = rect_union(bounds, output_slot_rect(&outputs_[i]));
+        }
+    }
+    return bounds;
+}
+
+Compositor::OutputSlot *Compositor::output_at_point(int32_t x, int32_t y) {
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active) {
+            continue;
+        }
+        if (x >= outputs_[i].x && y >= outputs_[i].y && x < outputs_[i].x + outputs_[i].width &&
+            y < outputs_[i].y + outputs_[i].height) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+const Compositor::OutputSlot *Compositor::output_at_point(int32_t x, int32_t y) const {
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active) {
+            continue;
+        }
+        if (x >= outputs_[i].x && y >= outputs_[i].y && x < outputs_[i].x + outputs_[i].width &&
+            y < outputs_[i].y + outputs_[i].height) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+Compositor::OutputSlot *Compositor::output_for_surface(const SurfaceRecord *surf) {
+    if (surf && surf->mapped && !surf->is_cursor && surf->width > 0 && surf->height > 0) {
+        gfx::Rect srect = window_frame_rect(surf);
+        if (srect.empty()) {
+            srect = surface_rect(surf);
+        }
+        OutputSlot *best = nullptr;
+        int64_t best_area = 0;
+        for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+            if (!outputs_[i].active) {
+                continue;
+            }
+            gfx::Rect inter = srect.intersect(output_slot_rect(&outputs_[i]));
+            int64_t area = static_cast<int64_t>(inter.w) * static_cast<int64_t>(inter.h);
+            if (area > best_area) {
+                best_area = area;
+                best = &outputs_[i];
+            }
+        }
+        if (best) {
+            return best;
+        }
+    }
+    OutputSlot *under_ptr = output_at_point(ptr_x_, ptr_y_);
+    return under_ptr ? under_ptr : first_active_output();
+}
+
+const Compositor::OutputSlot *Compositor::output_for_surface(const SurfaceRecord *surf) const {
+    return const_cast<Compositor *>(this)->output_for_surface(surf);
+}
+
+Compositor::OutputSlot *Compositor::output_from_wl_resource(struct wl_resource *wl_output_res) {
+    if (!wl_output_res) {
+        return nullptr;
+    }
+    auto *node = static_cast<OutputResourceNode *>(wl_resource_get_user_data(wl_output_res));
+    if (!node || node->comp != this || !node->slot || !node->slot->active) {
+        return nullptr;
+    }
+    return node->slot;
+}
+
+void Compositor::clamp_point_to_outputs(int32_t x, int32_t y, int32_t *out_x,
+                                        int32_t *out_y) const {
+    if (output_at_point(x, y)) {
+        *out_x = x;
+        *out_y = y;
+        return;
+    }
+
+    bool found = false;
+    int32_t best_x = x;
+    int32_t best_y = y;
+    uint64_t best_d2 = UINT64_MAX;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active || outputs_[i].width <= 0 || outputs_[i].height <= 0) {
+            continue;
+        }
+        int32_t min_x = outputs_[i].x;
+        int32_t max_x = outputs_[i].x + outputs_[i].width - 1;
+        int32_t min_y = outputs_[i].y;
+        int32_t max_y = outputs_[i].y + outputs_[i].height - 1;
+        int32_t cx = x < min_x ? min_x : (x > max_x ? max_x : x);
+        int32_t cy = y < min_y ? min_y : (y > max_y ? max_y : y);
+        int64_t dx = static_cast<int64_t>(x) - static_cast<int64_t>(cx);
+        int64_t dy = static_cast<int64_t>(y) - static_cast<int64_t>(cy);
+        uint64_t d2 = static_cast<uint64_t>(dx * dx) + static_cast<uint64_t>(dy * dy);
+        if (!found || d2 < best_d2) {
+            found = true;
+            best_d2 = d2;
+            best_x = cx;
+            best_y = cy;
+        }
+    }
+    *out_x = best_x;
+    *out_y = best_y;
+}
+
+gfx::Rect Compositor::output_cursor_local_rect(const OutputSlot *slot) const {
+    if (!slot || !slot->active || !slot->out_cursor.visible() ||
+        slot->out_cursor.using_hardware() || !slot->out_cursor.sprite().valid()) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    const gfx::CursorSprite &sp = slot->out_cursor.sprite();
+    return gfx::Rect{slot->out_cursor.x() - sp.hot_x, slot->out_cursor.y() - sp.hot_y, sp.width,
+                     sp.height};
+}
+
+void Compositor::sync_output_cursors(bool sprite_changed) {
+    const OutputSlot *owner = output_at_point(ptr_x_, ptr_y_);
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &outputs_[i];
+        if (!slot->active) {
+            continue;
+        }
+        bool should_show = cursor_.visible() && (slot == owner);
+        int32_t lx = ptr_x_ - slot->x;
+        int32_t ly = ptr_y_ - slot->y;
+
+        bool was_vis = slot->out_cursor.visible();
+        int32_t old_lx = slot->out_cursor.x();
+        int32_t old_ly = slot->out_cursor.y();
+
+        if (sprite_changed) {
+            slot->out_cursor.set_sprite(cursor_.sprite());
+        }
+        if (should_show) {
+            slot->out_cursor.move_to(lx, ly);
+        }
+        if (was_vis != should_show) {
+            slot->out_cursor.set_visible(should_show);
+        }
+
+        if (!slot->out_cursor.using_hardware()) {
+            bool changed = sprite_changed || (was_vis != should_show) ||
+                           (should_show && (old_lx != slot->out_cursor.x() ||
+                                            old_ly != slot->out_cursor.y()));
+            if (changed) {
+                slot->cursor_dirty = true;
+                slot->dirty = true;
+            }
+        }
+    }
+}
+
+void Compositor::set_pointer_position(int32_t x, int32_t y) {
+    int32_t cx = x;
+    int32_t cy = y;
+    clamp_point_to_outputs(x, y, &cx, &cy);
+    ptr_x_ = cx;
+    ptr_y_ = cy;
+
+    gfx::Rect bb = desktop_bounds();
+    int32_t bw = bb.right() > 1 ? static_cast<int32_t>(bb.right()) : 1;
+    int32_t bh = bb.bottom() > 1 ? static_cast<int32_t>(bb.bottom()) : 1;
+    cursor_.set_bounds(bw, bh);
+    cursor_.move_to(cx >= 0 ? cx : 0, cy >= 0 ? cy : 0);
+    sync_output_cursors(false);
+}
+
+void Compositor::update_desktop_bounds() {
+    gfx::Rect bb = desktop_bounds();
+    if (input_initialized_ && bb.w > 0 && bb.h > 0) {
+        gfx_input_set_screen_size(&input_, bb.w, bb.h);
+    }
+    int32_t bw = bb.right() > 1 ? static_cast<int32_t>(bb.right()) : 1;
+    int32_t bh = bb.bottom() > 1 ? static_cast<int32_t>(bb.bottom()) : 1;
+    cursor_.set_bounds(bw, bh);
+}
+
+void Compositor::update_surface_outputs(SurfaceRecord *surf) {
+    if (!surf || !surf->resource) {
+        return;
+    }
+    gfx::Rect srect = is_surface_visible(surf) ? surface_rect(surf) : gfx::Rect{0, 0, 0, 0};
+    struct wl_client *client = wl_resource_get_client(surf->resource);
+    uint32_t new_mask = 0;
+
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        uint32_t bit = 1u << i;
+        bool was_in = (surf->entered_outputs_mask & bit) != 0;
+        bool now_in = outputs_[i].active && !srect.empty() &&
+                      !srect.intersect(output_slot_rect(&outputs_[i])).empty();
+        if (now_in) {
+            new_mask |= bit;
+        }
+        if (now_in != was_in && outputs_[i].active) {
+            OutputResourceNode *node = nullptr;
+            wl_list_for_each(node, &outputs_[i].clients, link) {
+                if (wl_resource_get_client(node->resource) == client) {
+                    if (now_in) {
+                        wl_surface_send_enter(surf->resource, node->resource);
+                    } else {
+                        wl_surface_send_leave(surf->resource, node->resource);
+                    }
+                }
+            }
+        }
+    }
+    surf->entered_outputs_mask = new_mask;
+}
+
+void Compositor::update_all_surface_outputs() {
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        update_surface_outputs(surf);
+    }
+}
+
+uint32_t Compositor::add_output(Output output, int32_t x, int32_t y) {
+    if (!initialized_ || !output.valid()) {
+        return 0;
+    }
+
+    OutputSlot *slot = nullptr;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active) {
+            slot = &outputs_[i];
+            slot->slot_index = static_cast<uint8_t>(i);
+            break;
+        }
+    }
+    if (!slot) {
+        return 0;
+    }
+
+    OutputInfo info = output.info();
+    if (info.width <= 0 || info.height <= 0) {
+        return 0;
+    }
+
+    slot->comp = this;
+    slot->id = next_output_id_++;
+    slot->active = true;
+    slot->backend = output;
+    slot->x = x;
+    slot->y = y;
+    slot->width = info.width;
+    slot->height = info.height;
+    slot->refresh_hz = info.refresh_hz > 0 ? info.refresh_hz : 60u;
+    slot->mm_width = info.mm_width;
+    slot->mm_height = info.mm_height;
+    snprintf(slot->name, sizeof(slot->name), "%s", info.name[0] ? info.name : "OUT");
+
+    slot->out_cursor.set_bounds(slot->width, slot->height);
+    slot->out_cursor.set_sprite(cursor_.sprite());
+    slot->out_cursor.set_visible(false);
+    if (!slot->backend.attach_cursor(&slot->out_cursor, cursor_mode_)) {
+        slot->active = false;
+        slot->backend = Output();
+        return 0;
+    }
+    slot->cursor_attached = true;
+
+    wl_list_init(&slot->clients);
+    wl_list_init(&slot->xdg_outputs);
+    wl_list_init(&slot->inflight_frame_callbacks);
+    slot->pending_damage.clear();
+    slot->prev_damage.clear();
+    slot->full_repaint_remaining = 0;
+    slot->last_sw_cursor_rect = gfx::Rect{0, 0, 0, 0};
+    slot->cursor_dirty = false;
+    slot->dirty = false;
+    slot->flip_pending = false;
+
+    slot->global =
+        wl_global_create(display_, &wl_output_interface, 4, slot, &Compositor::bind_output);
+    if (!slot->global) {
+        slot->backend.detach_cursor(&slot->out_cursor);
+        slot->cursor_attached = false;
+        slot->active = false;
+        slot->backend = Output();
+        return 0;
+    }
+
+    output_count_++;
+    sync_output_fd_sources();
+    update_desktop_bounds();
+    sync_output_cursors(false);
+    slot->last_sw_cursor_rect = output_cursor_local_rect(slot);
+    slot->cursor_dirty = false;
+    damage_output(slot);
+    update_all_surface_outputs();
+    return slot->id;
+}
+
+bool Compositor::remove_output(uint32_t output_id) {
+    if (!initialized_ || output_count_ <= 1) {
+        return false;
+    }
+    OutputSlot *slot = find_output_by_id(output_id);
+    if (!slot) {
+        return false;
+    }
+
+    /* Fire any in-flight frame callbacks on this output so clients do not stall. */
+    finish_output_frame(slot);
+
+    /* Notify mapped surfaces leaving this output before removing its resources. */
+    uint32_t bit = 1u << slot->slot_index;
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if ((surf->entered_outputs_mask & bit) != 0) {
+            struct wl_client *client = wl_resource_get_client(surf->resource);
+            OutputResourceNode *node = nullptr;
+            wl_list_for_each(node, &slot->clients, link) {
+                if (wl_resource_get_client(node->resource) == client) {
+                    wl_surface_send_leave(surf->resource, node->resource);
+                }
+            }
+            surf->entered_outputs_mask &= ~bit;
+        }
+    }
+
+    OutputResourceNode *onode = nullptr;
+    OutputResourceNode *otmp = nullptr;
+    wl_list_for_each_safe(onode, otmp, &slot->clients, link) {
+        onode->slot = nullptr;
+        wl_list_remove(&onode->link);
+        wl_list_init(&onode->link);
+    }
+
+    XdgOutputNode *xnode = nullptr;
+    XdgOutputNode *xtmp = nullptr;
+    wl_list_for_each_safe(xnode, xtmp, &slot->xdg_outputs, link) {
+        xnode->slot = nullptr;
+        xnode->wl_output_resource = nullptr;
+        wl_list_remove(&xnode->link);
+        wl_list_init(&xnode->link);
+    }
+
+    if (slot->global) {
+        wl_global_destroy(slot->global);
+        slot->global = nullptr;
+    }
+    if (slot->cursor_attached) {
+        slot->backend.detach_cursor(&slot->out_cursor);
+        slot->cursor_attached = false;
+    }
+    slot->out_cursor.set_visible(false);
+    slot->backend = Output();
+    slot->active = false;
+    slot->flip_pending = false;
+    slot->dirty = false;
+    slot->pending_damage.clear();
+    slot->prev_damage.clear();
+    output_count_--;
+
+    sync_output_fd_sources();
+    update_desktop_bounds();
+    set_pointer_position(ptr_x_, ptr_y_);
+
+    /* Relocate any visible window that fell completely outside all remaining monitors. */
+    OutputSlot *fallback = first_active_output();
+    if (fallback) {
+        wl_list_for_each(surf, &surfaces_, link) {
+            if (!is_surface_visible(surf)) {
+                continue;
+            }
+            gfx::Rect frect = window_frame_rect(surf);
+            bool visible_somewhere = false;
+            for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+                if (outputs_[i].active && !frect.intersect(output_slot_rect(&outputs_[i])).empty()) {
+                    visible_somewhere = true;
+                    break;
+                }
+            }
+            if (!visible_somewhere) {
+                int32_t top_off = has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0;
+                move_surface(surf, fallback->x + 32, fallback->y + top_off + 32);
+            }
+        }
+    }
+
+    update_all_surface_outputs();
+    update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
     damage_all();
     return true;
 }
 
-gfx::Rect Compositor::output_rect() const {
-    if (!output_.valid()) {
-        return gfx::Rect{0, 0, 0, 0};
+bool Compositor::set_output_position(uint32_t output_id, int32_t x, int32_t y) {
+    if (!initialized_) {
+        return false;
     }
-    OutputInfo info = output_.info();
-    return gfx::Rect{0, 0, info.width, info.height};
+    OutputSlot *slot = find_output_by_id(output_id);
+    if (!slot) {
+        return false;
+    }
+    if (slot->x == x && slot->y == y) {
+        return true;
+    }
+    slot->x = x;
+    slot->y = y;
+
+    OutputResourceNode *node = nullptr;
+    wl_list_for_each(node, &slot->clients, link) {
+        send_output_info(slot, node->resource, false);
+    }
+    broadcast_xdg_output_info(slot);
+
+    update_desktop_bounds();
+    set_pointer_position(ptr_x_, ptr_y_);
+    update_all_surface_outputs();
+    damage_all();
+    return true;
+}
+
+OutputLayoutInfo Compositor::output_layout(size_t index) const {
+    OutputLayoutInfo info{};
+    size_t seen = 0;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active) {
+            continue;
+        }
+        if (seen == index) {
+            info.id = outputs_[i].id;
+            info.x = outputs_[i].x;
+            info.y = outputs_[i].y;
+            info.width = outputs_[i].width;
+            info.height = outputs_[i].height;
+            info.refresh_hz = outputs_[i].refresh_hz;
+            snprintf(info.name, sizeof(info.name), "%s", outputs_[i].name);
+            return info;
+        }
+        seen++;
+    }
+    return info;
+}
+
+uint32_t Compositor::output_id_at_point(int32_t x, int32_t y) const {
+    const OutputSlot *slot = output_at_point(x, y);
+    return slot ? slot->id : 0;
 }
 
 gfx::Rect Compositor::surface_rect(const SurfaceRecord *surf) const {
@@ -497,38 +1004,51 @@ gfx::Rect Compositor::surface_rect(const SurfaceRecord *surf) const {
     return gfx::Rect{surf->x, surf->y, surf->width, surf->height};
 }
 
-gfx::Rect Compositor::cursor_screen_rect() const {
-    if (!cursor_.visible() || cursor_.using_hardware() || !cursor_.sprite().valid()) {
-        return gfx::Rect{0, 0, 0, 0};
-    }
-    const gfx::CursorSprite &sp = cursor_.sprite();
-    return gfx::Rect{cursor_.x() - sp.hot_x, cursor_.y() - sp.hot_y, sp.width, sp.height};
-}
-
 void Compositor::add_damage_rect(const gfx::Rect &r) {
-    gfx::Rect clipped = r.intersect(output_rect());
-    if (clipped.empty()) {
+    if (r.empty()) {
         return;
     }
-    pending_damage_.add(clipped);
-    dirty_ = true;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &outputs_[i];
+        if (!slot->active) {
+            continue;
+        }
+        gfx::Rect inter = r.intersect(output_slot_rect(slot));
+        if (!inter.empty()) {
+            gfx::Rect local{inter.x - slot->x, inter.y - slot->y, inter.w, inter.h};
+            slot->pending_damage.add(local);
+            slot->dirty = true;
+        }
+    }
+}
+
+void Compositor::damage_output(OutputSlot *slot) {
+    if (!slot || !slot->active) {
+        return;
+    }
+    slot->full_repaint_remaining = 2;
+    slot->prev_damage.clear();
+    slot->pending_damage.clear();
+    if (slot->width > 0 && slot->height > 0) {
+        slot->pending_damage.add(gfx::Rect{0, 0, slot->width, slot->height});
+        slot->dirty = true;
+    }
 }
 
 void Compositor::damage_all() {
-    gfx::Rect full = output_rect();
-    full_repaint_remaining_ = 2;
-    prev_damage_.clear();
-    pending_damage_.clear();
-    if (!full.empty()) {
-        pending_damage_.add(full);
-        dirty_ = true;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            damage_output(&outputs_[i]);
+        }
     }
 }
 
 void Compositor::mark_cursor_dirty() {
-    if (!cursor_.using_hardware()) {
-        cursor_dirty_ = true;
-        dirty_ = true;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active && !outputs_[i].out_cursor.using_hardware()) {
+            outputs_[i].cursor_dirty = true;
+            outputs_[i].dirty = true;
+        }
     }
 }
 
@@ -618,6 +1138,7 @@ void Compositor::move_surface(SurfaceRecord *surf, int32_t x, int32_t y) {
     if (is_surface_visible(surf)) {
         add_damage_rect(old_rect);
         add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
     }
 }
 
@@ -671,7 +1192,7 @@ void Compositor::restore_default_cursor() {
     if (was_custom) {
         cursor_.set_shape(gfx::CursorShape::Arrow);
         cursor_.set_visible(true);
-        mark_cursor_dirty();
+        sync_output_cursors(true);
     }
 }
 
@@ -683,7 +1204,7 @@ void Compositor::apply_cursor_surface() {
         !cursor_surface_->cursor_sprite->valid()) {
         if (cursor_.visible()) {
             cursor_.set_visible(false);
-            mark_cursor_dirty();
+            sync_output_cursors(false);
         }
         return;
     }
@@ -692,7 +1213,7 @@ void Compositor::apply_cursor_surface() {
     sp.hot_y = cursor_hot_y_;
     cursor_.set_sprite(sp);
     cursor_.set_visible(true);
-    mark_cursor_dirty();
+    sync_output_cursors(true);
 }
 
 void Compositor::set_pointer_focus(SurfaceRecord *surf, int32_t lx, int32_t ly) {
@@ -950,6 +1471,78 @@ void Compositor::cancel_key_repeat() {
     repeat_key_ = 0;
 }
 
+void Compositor::clear_output_fd_sources() {
+    for (size_t i = 0; i < drm_source_count_; i++) {
+        if (drm_sources_[i].source) {
+            wl_event_source_remove(drm_sources_[i].source);
+            drm_sources_[i].source = nullptr;
+        }
+        drm_sources_[i].fd = -1;
+    }
+    drm_source_count_ = 0;
+
+    for (size_t i = 0; i < hotplug_source_count_; i++) {
+        if (hotplug_sources_[i].source) {
+            wl_event_source_remove(hotplug_sources_[i].source);
+            hotplug_sources_[i].source = nullptr;
+        }
+        hotplug_sources_[i].fd = -1;
+    }
+    hotplug_source_count_ = 0;
+}
+
+void Compositor::sync_output_fd_sources() {
+    if (!loop_) {
+        return;
+    }
+    clear_output_fd_sources();
+
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (!outputs_[i].active) {
+            continue;
+        }
+        int dfd = outputs_[i].backend.drm_fd();
+        if (dfd >= 0) {
+            bool exists = false;
+            for (size_t j = 0; j < drm_source_count_; j++) {
+                if (drm_sources_[j].fd == dfd) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists && drm_source_count_ < MAX_OUTPUTS) {
+                struct wl_event_source *src = wl_event_loop_add_fd(
+                    loop_, dfd, WL_EVENT_READABLE, &Compositor::on_drm_readable, this);
+                if (src) {
+                    drm_sources_[drm_source_count_].fd = dfd;
+                    drm_sources_[drm_source_count_].source = src;
+                    drm_source_count_++;
+                }
+            }
+        }
+
+        int hfd = outputs_[i].backend.hotplug_fd();
+        if (hfd >= 0) {
+            bool exists = false;
+            for (size_t j = 0; j < hotplug_source_count_; j++) {
+                if (hotplug_sources_[j].fd == hfd) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists && hotplug_source_count_ < MAX_OUTPUTS) {
+                struct wl_event_source *src = wl_event_loop_add_fd(
+                    loop_, hfd, WL_EVENT_READABLE, &Compositor::on_drm_hotplug, this);
+                if (src) {
+                    hotplug_sources_[hotplug_source_count_].fd = hfd;
+                    hotplug_sources_[hotplug_source_count_].source = src;
+                    hotplug_source_count_++;
+                }
+            }
+        }
+    }
+}
+
 void Compositor::clear_input_sources() {
     for (size_t i = 0; i < input_source_count_; i++) {
         if (input_sources_[i].source) {
@@ -998,17 +1591,10 @@ void Compositor::destroy() {
     cancel_key_repeat();
 
     clear_input_sources();
+    clear_output_fd_sources();
     if (input_hotplug_source_) {
         wl_event_source_remove(input_hotplug_source_);
         input_hotplug_source_ = nullptr;
-    }
-    if (drm_hotplug_source_) {
-        wl_event_source_remove(drm_hotplug_source_);
-        drm_hotplug_source_ = nullptr;
-    }
-    if (drm_source_) {
-        wl_event_source_remove(drm_source_);
-        drm_source_ = nullptr;
     }
     if (sigint_source_) {
         wl_event_source_remove(sigint_source_);
@@ -1039,13 +1625,15 @@ void Compositor::destroy() {
         }
         wl_display_destroy_clients(display_);
         destroy_xdg_globals();
+        for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+            if (outputs_[i].global) {
+                wl_global_destroy(outputs_[i].global);
+                outputs_[i].global = nullptr;
+            }
+        }
         if (seat_global_) {
             wl_global_destroy(seat_global_);
             seat_global_ = nullptr;
-        }
-        if (output_global_) {
-            wl_global_destroy(output_global_);
-            output_global_ = nullptr;
         }
         if (compositor_global_) {
             wl_global_destroy(compositor_global_);
@@ -1056,22 +1644,37 @@ void Compositor::destroy() {
         loop_ = nullptr;
     }
 
-    if (output_.valid()) {
-        output_.detach_cursor(&cursor_);
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].cursor_attached && outputs_[i].backend.valid()) {
+            outputs_[i].backend.detach_cursor(&outputs_[i].out_cursor);
+        }
+        outputs_[i].cursor_attached = false;
+        outputs_[i].out_cursor.set_visible(false);
+        outputs_[i].active = false;
+        outputs_[i].id = 0;
+        outputs_[i].backend = Output();
+        outputs_[i].pending_damage.clear();
+        outputs_[i].prev_damage.clear();
+        outputs_[i].full_repaint_remaining = 0;
+        outputs_[i].last_sw_cursor_rect = gfx::Rect{0, 0, 0, 0};
+        outputs_[i].cursor_dirty = false;
+        outputs_[i].dirty = false;
+        outputs_[i].flip_pending = false;
+        wl_list_init(&outputs_[i].clients);
+        wl_list_init(&outputs_[i].xdg_outputs);
+        wl_list_init(&outputs_[i].inflight_frame_callbacks);
     }
+    output_count_ = 0;
+    next_output_id_ = 1;
+
     if (input_initialized_) {
         gfx_input_close(&input_);
         input_initialized_ = false;
     }
 
     initialized_ = false;
-    dirty_ = false;
-    flip_pending_ = false;
-    pending_damage_.clear();
-    prev_damage_.clear();
-    full_repaint_remaining_ = 0;
-    last_sw_cursor_rect_ = gfx::Rect{0, 0, 0, 0};
-    cursor_dirty_ = false;
+    ptr_x_ = 0;
+    ptr_y_ = 0;
     pointer_enter_serial_ = 0;
     last_button_serial_ = 0;
     cursor_hot_x_ = 0;
@@ -1104,21 +1707,22 @@ void Compositor::destroy() {
     last_frame_drawn_surfaces_ = 0;
     next_surface_id_ = 1;
     next_surface_slot_ = 0;
-    wl_list_init(&output_clients_);
     wl_list_init(&seat_resources_);
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
-    wl_list_init(&inflight_frame_callbacks_);
     socket_name_[0] = '\0';
 }
 
-void Compositor::finish_frame() {
+void Compositor::finish_output_frame(OutputSlot *slot) {
+    if (!slot) {
+        return;
+    }
     uint32_t now_ms = monotonic_ms();
     struct wl_list to_fire;
     wl_list_init(&to_fire);
-    wl_list_insert_list(&to_fire, &inflight_frame_callbacks_);
-    wl_list_init(&inflight_frame_callbacks_);
+    wl_list_insert_list(&to_fire, &slot->inflight_frame_callbacks);
+    wl_list_init(&slot->inflight_frame_callbacks);
 
     FrameCallbackNode *cb = nullptr;
     FrameCallbackNode *tmp = nullptr;
@@ -1128,58 +1732,60 @@ void Compositor::finish_frame() {
         wl_resource_destroy(res);
     }
 
-    if (verbose_) {
-        OutputInfo after = output_.info();
-        printf("[FRAME] flips=%llu pos=%d,%d clients=%zu surfaces=%zu dmg=%llu\n",
-               static_cast<unsigned long long>(after.flip_count), cursor_.x(), cursor_.y(),
-               active_clients_, mapped_surfaces_,
-               static_cast<unsigned long long>(last_frame_damaged_pixels_));
+    if (verbose_ && slot->active) {
+        OutputInfo after = slot->backend.info();
+        printf("[FRAME] flips=%llu pos=%d,%d clients=%zu surfaces=%zu dmg=%llu out=%s\n",
+               static_cast<unsigned long long>(after.flip_count), ptr_x_, ptr_y_, active_clients_,
+               mapped_surfaces_, static_cast<unsigned long long>(last_frame_damaged_pixels_),
+               slot->name);
         fflush(stdout);
     }
 }
 
-bool Compositor::render_frame() {
-    if (!initialized_ || flip_pending_) {
+bool Compositor::render_output(OutputSlot *slot) {
+    if (!initialized_ || !slot || !slot->active || slot->flip_pending) {
         return false;
     }
 
-    gfx::Rect full_rect = output_rect();
-    if (full_rect.empty()) {
+    gfx::Rect local_full{0, 0, slot->width, slot->height};
+    if (local_full.empty()) {
         return false;
     }
 
-    /* Fold coalesced software cursor movement into scene damage once per frame. */
-    if (cursor_dirty_) {
-        gfx::Rect cur = cursor_screen_rect();
-        if (!last_sw_cursor_rect_.empty()) {
-            pending_damage_.add(last_sw_cursor_rect_.intersect(full_rect));
+    /* Fold coalesced software cursor movement on this output into local damage once per frame. */
+    if (slot->cursor_dirty) {
+        gfx::Rect cur = output_cursor_local_rect(slot);
+        if (!slot->last_sw_cursor_rect.empty()) {
+            slot->pending_damage.add(slot->last_sw_cursor_rect.intersect(local_full));
         }
         if (!cur.empty()) {
-            pending_damage_.add(cur.intersect(full_rect));
+            slot->pending_damage.add(cur.intersect(local_full));
         }
-        last_sw_cursor_rect_ = cur;
-        cursor_dirty_ = false;
+        slot->last_sw_cursor_rect = cur;
+        slot->cursor_dirty = false;
     }
 
-    Region scene_damage = pending_damage_;
-    scene_damage.intersect_rect(full_rect);
+    Region scene_damage = slot->pending_damage;
+    scene_damage.intersect_rect(local_full);
 
     /* Double-buffered swapchain (buffer age = 2): back buffer needs prev_damage U scene_damage. */
     Region repaint;
-    if (full_repaint_remaining_ > 0) {
-        repaint.add(full_rect);
+    if (slot->full_repaint_remaining > 0) {
+        repaint.add(local_full);
     } else {
         repaint = scene_damage;
-        repaint.union_with(prev_damage_);
-        repaint.intersect_rect(full_rect);
+        repaint.union_with(slot->prev_damage);
+        repaint.intersect_rect(local_full);
     }
 
-    if (!output_.begin_frame()) {
+    if (!slot->backend.begin_frame()) {
         return false;
     }
 
     uint64_t backdrop_px = 0;
     uint64_t drawn_surfaces = 0;
+    const int32_t ox = slot->x;
+    const int32_t oy = slot->y;
 
     if (!repaint.empty()) {
         SurfaceRecord *surf = nullptr;
@@ -1189,7 +1795,7 @@ bool Compositor::render_frame() {
             }
         }
 
-        /* Top-to-bottom visibility pass: compute per-surface clipped damage and cull occluded areas. */
+        /* Top-to-bottom visibility pass in output-local coordinates. */
         Region visible = repaint;
         wl_list_for_each_reverse(surf, &surfaces_, link) {
             surf->render_clip.clear();
@@ -1200,29 +1806,32 @@ bool Compositor::render_frame() {
             if (frect.empty()) {
                 continue;
             }
+            gfx::Rect local_frect{frect.x - ox, frect.y - oy, frect.w, frect.h};
             surf->render_clip = visible;
-            surf->render_clip.intersect_rect(frect);
+            surf->render_clip.intersect_rect(local_frect);
             if (surf->render_clip.empty()) {
                 continue;
             }
             gfx::Rect srect = surface_rect(surf);
+            gfx::Rect local_srect{srect.x - ox, srect.y - oy, srect.w, srect.h};
             if (surf->format == BufferFormat::Xrgb8888) {
-                visible.subtract(srect, true);
+                visible.subtract(local_srect, true);
             } else if (!surf->opaque_region.empty()) {
                 Region op = surf->opaque_region;
                 op.intersect_rect(gfx::Rect{0, 0, srect.w, srect.h});
-                op.translate(srect.x, srect.y);
+                op.translate(local_srect.x, local_srect.y);
                 visible.subtract_region(op, true);
             }
             if (has_ssd(surf)) {
-                visible.subtract(ssd_titlebar_rect(surf->x, surf->y, surf->width), true);
+                gfx::Rect tb = ssd_titlebar_rect(surf->x - ox, surf->y - oy, surf->width);
+                visible.subtract(tb, true);
             }
         }
 
         /* Paint only visible (unoccluded) damaged backdrop regions. */
         backdrop_px = visible.area();
         for (size_t i = 0; i < visible.count(); i++) {
-            output_.fill_rect(visible.rects()[i], BACKDROP_COLOR);
+            slot->backend.fill_rect(visible.rects()[i], BACKDROP_COLOR);
         }
 
         /* Composite visible surface slices and SSD frames bottom-to-top with alpha blending. */
@@ -1233,54 +1842,57 @@ bool Compositor::render_frame() {
             drawn_surfaces++;
             bool ssd = has_ssd(surf);
             XdgToplevelRecord *tl = ssd ? surf->xdg_surface->toplevel : nullptr;
+            int32_t sx = surf->x - ox;
+            int32_t sy = surf->y - oy;
             for (size_t i = 0; i < surf->render_clip.count(); i++) {
                 const gfx::Rect &clip = surf->render_clip.rects()[i];
                 if (ssd && tl) {
                     if (tl->titlebar_tex) {
-                        output_.blit_texture(tl->titlebar_tex, surf->x,
-                                             surf->y - SSD_TITLEBAR_HEIGHT, &clip);
+                        slot->backend.blit_texture(tl->titlebar_tex, sx, sy - SSD_TITLEBAR_HEIGHT,
+                                                   &clip);
                     }
-                    DecorationRenderer::draw_border(output_, surf->x, surf->y, surf->width,
+                    DecorationRenderer::draw_border(slot->backend, sx, sy, surf->width,
                                                     surf->height, tl->activated, clip);
                 }
-                output_.blit_texture(surf->texture, surf->x, surf->y, &clip);
+                slot->backend.blit_texture(surf->texture, sx, sy, &clip);
             }
         }
 
         /* Draw software cursor clipped strictly to repainted rects to avoid shadow double-blending. */
-        if (!cursor_.using_hardware()) {
-            gfx::Rect crect = cursor_screen_rect();
+        if (!slot->out_cursor.using_hardware() && slot->out_cursor.visible()) {
+            gfx::Rect crect = output_cursor_local_rect(slot);
             if (!crect.empty()) {
                 for (size_t i = 0; i < repaint.count(); i++) {
                     gfx::Rect cclip = repaint.rects()[i].intersect(crect);
                     if (!cclip.empty()) {
-                        output_.draw_cursor(cursor_, &cclip);
+                        slot->backend.draw_cursor(slot->out_cursor, &cclip);
                     }
                 }
             }
         }
     }
 
-    /* Snapshot callbacks committed before this frame so they fire when this flip completes. */
+    /* Snapshot callbacks for surfaces whose primary output is this slot. */
     SurfaceRecord *surf = nullptr;
     wl_list_for_each(surf, &surfaces_, link) {
-        if (!wl_list_empty(&surf->committed_frame_callbacks)) {
-            wl_list_insert_list(inflight_frame_callbacks_.prev, &surf->committed_frame_callbacks);
+        if (!wl_list_empty(&surf->committed_frame_callbacks) && output_for_surface(surf) == slot) {
+            wl_list_insert_list(slot->inflight_frame_callbacks.prev,
+                                &surf->committed_frame_callbacks);
             wl_list_init(&surf->committed_frame_callbacks);
         }
     }
 
     bool pending = false;
-    if (!output_.present(repaint.rects(), repaint.count(), &pending)) {
-        printf("[ERR] compositor: output present failed: %s\n", strerror(errno));
+    if (!slot->backend.present(repaint.rects(), repaint.count(), &pending)) {
+        printf("[ERR] compositor: output %s present failed: %s\n", slot->name, strerror(errno));
         return false;
     }
 
-    if (full_repaint_remaining_ > 0) {
-        full_repaint_remaining_--;
+    if (slot->full_repaint_remaining > 0) {
+        slot->full_repaint_remaining--;
     }
-    prev_damage_ = scene_damage;
-    pending_damage_.clear();
+    slot->prev_damage = scene_damage;
+    slot->pending_damage.clear();
 
     uint64_t dmg_px = repaint.area();
     total_frames_rendered_++;
@@ -1289,22 +1901,28 @@ bool Compositor::render_frame() {
     last_frame_backdrop_pixels_ = backdrop_px;
     last_frame_drawn_surfaces_ = drawn_surfaces;
 
-    dirty_ = false;
-    flip_pending_ = pending;
+    slot->dirty = false;
+    slot->flip_pending = pending;
 
-    if (!flip_pending_) {
-        finish_frame();
+    if (!slot->flip_pending) {
+        finish_output_frame(slot);
     }
     return true;
+}
+
+void Compositor::render_dirty_outputs() {
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active && outputs_[i].dirty && !outputs_[i].flip_pending) {
+            render_output(&outputs_[i]);
+        }
+    }
 }
 
 int Compositor::step(int timeout_ms) {
     if (!initialized_) {
         return -1;
     }
-    if (dirty_ && !flip_pending_) {
-        render_frame();
-    }
+    render_dirty_outputs();
     wl_display_flush_clients(display_);
 
     int rc = wl_event_loop_dispatch(loop_, timeout_ms);
@@ -1315,8 +1933,8 @@ int Compositor::step(int timeout_ms) {
         return -1;
     }
 
-    if (running_ && dirty_ && !flip_pending_) {
-        render_frame();
+    if (running_) {
+        render_dirty_outputs();
     }
     wl_display_flush_clients(display_);
     return 0;
@@ -1345,25 +1963,30 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
 
     switch (ev.type) {
     case GFX_INPUT_POINTER_MOTION: {
-        int32_t ox = cursor_.x();
-        int32_t oy = cursor_.y();
-        cursor_.move_by(ev.dx, ev.dy);
-        if (cursor_.x() != ox || cursor_.y() != oy) {
-            mark_cursor_dirty();
-            if (!handle_grab_motion(cursor_.x(), cursor_.y())) {
-                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, true);
+        int32_t ox = ptr_x_;
+        int32_t oy = ptr_y_;
+        int64_t nx = static_cast<int64_t>(ox) + static_cast<int64_t>(ev.dx);
+        int64_t ny = static_cast<int64_t>(oy) + static_cast<int64_t>(ev.dy);
+        if (nx < INT32_MIN) nx = INT32_MIN;
+        if (nx > INT32_MAX) nx = INT32_MAX;
+        if (ny < INT32_MIN) ny = INT32_MIN;
+        if (ny > INT32_MAX) ny = INT32_MAX;
+        set_pointer_position(static_cast<int32_t>(nx), static_cast<int32_t>(ny));
+        if (ptr_x_ != ox || ptr_y_ != oy) {
+            if (!handle_grab_motion(ptr_x_, ptr_y_)) {
+                update_pointer_focus(ptr_x_, ptr_y_, time_ms, true);
             }
         }
         break;
     }
     case GFX_INPUT_POINTER_ABS: {
-        int32_t ox = cursor_.x();
-        int32_t oy = cursor_.y();
-        cursor_.move_to(ev.x, ev.y);
-        if (cursor_.x() != ox || cursor_.y() != oy) {
-            mark_cursor_dirty();
-            if (!handle_grab_motion(cursor_.x(), cursor_.y())) {
-                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, true);
+        int32_t ox = ptr_x_;
+        int32_t oy = ptr_y_;
+        gfx::Rect bb = desktop_bounds();
+        set_pointer_position(bb.x + ev.x, bb.y + ev.y);
+        if (ptr_x_ != ox || ptr_y_ != oy) {
+            if (!handle_grab_motion(ptr_x_, ptr_y_)) {
+                update_pointer_focus(ptr_x_, ptr_y_, time_ms, true);
             }
         }
         break;
@@ -1389,7 +2012,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
                 if (handle_wm_button_press(ev.code, time_ms)) {
                     break;
                 }
-                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, false);
+                update_pointer_focus(ptr_x_, ptr_y_, time_ms, false);
             }
             if (pointer_focus_) {
                 struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
@@ -1425,7 +2048,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
                 }
             }
             if (pressed_button_count_ == 0) {
-                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, false);
+                update_pointer_focus(ptr_x_, ptr_y_, time_ms, false);
             }
         }
         break;
@@ -1550,23 +2173,23 @@ void Compositor::drain_input_queue() {
     }
 }
 
-void Compositor::send_output_info(struct wl_resource *resource, bool initial) {
-    OutputInfo info = output_.info();
-    uint32_t version = static_cast<uint32_t>(wl_resource_get_version(resource));
-    int32_t refresh_mhz = static_cast<int32_t>(info.refresh_hz * 1000u);
-
-    if (initial) {
-        wl_output_send_geometry(resource, 0, 0, static_cast<int32_t>(info.mm_width),
-                                static_cast<int32_t>(info.mm_height), WL_OUTPUT_SUBPIXEL_UNKNOWN,
-                                "WinLinux", info.name, WL_OUTPUT_TRANSFORM_NORMAL);
+void Compositor::send_output_info(OutputSlot *slot, struct wl_resource *resource, bool initial) {
+    if (!slot || !slot->active || !resource) {
+        return;
     }
-    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, info.width,
-                        info.height, refresh_mhz);
+    uint32_t version = static_cast<uint32_t>(wl_resource_get_version(resource));
+    int32_t refresh_mhz = static_cast<int32_t>(slot->refresh_hz * 1000u);
+
+    wl_output_send_geometry(resource, slot->x, slot->y, static_cast<int32_t>(slot->mm_width),
+                            static_cast<int32_t>(slot->mm_height), WL_OUTPUT_SUBPIXEL_UNKNOWN,
+                            "WinLinux", slot->name, WL_OUTPUT_TRANSFORM_NORMAL);
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, slot->width,
+                        slot->height, refresh_mhz);
     if (initial && version >= WL_OUTPUT_SCALE_SINCE_VERSION) {
         wl_output_send_scale(resource, 1);
     }
     if (initial && version >= WL_OUTPUT_NAME_SINCE_VERSION) {
-        wl_output_send_name(resource, info.name);
+        wl_output_send_name(resource, slot->name);
     }
     if (initial && version >= WL_OUTPUT_DESCRIPTION_SINCE_VERSION) {
         wl_output_send_description(resource, "WinLinux Display Output");
@@ -1576,22 +2199,47 @@ void Compositor::send_output_info(struct wl_resource *resource, bool initial) {
     }
 }
 
-void Compositor::notify_output_changed() {
+void Compositor::notify_output_changed(uint32_t output_id) {
     if (!initialized_) {
         return;
     }
-    OutputInfo info = output_.info();
-    gfx_input_set_screen_size(&input_, info.width, info.height);
-    cursor_.set_bounds(info.width, info.height);
-    flip_pending_ = false;
-    last_sw_cursor_rect_ = cursor_screen_rect();
-    cursor_dirty_ = false;
-    damage_all();
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &outputs_[i];
+        if (!slot->active) {
+            continue;
+        }
+        if (output_id != 0 && slot->id != output_id) {
+            continue;
+        }
+        OutputInfo info = slot->backend.info();
+        if (info.width > 0 && info.height > 0) {
+            slot->width = info.width;
+            slot->height = info.height;
+        }
+        if (info.refresh_hz > 0) {
+            slot->refresh_hz = info.refresh_hz;
+        }
+        slot->mm_width = info.mm_width;
+        slot->mm_height = info.mm_height;
+        if (info.name[0]) {
+            snprintf(slot->name, sizeof(slot->name), "%s", info.name);
+        }
+        slot->out_cursor.set_bounds(slot->width, slot->height);
+        slot->flip_pending = false;
+        slot->last_sw_cursor_rect = output_cursor_local_rect(slot);
+        slot->cursor_dirty = false;
+        damage_output(slot);
 
-    ResourceNode *node = nullptr;
-    wl_list_for_each(node, &output_clients_, link) {
-        send_output_info(node->resource, false);
+        OutputResourceNode *node = nullptr;
+        wl_list_for_each(node, &slot->clients, link) {
+            send_output_info(slot, node->resource, false);
+        }
+        broadcast_xdg_output_info(slot);
     }
+
+    update_desktop_bounds();
+    set_pointer_position(ptr_x_, ptr_y_);
+    update_all_surface_outputs();
 }
 
 CompositorStats Compositor::stats() const {
@@ -1602,7 +2250,13 @@ CompositorStats Compositor::stats() const {
     s.mapped_surfaces = mapped_surfaces_;
     s.active_regions = active_regions_;
     s.committed_buffers = committed_buffers_;
-    s.flip_count = output_.valid() ? output_.info().flip_count : 0;
+    uint64_t flips = 0;
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active) {
+            flips += outputs_[i].backend.info().flip_count;
+        }
+    }
+    s.flip_count = flips;
     s.total_frames_rendered = total_frames_rendered_;
     s.total_damaged_pixels = total_damaged_pixels_;
     s.last_frame_damaged_pixels = last_frame_damaged_pixels_;
@@ -1613,22 +2267,32 @@ CompositorStats Compositor::stats() const {
 }
 
 int Compositor::on_drm_readable(int fd, uint32_t mask, void *data) {
-    (void)fd;
     (void)mask;
     auto *self = static_cast<Compositor *>(data);
-    if (self->output_.handle_page_flip()) {
-        self->flip_pending_ = false;
-        self->finish_frame();
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &self->outputs_[i];
+        if (!slot->active || slot->backend.drm_fd() != fd) {
+            continue;
+        }
+        if (slot->backend.handle_page_flip()) {
+            slot->flip_pending = false;
+            self->finish_output_frame(slot);
+        }
     }
     return 0;
 }
 
 int Compositor::on_drm_hotplug(int fd, uint32_t mask, void *data) {
-    (void)fd;
     (void)mask;
     auto *self = static_cast<Compositor *>(data);
-    if (self->output_.handle_hotplug()) {
-        self->notify_output_changed();
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &self->outputs_[i];
+        if (!slot->active || slot->backend.hotplug_fd() != fd) {
+            continue;
+        }
+        if (slot->backend.handle_hotplug()) {
+            self->notify_output_changed(slot->id);
+        }
     }
     return 0;
 }
@@ -1713,19 +2377,27 @@ void Compositor::on_client_destroyed(struct wl_listener *listener, void *data) {
 }
 
 void Compositor::place_surface_default(SurfaceRecord *surf) {
-    OutputInfo info = output_.info();
+    OutputSlot *target = output_at_point(ptr_x_, ptr_y_);
+    if (!target) {
+        target = first_active_output();
+    }
+    int32_t ox = target ? target->x : 0;
+    int32_t oy = target ? target->y : 0;
+    int32_t ow = target ? target->width : 640;
+    int32_t oh = target ? target->height : 480;
+
     if (mapped_surfaces_ == 0) {
         next_surface_slot_ = 0;
     }
     int32_t slot = next_surface_slot_++;
-    int32_t max_off_x = info.width > 192 ? (info.width - 192) : 1;
-    int32_t max_off_y = info.height > 192 ? (info.height - 192) : 1;
+    int32_t max_off_x = ow > 192 ? (ow - 192) : 1;
+    int32_t max_off_y = oh > 192 ? (oh - 192) : 1;
     int32_t off_x = (slot * 48) % max_off_x;
     int32_t off_y = (slot * 36) % max_off_y;
-    int32_t base_x = info.width > 128 ? 64 : 0;
-    int32_t base_y = info.height > 128 ? 64 : 0;
-    surf->x = base_x + off_x;
-    surf->y = base_y + off_y;
+    int32_t base_x = ow > 128 ? 64 : 0;
+    int32_t base_y = oh > 128 ? 64 : 0;
+    surf->x = ox + base_x + off_x;
+    surf->y = oy + base_y + off_y;
     surf->placed = true;
 }
 
@@ -1748,14 +2420,19 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
     if (hovered_surface_ == surf) {
         hovered_surface_ = nullptr;
     }
+    OutputSlot *tex_out = first_active_output();
     if (surf->xdg_surface && surf->xdg_surface->toplevel &&
         surf->xdg_surface->toplevel->titlebar_tex) {
-        output_.destroy_texture(surf->xdg_surface->toplevel->titlebar_tex);
+        if (tex_out) {
+            tex_out->backend.destroy_texture(surf->xdg_surface->toplevel->titlebar_tex);
+        }
         surf->xdg_surface->toplevel->titlebar_tex = nullptr;
         surf->xdg_surface->toplevel->titlebar_dirty = true;
     }
     if (surf->texture) {
-        output_.destroy_texture(surf->texture);
+        if (tex_out) {
+            tex_out->backend.destroy_texture(surf->texture);
+        }
         surf->texture = nullptr;
     }
     if (surf->cursor_sprite) {
@@ -1775,6 +2452,7 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         if (mapped_surfaces_ > 0) {
             mapped_surfaces_--;
         }
+        update_surface_outputs(surf);
         add_damage_rect(old_rect);
     }
 
@@ -1782,9 +2460,9 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         if (surf == pointer_focus_) {
             pressed_button_count_ = 0;
             set_pointer_focus(nullptr, 0, 0);
-            update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+            update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
         } else if (was_mapped && pressed_button_count_ == 0) {
-            update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+            update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
         }
         if (surf == keyboard_focus_) {
             set_keyboard_focus(topmost_mapped_surface(surf));
@@ -1797,7 +2475,7 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     struct wl_client *client = wl_resource_get_client(surf->resource);
     struct wl_shm_buffer *shm = wl_shm_buffer_get(buf_res);
     if (!shm) {
-        /* Future 8.14: import linux-dmabuf-v1 buffers via output_.import_dmabuf() here. */
+        /* Future 8.14: import linux-dmabuf-v1 buffers via backend import_dmabuf() here. */
         wl_client_post_implementation_error(client, "unsupported wl_buffer type");
         return false;
     }
@@ -1856,6 +2534,12 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         return true;
     }
 
+    OutputSlot *tex_out = first_active_output();
+    if (!tex_out) {
+        wl_client_post_no_memory(client);
+        return false;
+    }
+
     bool was_mapped = surf->mapped;
     int32_t old_w = surf->width;
     int32_t old_h = surf->height;
@@ -1896,8 +2580,8 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     if (!skip_upload) {
         wl_shm_buffer_begin_access(shm);
         void *data = wl_shm_buffer_get_data(shm);
-        new_tex = output_.upload_shm(surf->texture, data, w, h, static_cast<uint32_t>(stride), fmt,
-                                     damage_ptr);
+        new_tex = tex_out->backend.upload_shm(surf->texture, data, w, h,
+                                              static_cast<uint32_t>(stride), fmt, damage_ptr);
         if (new_tex && w <= gfx::CURSOR_MAX_DIM && h <= gfx::CURSOR_MAX_DIM) {
             small_sprite =
                 copy_cursor_sprite_from_shm(data, w, h, static_cast<uint32_t>(stride), fmt);
@@ -1930,6 +2614,7 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     committed_buffers_++;
 
     on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+    update_surface_outputs(surf);
 
     gfx::Rect new_rect = window_frame_rect(surf);
     bool moved_or_resized = (!was_mapped || old_rect.x != new_rect.x || old_rect.y != new_rect.y ||
@@ -1949,7 +2634,7 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         set_keyboard_focus(surf);
     }
     if (moved_or_resized && pressed_button_count_ == 0) {
-        update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+        update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
     }
 
     if (verbose_) {
@@ -1980,6 +2665,22 @@ void Compositor::on_frame_callback_destroy(struct wl_resource *resource) {
 void Compositor::on_resource_node_destroy(struct wl_resource *resource) {
     auto *node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
     if (node) {
+        wl_list_remove(&node->link);
+        free(node);
+    }
+}
+
+void Compositor::on_output_resource_destroy(struct wl_resource *resource) {
+    auto *node = static_cast<OutputResourceNode *>(wl_resource_get_user_data(resource));
+    if (node) {
+        if (node->slot) {
+            XdgOutputNode *xnode = nullptr;
+            wl_list_for_each(xnode, &node->slot->xdg_outputs, link) {
+                if (xnode->wl_output_resource == resource) {
+                    xnode->wl_output_resource = nullptr;
+                }
+            }
+        }
         wl_list_remove(&node->link);
         free(node);
     }
@@ -2020,8 +2721,8 @@ void Compositor::seat_get_pointer(struct wl_client *client, struct wl_resource *
 
     /* If this client already owns pointer focus, immediately deliver enter + frame. */
     if (self->pointer_focus_ && wl_resource_get_client(self->pointer_focus_->resource) == client) {
-        wl_fixed_t sx = wl_fixed_from_int(self->cursor_.x() - self->pointer_focus_->x);
-        wl_fixed_t sy = wl_fixed_from_int(self->cursor_.y() - self->pointer_focus_->y);
+        wl_fixed_t sx = wl_fixed_from_int(self->ptr_x_ - self->pointer_focus_->x);
+        wl_fixed_t sy = wl_fixed_from_int(self->ptr_y_ - self->pointer_focus_->y);
         wl_pointer_send_enter(res, self->pointer_enter_serial_, self->pointer_focus_->resource, sx,
                               sy);
         send_pointer_frame(res);
@@ -2117,14 +2818,16 @@ void Compositor::pointer_set_cursor(struct wl_client *client, struct wl_resource
     if (csurf->mapped) {
         /* Unmap from normal window stacking without freeing its cached cursor_sprite. */
         gfx::Rect old_rect = self->surface_rect(csurf);
-        if (csurf->texture) {
-            self->output_.destroy_texture(csurf->texture);
+        OutputSlot *tex_out = self->first_active_output();
+        if (csurf->texture && tex_out) {
+            tex_out->backend.destroy_texture(csurf->texture);
             csurf->texture = nullptr;
         }
         csurf->mapped = false;
         if (self->mapped_surfaces_ > 0) {
             self->mapped_surfaces_--;
         }
+        self->update_surface_outputs(csurf);
         self->add_damage_rect(old_rect);
     }
     csurf->is_cursor = true;
@@ -2328,14 +3031,17 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
     }
 
     if (input_changed && surf->mapped && !surf->is_cursor && self->pressed_button_count_ == 0) {
-        self->update_pointer_focus(self->cursor_.x(), self->cursor_.y(), monotonic_ms(), false);
+        self->update_pointer_focus(self->ptr_x_, self->ptr_y_, monotonic_ms(), false);
     }
 
     surf->pending_surface_damage.reset();
     surf->pending_buffer_damage.reset();
 
     if (!wl_list_empty(&surf->committed_frame_callbacks)) {
-        self->dirty_ = true;
+        OutputSlot *out = self->output_for_surface(surf);
+        if (out) {
+            out->dirty = true;
+        }
     }
 }
 
@@ -2519,7 +3225,11 @@ void Compositor::bind_compositor(struct wl_client *client, void *data, uint32_t 
 }
 
 void Compositor::bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-    auto *self = static_cast<Compositor *>(data);
+    auto *slot = static_cast<OutputSlot *>(data);
+    if (!slot || !slot->comp) {
+        return;
+    }
+    Compositor *self = slot->comp;
     uint32_t bound_ver = version < 4u ? version : 4u;
     struct wl_resource *res =
         wl_resource_create(client, &wl_output_interface, static_cast<int>(bound_ver), id);
@@ -2527,18 +3237,34 @@ void Compositor::bind_output(struct wl_client *client, void *data, uint32_t vers
         wl_client_post_no_memory(client);
         return;
     }
-    auto *node = static_cast<ResourceNode *>(calloc(1, sizeof(ResourceNode)));
+    auto *node = static_cast<OutputResourceNode *>(calloc(1, sizeof(OutputResourceNode)));
     if (!node) {
         wl_resource_destroy(res);
         wl_client_post_no_memory(client);
         return;
     }
     node->comp = self;
+    node->slot = slot->active ? slot : nullptr;
     node->resource = res;
-    wl_list_insert(&self->output_clients_, &node->link);
+    wl_list_init(&node->link);
+    if (slot->active) {
+        wl_list_insert(slot->clients.prev, &node->link);
+    }
     wl_resource_set_implementation(res, get_output_impl(), node,
-                                   &Compositor::on_resource_node_destroy);
-    self->send_output_info(res, true);
+                                   &Compositor::on_output_resource_destroy);
+    if (slot->active) {
+        self->send_output_info(slot, res, true);
+
+        /* Emit enter for any already-mapped surfaces of this client overlapping this output. */
+        uint32_t bit = 1u << slot->slot_index;
+        SurfaceRecord *surf = nullptr;
+        wl_list_for_each(surf, &self->surfaces_, link) {
+            if (wl_resource_get_client(surf->resource) == client &&
+                (surf->entered_outputs_mask & bit) != 0) {
+                wl_surface_send_enter(surf->resource, res);
+            }
+        }
+    }
 }
 
 void Compositor::bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id) {

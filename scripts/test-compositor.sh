@@ -143,8 +143,8 @@ echo "[PASS] compositor started (pid=$COMP_PID), opened wayland-0 socket, and pr
 
 check_command "ls /run/user/0" "wayland-0"
 
-# 1. Connect real libwayland-client binary over /run/user/0/wayland-0 and verify wl_compositor, wl_output, wl_shm, wl_seat.
-check_command "test_wl_client" "shm=argb,xrgb seat=seat0"
+# 1. Connect real libwayland-client binary over /run/user/0/wayland-0 and verify wl_compositor, wl_output, xdg_output, wl_shm, wl_seat.
+check_command "test_wl_client" "outputs=1 xdg_out=800x600+0+0"
 check_command "echo \$?" "0"
 
 # 2. Simulate an abrupt client disconnect right after SHM commit, then confirm next client works.
@@ -402,8 +402,8 @@ printf 'kill %s\n' "$COMP_PID" >&"$QIN"
 wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
 check_command "ls /run/user/0 | grep wayland-0 || echo socket_removed" "socket_removed"
 
-# 7. Also verify native resolution with auto hardware cursor plane + timer exit.
-check_command "compositor -P auto -t 1" "cursor=hw"
+# 7. Also verify per-output -o mode/position flag and native resolution with auto hardware cursor plane + timer exit.
+check_command "compositor -o Virtual-1:800x600+0+0 -P auto -t 1" "cursor=hw"
 check_command "echo \$?" "0"
 
 printf 'poweroff\n' >&"$QIN"

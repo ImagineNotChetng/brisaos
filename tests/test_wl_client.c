@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-output-unstable-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
 
 static volatile sig_atomic_t stop_requested = 0;
@@ -23,6 +24,13 @@ static void on_stop_signal(int sig) {
 struct client_state {
     struct wl_compositor *compositor;
     struct wl_output *output;
+    struct zxdg_output_manager_v1 *xdg_out_mgr;
+    struct zxdg_output_v1 *xdg_out;
+    int output_count;
+    int32_t xdg_out_x;
+    int32_t xdg_out_y;
+    int32_t xdg_out_w;
+    int32_t xdg_out_h;
     struct wl_shm *shm;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
@@ -422,6 +430,45 @@ static const struct zxdg_toplevel_decoration_v1_listener xdg_deco_listener = {
     .configure = on_xdg_deco_configure,
 };
 
+static void on_xdg_out_pos(void *data, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {
+    (void)xo;
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_out_x = x;
+    st->xdg_out_y = y;
+}
+
+static void on_xdg_out_size(void *data, struct zxdg_output_v1 *xo, int32_t w, int32_t h) {
+    (void)xo;
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_out_w = w;
+    st->xdg_out_h = h;
+}
+
+static void on_xdg_out_done(void *data, struct zxdg_output_v1 *xo) {
+    (void)data;
+    (void)xo;
+}
+
+static void on_xdg_out_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+    (void)data;
+    (void)xo;
+    (void)name;
+}
+
+static void on_xdg_out_desc(void *data, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)data;
+    (void)xo;
+    (void)desc;
+}
+
+static const struct zxdg_output_v1_listener xdg_out_listener = {
+    .logical_position = on_xdg_out_pos,
+    .logical_size = on_xdg_out_size,
+    .done = on_xdg_out_done,
+    .name = on_xdg_out_name,
+    .description = on_xdg_out_desc,
+};
+
 static void on_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
                       uint32_t version) {
     struct client_state *st = (struct client_state *)data;
@@ -430,9 +477,16 @@ static void on_global(void *data, struct wl_registry *reg, uint32_t name, const 
         st->compositor =
             (struct wl_compositor *)wl_registry_bind(reg, name, &wl_compositor_interface, v);
     } else if (strcmp(iface, wl_output_interface.name) == 0) {
-        uint32_t v = version < 4u ? version : 4u;
-        st->output = (struct wl_output *)wl_registry_bind(reg, name, &wl_output_interface, v);
-        wl_output_add_listener(st->output, &output_listener, st);
+        st->output_count++;
+        if (!st->output) {
+            uint32_t v = version < 4u ? version : 4u;
+            st->output = (struct wl_output *)wl_registry_bind(reg, name, &wl_output_interface, v);
+            wl_output_add_listener(st->output, &output_listener, st);
+        }
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+        uint32_t v = version < 3u ? version : 3u;
+        st->xdg_out_mgr = (struct zxdg_output_manager_v1 *)wl_registry_bind(
+            reg, name, &zxdg_output_manager_v1_interface, v);
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         uint32_t v = version < 1u ? version : 1u;
         st->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, v);
@@ -585,6 +639,11 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
 
+    if (st.xdg_out_mgr && st.output) {
+        st.xdg_out = zxdg_output_manager_v1_get_xdg_output(st.xdg_out_mgr, st.output);
+        zxdg_output_v1_add_listener(st.xdg_out, &xdg_out_listener, &st);
+    }
+
     if (wl_display_roundtrip(dpy) < 0) {
         printf("[ERR] wl_client: globals roundtrip failed\n");
         goto cleanup;
@@ -712,9 +771,11 @@ int main(int argc, char **argv) {
         }
     }
 
-    printf("[OK] wl_client: connected pid=%d make=%s output=%s mode=%dx%d@%d scale=%d done=%d "
-           "shm=argb,xrgb seat=%s keymap=%u repeat=%d,%d buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
-           (int)getpid(), st.make, st.name, st.width, st.height, st.refresh_mhz, st.scale,
+    printf("[OK] wl_client: connected pid=%d make=%s output=%s outputs=%d xdg_out=%dx%d+%d+%d "
+           "mode=%dx%d@%d scale=%d done=%d shm=argb,xrgb seat=%s keymap=%u repeat=%d,%d "
+           "buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
+           (int)getpid(), st.make, st.name, st.output_count, st.xdg_out_w, st.xdg_out_h,
+           st.xdg_out_x, st.xdg_out_y, st.width, st.height, st.refresh_mhz, st.scale,
            st.done_count, st.seat_name[0] ? st.seat_name : "none", st.keymap_size, st.repeat_rate,
            st.repeat_delay, buf_w, buf_h, use_argb ? "argb" : "xrgb", st.buffer_released,
            st.frame_cb_fired);
@@ -792,6 +853,12 @@ cleanup:
     }
     if (st.shm) {
         wl_shm_destroy(st.shm);
+    }
+    if (st.xdg_out) {
+        zxdg_output_v1_destroy(st.xdg_out);
+    }
+    if (st.xdg_out_mgr) {
+        zxdg_output_manager_v1_destroy(st.xdg_out_mgr);
     }
     if (st.output) {
         wl_output_release(st.output);

@@ -13,6 +13,8 @@
 
 namespace comp {
 
+constexpr size_t MAX_OUTPUTS = 8;
+
 struct CompositorConfig {
     const char *socket_name;     /* NULL -> auto ("wayland-0") */
     const char *keymap_name;     /* NULL -> /etc/keymap (fallback "us") */
@@ -23,6 +25,16 @@ struct CompositorConfig {
     bool open_evdev;             /* true in production, false in host unit tests */
     bool verbose;                /* log client lifecycle and completed frames */
     bool install_signals;        /* true in production, false in host unit tests */
+};
+
+struct OutputLayoutInfo {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    int32_t width;
+    int32_t height;
+    uint32_t refresh_hz;
+    char name[32];
 };
 
 struct CompositorStats {
@@ -44,7 +56,7 @@ struct CompositorStats {
 /* Ensures $XDG_RUNTIME_DIR exists (defaulting to /run/user/0 with mode 0700). */
 bool ensure_runtime_dir(char *out_dir, size_t out_sz);
 
-/* Core Wayland compositor owning the display socket, event loop, output backend, and input. */
+/* Core Wayland compositor owning the display socket, event loop, outputs, and input. */
 class Compositor {
   public:
     Compositor();
@@ -53,8 +65,19 @@ class Compositor {
     Compositor(const Compositor &) = delete;
     Compositor &operator=(const Compositor &) = delete;
 
-    bool init(Output output, const CompositorConfig &cfg);
+    bool init(Output output, const CompositorConfig &cfg, int32_t init_x = 0, int32_t init_y = 0);
     void destroy();
+
+    /* Dynamic multi-monitor management (returns output id > 0 on add_output success). */
+    uint32_t add_output(Output output, int32_t x, int32_t y);
+    bool remove_output(uint32_t output_id);
+    bool set_output_position(uint32_t output_id, int32_t x, int32_t y);
+    size_t output_count() const { return output_count_; }
+    OutputLayoutInfo output_layout(size_t index) const;
+    uint32_t output_id_at_point(int32_t x, int32_t y) const;
+    uint32_t cursor_output_id() const { return output_id_at_point(ptr_x_, ptr_y_); }
+    int32_t pointer_x() const { return ptr_x_; }
+    int32_t pointer_y() const { return ptr_y_; }
 
     /* Runs the epoll-backed Wayland event loop until stopped (0% CPU when idle). */
     int run();
@@ -67,8 +90,8 @@ class Compositor {
     /* Feeds a normalized input event directly (used by evdev dispatch and host unit tests). */
     void feed_input_event(const struct gfx_input_event &ev);
 
-    /* Updates bounds and broadcasts wl_output mode changes after a resize/hotplug. */
-    void notify_output_changed();
+    /* Updates bounds and broadcasts wl_output/xdg_output changes (0 = refresh all outputs). */
+    void notify_output_changed(uint32_t output_id = 0);
 
     /* Updates keyboard repeat parameters (keys/sec, delay ms) and notifies bound wl_keyboards. */
     void set_key_repeat(int32_t rate_cps, int32_t delay_ms);
@@ -116,10 +139,61 @@ class Compositor {
         struct wl_event_source *source;
     };
 
+    struct OutputSlot;
+
     struct ResourceNode {
         Compositor *comp;
         struct wl_resource *resource;
         struct wl_list link;
+    };
+
+    struct OutputResourceNode {
+        Compositor *comp;
+        OutputSlot *slot;
+        struct wl_resource *resource;
+        struct wl_list link;
+    };
+
+    struct XdgOutputNode {
+        Compositor *comp;
+        OutputSlot *slot;
+        struct wl_resource *resource;
+        struct wl_resource *wl_output_resource;
+        struct wl_list link;
+    };
+
+    struct OutputSlot {
+        OutputSlot();
+
+        Compositor *comp;
+        uint32_t id;
+        uint8_t slot_index;
+        bool active;
+        Output backend;
+        int32_t x;
+        int32_t y;
+        int32_t width;
+        int32_t height;
+        uint32_t refresh_hz;
+        uint32_t mm_width;
+        uint32_t mm_height;
+        char name[32];
+
+        gfx::Cursor out_cursor;
+        bool cursor_attached;
+
+        struct wl_global *global;
+        struct wl_list clients;
+        struct wl_list xdg_outputs;
+        struct wl_list inflight_frame_callbacks;
+
+        Region pending_damage;
+        Region prev_damage;
+        uint8_t full_repaint_remaining;
+        gfx::Rect last_sw_cursor_rect;
+        bool cursor_dirty;
+        bool dirty;
+        bool flip_pending;
     };
 
     struct ClientCreatedHook {
@@ -224,6 +298,7 @@ class Compositor {
         bool placed;
         bool mapped;
         bool is_cursor;
+        uint32_t entered_outputs_mask;
         Region opaque_region;
         bool has_input_region;
         Region input_region;
@@ -321,13 +396,32 @@ class Compositor {
         Region region;
     };
 
-    gfx::Rect output_rect() const;
+    OutputSlot *first_active_output();
+    const OutputSlot *first_active_output() const;
+    OutputSlot *find_output_by_id(uint32_t id);
+    const OutputSlot *find_output_by_id(uint32_t id) const;
+    OutputSlot *output_at_point(int32_t x, int32_t y);
+    const OutputSlot *output_at_point(int32_t x, int32_t y) const;
+    OutputSlot *output_for_surface(const SurfaceRecord *surf);
+    const OutputSlot *output_for_surface(const SurfaceRecord *surf) const;
+    OutputSlot *output_from_wl_resource(struct wl_resource *wl_output_res);
+    gfx::Rect output_slot_rect(const OutputSlot *slot) const;
+    gfx::Rect desktop_bounds() const;
+    gfx::Rect output_cursor_local_rect(const OutputSlot *slot) const;
+
+    void clamp_point_to_outputs(int32_t x, int32_t y, int32_t *out_x, int32_t *out_y) const;
+    void set_pointer_position(int32_t x, int32_t y);
+    void sync_output_cursors(bool sprite_changed);
+    void update_desktop_bounds();
+    void update_surface_outputs(SurfaceRecord *surf);
+    void update_all_surface_outputs();
+
     bool is_surface_visible(const SurfaceRecord *surf) const;
     bool has_ssd(const SurfaceRecord *surf) const;
     gfx::Rect surface_rect(const SurfaceRecord *surf) const;
     gfx::Rect window_frame_rect(const SurfaceRecord *surf) const;
-    gfx::Rect cursor_screen_rect() const;
     void add_damage_rect(const gfx::Rect &r);
+    void damage_output(OutputSlot *slot);
     void damage_all();
     void mark_cursor_dirty();
 
@@ -340,14 +434,17 @@ class Compositor {
     void lower_surface(SurfaceRecord *surf);
     void move_surface(SurfaceRecord *surf, int32_t x, int32_t y);
 
-    /* XDG window management & SSD decoration methods (implemented in xdg_wm.cpp). */
+    /* XDG window management, xdg-output & SSD decoration methods (implemented in xdg_wm.cpp). */
     void init_xdg_globals();
     void destroy_xdg_globals();
+    void send_xdg_output_info(XdgOutputNode *node, bool initial);
+    void broadcast_xdg_output_info(OutputSlot *slot);
     void send_toplevel_configure(SurfaceRecord *surf, int32_t width, int32_t height);
     void send_toplevel_close(SurfaceRecord *surf);
     void set_toplevel_activated(SurfaceRecord *surf, bool activated);
     void set_toplevel_maximized(SurfaceRecord *surf, bool maximized);
-    void set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen);
+    void set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
+                                 OutputSlot *target_output = nullptr);
     void set_toplevel_minimized(SurfaceRecord *surf, bool minimized);
     void ensure_titlebar_texture(SurfaceRecord *surf);
     void update_deco_hover(SurfaceRecord *surf, WindowHit hit);
@@ -376,12 +473,15 @@ class Compositor {
     void arm_key_repeat(uint32_t keycode);
     void cancel_key_repeat();
 
-    bool render_frame();
-    void finish_frame();
+    bool render_output(OutputSlot *slot);
+    void render_dirty_outputs();
+    void finish_output_frame(OutputSlot *slot);
+    void sync_output_fd_sources();
+    void clear_output_fd_sources();
     void sync_input_sources();
     void clear_input_sources();
     void drain_input_queue();
-    void send_output_info(struct wl_resource *resource, bool initial);
+    void send_output_info(OutputSlot *slot, struct wl_resource *resource, bool initial);
     void place_surface_default(SurfaceRecord *surf);
     void detach_pending_buffer(SurfaceRecord *surf);
     void unmap_surface(SurfaceRecord *surf);
@@ -406,7 +506,11 @@ class Compositor {
                                  uint32_t id);
     static void bind_decoration_manager(struct wl_client *client, void *data, uint32_t version,
                                         uint32_t id);
+    static void bind_xdg_output_manager(struct wl_client *client, void *data, uint32_t version,
+                                        uint32_t id);
     static void on_resource_node_destroy(struct wl_resource *resource);
+    static void on_output_resource_destroy(struct wl_resource *resource);
+    static void on_xdg_output_destroy(struct wl_resource *resource);
     static void on_surface_resource_destroy(struct wl_resource *resource);
     static void on_region_resource_destroy(struct wl_resource *resource);
     static void on_frame_callback_destroy(struct wl_resource *resource);
@@ -453,7 +557,7 @@ class Compositor {
     static void compositor_create_region(struct wl_client *client, struct wl_resource *resource,
                                          uint32_t id);
 
-    /* xdg_wm_base / xdg_surface / xdg_toplevel / xdg_decoration callbacks (xdg_wm.cpp). */
+    /* xdg_wm_base / xdg_surface / xdg_toplevel / xdg_decoration / xdg_output callbacks (xdg_wm.cpp). */
     static void xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource);
     static void xdg_wm_base_create_positioner(struct wl_client *client,
                                               struct wl_resource *resource, uint32_t id);
@@ -513,8 +617,20 @@ class Compositor {
     static void toplevel_deco_unset_mode(struct wl_client *client, struct wl_resource *resource);
     static void on_toplevel_deco_destroy(struct wl_resource *resource);
 
-    Output output_;
+    static void xdg_output_mgr_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_output_mgr_get_xdg_output(struct wl_client *client,
+                                              struct wl_resource *resource, uint32_t id,
+                                              struct wl_resource *output);
+    static void xdg_output_destroy(struct wl_client *client, struct wl_resource *resource);
+
+    OutputSlot outputs_[MAX_OUTPUTS];
+    size_t output_count_;
+    uint32_t next_output_id_;
+    gfx::CursorMode cursor_mode_;
+
     gfx::Cursor cursor_;
+    int32_t ptr_x_;
+    int32_t ptr_y_;
     DecorationRenderer decorations_;
     struct gfx_input input_;
     bool input_initialized_;
@@ -522,21 +638,21 @@ class Compositor {
     struct wl_display *display_;
     struct wl_event_loop *loop_;
     struct wl_global *compositor_global_;
-    struct wl_global *output_global_;
     struct wl_global *seat_global_;
     struct wl_global *xdg_wm_base_global_;
     struct wl_global *decoration_manager_global_;
+    struct wl_global *xdg_output_manager_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
-    struct wl_list output_clients_;
     struct wl_list seat_resources_;
     struct wl_list pointer_resources_;
     struct wl_list keyboard_resources_;
     struct wl_list surfaces_;
-    struct wl_list inflight_frame_callbacks_;
 
-    struct wl_event_source *drm_source_;
-    struct wl_event_source *drm_hotplug_source_;
+    TrackedFd drm_sources_[MAX_OUTPUTS];
+    size_t drm_source_count_;
+    TrackedFd hotplug_sources_[MAX_OUTPUTS];
+    size_t hotplug_source_count_;
     struct wl_event_source *input_hotplug_source_;
     TrackedFd input_sources_[GFX_INPUT_MAX_DEVS];
     size_t input_source_count_;
@@ -584,16 +700,8 @@ class Compositor {
     char runtime_dir_[256];
     char socket_name_[64];
 
-    Region pending_damage_;
-    Region prev_damage_;
-    uint8_t full_repaint_remaining_;
-    gfx::Rect last_sw_cursor_rect_;
-    bool cursor_dirty_;
-
     bool initialized_;
     bool running_;
-    bool dirty_;
-    bool flip_pending_;
     bool verbose_;
     int exit_rc_;
 

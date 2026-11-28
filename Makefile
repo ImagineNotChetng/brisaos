@@ -85,7 +85,7 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_cursor
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) -Isrc/gfx tests/test_gfxdemo.cpp src/gfx/demo_scene.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/drm_cursor_test.o $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_gfxdemo
 	./$(BUILD_DIR)/test_gfxdemo
-	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) -Isrc/gfx -Isrc/compositor tests/test_compositor.cpp src/compositor/compositor.cpp src/compositor/xdg_wm.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_compositor
+	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) -Isrc/gfx -Isrc/compositor tests/test_compositor.cpp src/compositor/compositor.cpp src/compositor/xdg_wm.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_compositor
 	./$(BUILD_DIR)/test_compositor
 	python3 tests/test_screenshot_harness.py
 

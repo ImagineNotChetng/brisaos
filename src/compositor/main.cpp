@@ -9,16 +9,17 @@
 namespace {
 
 void usage() {
-    printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-P auto|sw|hw] [-k KEYMAP] "
-           "[-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
-    printf("  -d DEV         DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
-    printf("  -m WxH[@HZ]    Select display mode (default: native/preferred)\n");
-    printf("  -P MODE        Cursor mode: auto (default), sw (software), or hw (DRM plane)\n");
-    printf("  -k KEYMAP      Keymap name or path (default: /etc/keymap)\n");
-    printf("  -r RATE,DELAY  Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
-    printf("  -s SOCKET      Wayland Unix socket name (default: auto, e.g. wayland-0)\n");
-    printf("  -t SECONDS     Exit after SECONDS (default: 0 = until SIGINT/SIGTERM)\n");
-    printf("  -v             Verbose logging of client connections and completed frames\n");
+    printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-P auto|sw|hw] "
+           "[-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
+    printf("  -d DEV                   DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
+    printf("  -m WxH[@HZ]              Select primary display mode (default: native/preferred)\n");
+    printf("  -o [NAME:]WxH[@HZ][+X+Y] Per-output mode and/or position (repeatable)\n");
+    printf("  -P MODE                  Cursor mode: auto (default), sw (software), or hw\n");
+    printf("  -k KEYMAP                Keymap name or path (default: /etc/keymap)\n");
+    printf("  -r RATE,DELAY            Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
+    printf("  -s SOCKET                Wayland Unix socket name (default: auto, e.g. wayland-0)\n");
+    printf("  -t SECONDS               Exit after SECONDS (default: 0 = until SIGINT/SIGTERM)\n");
+    printf("  -v                       Verbose logging of client connections and completed frames\n");
 }
 
 bool parse_int_arg(const char *s, int32_t min_v, int32_t max_v, int32_t *out) {
@@ -59,6 +60,8 @@ int main(int argc, char **argv) {
     int32_t repeat_rate = 0;
     int32_t repeat_delay = 0;
     bool verbose = false;
+    comp::OutputModeSpec out_specs[comp::DRM_MAX_OUTPUTS];
+    size_t out_spec_count = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -68,6 +71,14 @@ int main(int argc, char **argv) {
             dev_path = argv[++i];
         } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
             mode_spec = argv[++i];
+        } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            if (out_spec_count >= comp::DRM_MAX_OUTPUTS ||
+                !comp::parse_output_mode_spec(arg, &out_specs[out_spec_count])) {
+                printf("[ERR] compositor: invalid output spec '%s'\n", arg);
+                return 1;
+            }
+            out_spec_count++;
         } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
             keymap_name = argv[++i];
         } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
@@ -103,8 +114,8 @@ int main(int argc, char **argv) {
         }
     }
 
-    comp::DrmOutput drm_out;
-    if (!drm_out.init(dev_path, mode_spec)) {
+    comp::DrmOutputManager drm_mgr;
+    if (!drm_mgr.init(dev_path, mode_spec, out_specs, out_spec_count)) {
         return 1;
     }
 
@@ -120,16 +131,32 @@ int main(int argc, char **argv) {
     cfg.install_signals = true;
 
     comp::Compositor compositor;
-    if (!compositor.init(drm_out.output(), cfg)) {
+    if (!compositor.init(drm_mgr.output(0), cfg, drm_mgr.initial_x(0), drm_mgr.initial_y(0))) {
         return 1;
     }
+    for (size_t i = 1; i < drm_mgr.count(); i++) {
+        if (compositor.add_output(drm_mgr.output(i), drm_mgr.initial_x(i), drm_mgr.initial_y(i)) ==
+            0) {
+            printf("[ERR] compositor: failed to attach secondary output %zu\n", i);
+            compositor.destroy();
+            drm_mgr.destroy();
+            return 1;
+        }
+    }
 
-    comp::OutputInfo info = drm_out.output().info();
-    printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u output=%s cursor=%s "
-           "devs=%zu)\n",
+    comp::OutputInfo info = drm_mgr.output(0).info();
+    printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u output=%s outputs=%zu "
+           "cursor=%s devs=%zu)\n",
            compositor.socket_name(), static_cast<int>(getpid()), compositor.runtime_dir(),
-           info.width, info.height, info.refresh_hz, info.name, info.hw_cursor ? "hw" : "sw",
-           compositor.input_device_count());
+           info.width, info.height, info.refresh_hz, info.name, compositor.output_count(),
+           info.hw_cursor ? "hw" : "sw", compositor.input_device_count());
+    for (size_t i = 0; i < compositor.output_count(); i++) {
+        comp::OutputLayoutInfo lay = compositor.output_layout(i);
+        if (compositor.output_count() > 1 || lay.x != 0 || lay.y != 0) {
+            printf("[OK] compositor: output[%zu] %s %dx%d@%u pos=%d,%d\n", i, lay.name, lay.width,
+                   lay.height, lay.refresh_hz, lay.x, lay.y);
+        }
+    }
     fflush(stdout);
 
     int rc = compositor.run();
@@ -140,6 +167,6 @@ int main(int argc, char **argv) {
     fflush(stdout);
 
     compositor.destroy();
-    drm_out.destroy();
+    drm_mgr.destroy();
     return rc;
 }

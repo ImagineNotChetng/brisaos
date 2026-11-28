@@ -342,16 +342,28 @@ int drm_parse_flip_events(const uint8_t *buf, size_t len, uint64_t want_user_dat
     return 0;
 }
 
-/* Finds a usable CRTC for a connector, preferring its currently attached encoder/CRTC. */
-static uint32_t pick_crtc_for_connector(int fd, const struct drm_mode_get_connector *conn,
-                                        const uint32_t *enc_ids, uint32_t enc_count,
-                                        const uint32_t *crtc_ids, uint32_t crtc_count) {
+/* Finds a usable CRTC for a connector, preferring its currently attached encoder/CRTC, while
+ * avoiding any CRTC bit already marked in *used_crtc_mask.
+ */
+static uint32_t pick_crtc_for_connector_masked(int fd, const struct drm_mode_get_connector *conn,
+                                               const uint32_t *enc_ids, uint32_t enc_count,
+                                               const uint32_t *crtc_ids, uint32_t crtc_count,
+                                               uint32_t *used_crtc_mask) {
+    uint32_t limit = crtc_count < 32u ? crtc_count : 32u;
     if (conn->encoder_id != 0) {
         struct drm_mode_get_encoder enc;
         memset(&enc, 0, sizeof(enc));
         enc.encoder_id = conn->encoder_id;
         if (drm_ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != 0) {
-            return enc.crtc_id;
+            for (uint32_t i = 0; i < limit; i++) {
+                if (crtc_ids[i] == enc.crtc_id &&
+                    (!used_crtc_mask || (*used_crtc_mask & (1u << i)) == 0)) {
+                    if (used_crtc_mask) {
+                        *used_crtc_mask |= (1u << i);
+                    }
+                    return enc.crtc_id;
+                }
+            }
         }
     }
     if (!enc_ids) {
@@ -362,8 +374,17 @@ static uint32_t pick_crtc_for_connector(int fd, const struct drm_mode_get_connec
         memset(&enc, 0, sizeof(enc));
         enc.encoder_id = enc_ids[i];
         if (drm_ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) {
-            uint32_t crtc = drm_select_crtc_from_mask(crtc_ids, crtc_count, enc.possible_crtcs);
+            uint32_t avail = enc.possible_crtcs & ~(used_crtc_mask ? *used_crtc_mask : 0u);
+            uint32_t crtc = drm_select_crtc_from_mask(crtc_ids, crtc_count, avail);
             if (crtc != 0) {
+                if (used_crtc_mask) {
+                    for (uint32_t b = 0; b < limit; b++) {
+                        if (crtc_ids[b] == crtc) {
+                            *used_crtc_mask |= (1u << b);
+                            break;
+                        }
+                    }
+                }
                 return crtc;
             }
         }
@@ -373,7 +394,7 @@ static uint32_t pick_crtc_for_connector(int fd, const struct drm_mode_get_connec
 
 /* Queries a connector's status, modes, and encoders and selects it if connected. */
 static int probe_connector(int fd, uint32_t conn_id, const uint32_t *crtc_ids, uint32_t crtc_count,
-                           struct drm_device *dev) {
+                           uint32_t *used_crtc_mask, struct drm_device *dev) {
     struct drm_mode_get_connector conn;
     memset(&conn, 0, sizeof(conn));
     conn.connector_id = conn_id;
@@ -409,8 +430,8 @@ static int probe_connector(int fd, uint32_t conn_id, const uint32_t *crtc_ids, u
         uint32_t got_modes = conn.count_modes < want_modes ? conn.count_modes : want_modes;
         uint32_t got_encs = conn.count_encoders < want_encs ? conn.count_encoders : want_encs;
         int mode_idx = drm_select_preferred_mode(modes, got_modes);
-        uint32_t crtc_id =
-            pick_crtc_for_connector(fd, &conn, enc_ids, got_encs, crtc_ids, crtc_count);
+        uint32_t crtc_id = pick_crtc_for_connector_masked(fd, &conn, enc_ids, got_encs, crtc_ids,
+                                                          crtc_count, used_crtc_mask);
         if (mode_idx >= 0 && crtc_id != 0) {
             dev->connector_id = conn.connector_id;
             dev->connector_type = conn.connector_type;
@@ -432,13 +453,17 @@ static int probe_connector(int fd, uint32_t conn_id, const uint32_t *crtc_ids, u
     return rc;
 }
 
-int drm_open(const char *path, struct drm_device *dev) {
-    if (!dev) {
+int drm_open_all(const char *path, struct drm_device *devs, size_t max_devs, size_t *out_count) {
+    if (!devs || max_devs == 0 || !out_count) {
+        errno = EINVAL;
         return -1;
     }
-    memset(dev, 0, sizeof(*dev));
-    dev->fd = -1;
-    dev->preferred_mode_idx = -1;
+    *out_count = 0;
+    for (size_t i = 0; i < max_devs; i++) {
+        memset(&devs[i], 0, sizeof(devs[i]));
+        devs[i].fd = -1;
+        devs[i].preferred_mode_idx = -1;
+    }
 
     const char *dev_path = path ? path : DRM_DEFAULT_DEVICE;
     int fd = open(dev_path, O_RDWR | O_CLOEXEC);
@@ -494,30 +519,47 @@ int drm_open(const char *path, struct drm_device *dev) {
 
     uint32_t got_crtcs = res.count_crtcs < want_crtcs ? res.count_crtcs : want_crtcs;
     uint32_t got_conns = res.count_connectors < want_conns ? res.count_connectors : want_conns;
+    uint32_t used_crtc_mask = 0;
+    size_t found = 0;
 
-    int found = 0;
-    for (uint32_t i = 0; i < got_conns; i++) {
-        if (probe_connector(fd, conn_ids[i], crtc_ids, got_crtcs, dev) == 0) {
-            found = 1;
-            break;
+    for (uint32_t i = 0; i < got_conns && found < max_devs; i++) {
+        if (probe_connector(fd, conn_ids[i], crtc_ids, got_crtcs, &used_crtc_mask, &devs[found]) ==
+            0) {
+            devs[found].fd = fd;
+            devs[found].shared_fd = (found > 0) ? 1 : 0;
+            devs[found].saved_crtc.crtc_id = devs[found].crtc_id;
+            if (drm_ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &devs[found].saved_crtc) == 0) {
+                devs[found].saved_crtc_valid = 1;
+            }
+            found++;
         }
     }
 
     free(crtc_ids);
     free(conn_ids);
 
-    if (!found) {
+    if (found == 0) {
         close(fd);
         errno = ENODEV;
         return -1;
     }
-
-    dev->fd = fd;
-    dev->saved_crtc.crtc_id = dev->crtc_id;
-    if (drm_ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &dev->saved_crtc) == 0) {
-        dev->saved_crtc_valid = 1;
-    }
+    *out_count = found;
     return 0;
+}
+
+int drm_open(const char *path, struct drm_device *dev) {
+    size_t count = 0;
+    return drm_open_all(path, dev, 1u, &count);
+}
+
+void drm_close_all(struct drm_device *devs, size_t count) {
+    if (!devs || count == 0) {
+        return;
+    }
+    /* Close borrowed outputs first, then the fd-owning devs[0] last. */
+    for (size_t i = count; i > 0; i--) {
+        drm_close(&devs[i - 1]);
+    }
 }
 
 int drm_refresh_modes(struct drm_device *dev) {
@@ -793,7 +835,7 @@ int drm_swapchain_flip_async(struct drm_device *dev, struct drm_swapchain *sc,
         return -1;
     }
     int next = sc->front ^ 1;
-    uint64_t cookie = sc->flip_count + 1u;
+    uint64_t cookie = ((uint64_t)dev->crtc_id << 32) | ((sc->flip_count + 1u) & 0xffffffffu);
 
     struct drm_mode_crtc_page_flip pf;
     memset(&pf, 0, sizeof(pf));
@@ -809,6 +851,65 @@ int drm_swapchain_flip_async(struct drm_device *dev, struct drm_swapchain *sc,
         *out_cookie = cookie;
     }
     return 0;
+}
+
+int drm_read_flip_events(int fd, struct drm_flip_event *out_events, size_t max_events) {
+    if (fd < 0 || (!out_events && max_events > 0)) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t count = 0;
+    while (count < max_events) {
+        struct pollfd pfd = {.fd = fd, .events = POLLIN, .revents = 0};
+        int pr = poll(&pfd, 1, 0);
+        if (pr <= 0 || (pfd.revents & POLLIN) == 0) {
+            break;
+        }
+        uint8_t evbuf[1024];
+        ssize_t n = read(fd, evbuf, sizeof(evbuf));
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN) {
+                break;
+            }
+            return -1;
+        }
+        if (n == 0) {
+            break;
+        }
+        size_t off = 0;
+        while (off + sizeof(struct drm_event) <= (size_t)n) {
+            struct drm_event hdr;
+            memcpy(&hdr, evbuf + off, sizeof(hdr));
+            if (hdr.length < sizeof(struct drm_event) || hdr.length > (size_t)n - off) {
+                break;
+            }
+            if (hdr.type == DRM_EVENT_FLIP_COMPLETE &&
+                hdr.length >= sizeof(struct drm_event_vblank) && count < max_events) {
+                struct drm_event_vblank vbl;
+                memcpy(&vbl, evbuf + off, sizeof(vbl));
+                out_events[count].user_data = vbl.user_data;
+                out_events[count].sequence = vbl.sequence;
+                out_events[count].tv_sec = vbl.tv_sec;
+                out_events[count].tv_usec = vbl.tv_usec;
+                out_events[count].crtc_id = vbl.crtc_id;
+                count++;
+            }
+            off += hdr.length;
+        }
+    }
+    return (int)count;
+}
+
+void drm_swapchain_complete_flip(struct drm_swapchain *sc, const struct drm_flip_event *ev) {
+    if (!sc) {
+        return;
+    }
+    sc->front ^= 1;
+    sc->flip_count++;
+    if (ev) {
+        sc->last_sequence = ev->sequence;
+        sc->last_time_us = (uint64_t)ev->tv_sec * 1000000ull + (uint64_t)ev->tv_usec;
+    }
 }
 
 int drm_swapchain_handle_flip_event(struct drm_device *dev, struct drm_swapchain *sc,
@@ -835,10 +936,7 @@ int drm_swapchain_handle_flip_event(struct drm_device *dev, struct drm_swapchain
         return -1;
     }
     if (parsed > 0) {
-        sc->front ^= 1;
-        sc->flip_count++;
-        sc->last_sequence = fev.sequence;
-        sc->last_time_us = (uint64_t)fev.tv_sec * 1000000ull + (uint64_t)fev.tv_usec;
+        drm_swapchain_complete_flip(sc, &fev);
         return 1;
     }
     return 0;
@@ -908,8 +1006,11 @@ void drm_close(struct drm_device *dev) {
     }
     if (dev->fd >= 0) {
         drm_restore_crtc(dev);
-        close(dev->fd);
+        if (!dev->shared_fd) {
+            close(dev->fd);
+        }
         dev->fd = -1;
+        dev->shared_fd = 0;
     }
     free(dev->modes);
     dev->modes = NULL;
