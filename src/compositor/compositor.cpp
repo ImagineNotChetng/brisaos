@@ -1,4 +1,5 @@
 #include "compositor.hpp"
+#include "xkb_keymap.hpp"
 
 #include <errno.h>
 #include <linux/input-event-codes.h>
@@ -16,6 +17,17 @@ namespace comp {
 namespace {
 
 constexpr gfx::Color BACKDROP_COLOR = gfx::Color::rgb(18, 28, 46); /* #121c2e */
+constexpr int32_t DEFAULT_REPEAT_RATE = 25;
+constexpr int32_t DEFAULT_REPEAT_DELAY = 400;
+
+/* Standard XKB modifier bit positions matching xkb_keymap.cpp modifier_map. */
+constexpr uint32_t XKB_MOD_SHIFT = 1u << 0;
+constexpr uint32_t XKB_MOD_LOCK = 1u << 1;
+constexpr uint32_t XKB_MOD_CTRL = 1u << 2;
+constexpr uint32_t XKB_MOD_MOD1 = 1u << 3;
+constexpr uint32_t XKB_MOD_MOD2 = 1u << 4;
+constexpr uint32_t XKB_MOD_MOD4 = 1u << 6;
+constexpr uint32_t XKB_MOD_MOD5 = 1u << 7;
 
 uint32_t monotonic_ms() {
     struct timespec ts;
@@ -71,7 +83,80 @@ gfx::Rect rect_union(const gfx::Rect &a, const gfx::Rect &b) {
     };
 }
 
+bool is_modifier_keycode(uint16_t code) {
+    switch (code) {
+    case KEY_LEFTSHIFT:
+    case KEY_RIGHTSHIFT:
+    case KEY_LEFTCTRL:
+    case KEY_RIGHTCTRL:
+    case KEY_LEFTALT:
+    case KEY_RIGHTALT:
+    case KEY_LEFTMETA:
+    case KEY_RIGHTMETA:
+    case KEY_CAPSLOCK:
+    case KEY_NUMLOCK:
+    case KEY_SCROLLLOCK:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void send_pointer_frame(struct wl_resource *res) {
+    if (wl_resource_get_version(res) >= WL_POINTER_FRAME_SINCE_VERSION) {
+        wl_pointer_send_frame(res);
+    }
+}
+
+/* Converts a premultiplied ARGB8888 pixel to straight-alpha ARGB8888 for gfx::CursorSprite. */
+uint32_t unpremultiply_argb(uint32_t px) {
+    uint32_t a = (px >> 24) & 0xffu;
+    if (a == 0u) {
+        return 0u;
+    }
+    if (a == 255u) {
+        return px;
+    }
+    uint32_t r = (((px >> 16) & 0xffu) * 255u + a / 2u) / a;
+    uint32_t g = (((px >> 8) & 0xffu) * 255u + a / 2u) / a;
+    uint32_t b = ((px & 0xffu) * 255u + a / 2u) / a;
+    if (r > 255u) r = 255u;
+    if (g > 255u) g = 255u;
+    if (b > 255u) b = 255u;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+/* Copies a small (<= 64x64) SHM buffer into a straight-alpha CursorSprite for set_cursor. */
+gfx::CursorSprite *copy_cursor_sprite_from_shm(const void *src_pixels, int32_t w, int32_t h,
+                                               uint32_t stride_bytes, BufferFormat fmt) {
+    if (!src_pixels || w <= 0 || h <= 0 || w > gfx::CURSOR_MAX_DIM || h > gfx::CURSOR_MAX_DIM) {
+        return nullptr;
+    }
+    auto *sp = static_cast<gfx::CursorSprite *>(calloc(1, sizeof(gfx::CursorSprite)));
+    if (!sp) {
+        return nullptr;
+    }
+    sp->width = w;
+    sp->height = h;
+    const auto *base = static_cast<const uint8_t *>(src_pixels);
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t *row = base + static_cast<size_t>(y) * stride_bytes;
+        uint32_t *dst = sp->pixels + static_cast<size_t>(y) * static_cast<size_t>(w);
+        for (int32_t x = 0; x < w; x++) {
+            uint32_t px = 0;
+            memcpy(&px, row + static_cast<size_t>(x) * sizeof(uint32_t), sizeof(px));
+            dst[x] = (fmt == BufferFormat::Xrgb8888) ? (px | 0xff000000u) : unpremultiply_argb(px);
+        }
+    }
+    return sp;
+}
+
 void output_release(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void touch_release(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
     wl_resource_destroy(resource);
 }
@@ -82,6 +167,17 @@ const struct wl_output_interface *get_output_impl() {
     if (!ready) {
         memset(&impl, 0, sizeof(impl));
         impl.release = output_release;
+        ready = true;
+    }
+    return &impl;
+}
+
+const struct wl_touch_interface *get_touch_impl() {
+    static struct wl_touch_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.release = touch_release;
         ready = true;
     }
     return &impl;
@@ -132,6 +228,7 @@ Compositor::Compositor()
       loop_(nullptr),
       compositor_global_(nullptr),
       output_global_(nullptr),
+      seat_global_(nullptr),
       client_listener_added_(false),
       drm_source_(nullptr),
       drm_hotplug_source_(nullptr),
@@ -140,6 +237,33 @@ Compositor::Compositor()
       sigint_source_(nullptr),
       sigterm_source_(nullptr),
       timer_source_(nullptr),
+      key_repeat_timer_(nullptr),
+      pointer_focus_(nullptr),
+      keyboard_focus_(nullptr),
+      pointer_enter_serial_(0),
+      cursor_surface_(nullptr),
+      cursor_hot_x_(0),
+      cursor_hot_y_(0),
+      cursor_client_controlled_(false),
+      pressed_button_count_(0),
+      pressed_key_count_(0),
+      mod_lshift_(false),
+      mod_rshift_(false),
+      mod_lctrl_(false),
+      mod_rctrl_(false),
+      mod_lalt_(false),
+      mod_ralt_(false),
+      mod_lsuper_(false),
+      mod_rsuper_(false),
+      mod_caps_(false),
+      mod_num_(false),
+      mods_depressed_(0),
+      mods_locked_(0),
+      repeat_rate_(DEFAULT_REPEAT_RATE),
+      repeat_delay_(DEFAULT_REPEAT_DELAY),
+      repeat_key_(0),
+      repeat_active_(false),
+      key_repeat_ticks_(0),
       full_repaint_remaining_(0),
       last_sw_cursor_rect_{0, 0, 0, 0},
       cursor_dirty_(false),
@@ -166,9 +290,14 @@ Compositor::Compositor()
     input_.hotplug_fd = -1;
     memset(&client_created_hook_, 0, sizeof(client_created_hook_));
     wl_list_init(&output_clients_);
+    wl_list_init(&seat_resources_);
+    wl_list_init(&pointer_resources_);
+    wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&inflight_frame_callbacks_);
     memset(input_sources_, 0, sizeof(input_sources_));
+    memset(pressed_buttons_, 0, sizeof(pressed_buttons_));
+    memset(pressed_keys_, 0, sizeof(pressed_keys_));
     memset(runtime_dir_, 0, sizeof(runtime_dir_));
     memset(socket_name_, 0, sizeof(socket_name_));
 }
@@ -195,6 +324,15 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
     output_ = output;
     verbose_ = cfg.verbose;
 
+    if (cfg.repeat_rate < 0) {
+        repeat_rate_ = 0;
+    } else if (cfg.repeat_rate > 0) {
+        repeat_rate_ = cfg.repeat_rate;
+    } else {
+        repeat_rate_ = DEFAULT_REPEAT_RATE;
+    }
+    repeat_delay_ = cfg.repeat_delay > 0 ? cfg.repeat_delay : DEFAULT_REPEAT_DELAY;
+
     OutputInfo info = output_.info();
     if (info.width <= 0 || info.height <= 0) {
         printf("[ERR] compositor: invalid output dimensions %dx%d\n", info.width, info.height);
@@ -216,6 +354,11 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
         }
     } else {
         gfx_input_init_empty(&input_, info.width, info.height);
+        if (cfg.keymap_name && cfg.keymap_name[0]) {
+            gfx_keymap_load_name(&input_.keymap, cfg.keymap_name);
+        } else if (gfx_keymap_load_file(&input_.keymap, "share/keymaps/us.map") < 0) {
+            gfx_keymap_load_name(&input_.keymap, "us");
+        }
     }
     input_initialized_ = true;
 
@@ -233,6 +376,9 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
     }
 
     wl_list_init(&output_clients_);
+    wl_list_init(&seat_resources_);
+    wl_list_init(&pointer_resources_);
+    wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&inflight_frame_callbacks_);
     client_created_hook_.comp = this;
@@ -244,7 +390,9 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
         wl_global_create(display_, &wl_compositor_interface, 4, this, &Compositor::bind_compositor);
     output_global_ =
         wl_global_create(display_, &wl_output_interface, 4, this, &Compositor::bind_output);
-    if (!compositor_global_ || !output_global_ || wl_display_init_shm(display_) < 0) {
+    seat_global_ = wl_global_create(display_, &wl_seat_interface, 7, this, &Compositor::bind_seat);
+    if (!compositor_global_ || !output_global_ || !seat_global_ ||
+        wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -311,6 +459,13 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
         }
     }
 
+    key_repeat_timer_ = wl_event_loop_add_timer(loop_, &Compositor::on_key_repeat_timer, this);
+    if (!key_repeat_timer_) {
+        printf("[ERR] compositor: failed to create key repeat timer\n");
+        destroy();
+        return false;
+    }
+
     initialized_ = true;
     running_ = true;
     flip_pending_ = false;
@@ -330,7 +485,7 @@ gfx::Rect Compositor::output_rect() const {
 }
 
 gfx::Rect Compositor::surface_rect(const SurfaceRecord *surf) const {
-    if (!surf || !surf->mapped || surf->width <= 0 || surf->height <= 0) {
+    if (!surf || !surf->mapped || surf->is_cursor || surf->width <= 0 || surf->height <= 0) {
         return gfx::Rect{0, 0, 0, 0};
     }
     return gfx::Rect{surf->x, surf->y, surf->width, surf->height};
@@ -364,6 +519,13 @@ void Compositor::damage_all() {
     }
 }
 
+void Compositor::mark_cursor_dirty() {
+    if (!cursor_.using_hardware()) {
+        cursor_dirty_ = true;
+        dirty_ = true;
+    }
+}
+
 Compositor::SurfaceRecord *Compositor::find_surface_by_id(uint32_t id) const {
     SurfaceRecord *surf = nullptr;
     wl_list_for_each(surf, &surfaces_, link) {
@@ -374,11 +536,47 @@ Compositor::SurfaceRecord *Compositor::find_surface_by_id(uint32_t id) const {
     return nullptr;
 }
 
+Compositor::SurfaceRecord *Compositor::surface_at(int32_t x, int32_t y, int32_t *out_lx,
+                                                  int32_t *out_ly) const {
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each_reverse(surf, &surfaces_, link) {
+        if (!surf->mapped || surf->is_cursor || surf->width <= 0 || surf->height <= 0) {
+            continue;
+        }
+        int32_t lx = x - surf->x;
+        int32_t ly = y - surf->y;
+        if (lx < 0 || ly < 0 || lx >= surf->width || ly >= surf->height) {
+            continue;
+        }
+        if (surf->has_input_region && !surf->input_region.contains(lx, ly)) {
+            continue;
+        }
+        if (out_lx) {
+            *out_lx = lx;
+        }
+        if (out_ly) {
+            *out_ly = ly;
+        }
+        return surf;
+    }
+    return nullptr;
+}
+
+Compositor::SurfaceRecord *Compositor::topmost_mapped_surface(const SurfaceRecord *exclude) const {
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each_reverse(surf, &surfaces_, link) {
+        if (surf != exclude && surf->mapped && !surf->is_cursor) {
+            return surf;
+        }
+    }
+    return nullptr;
+}
+
 uint32_t Compositor::mapped_surface_id_at(size_t z_index) const {
     size_t idx = 0;
     SurfaceRecord *surf = nullptr;
     wl_list_for_each(surf, &surfaces_, link) {
-        if (!surf->mapped) {
+        if (!surf->mapped || surf->is_cursor) {
             continue;
         }
         if (idx == z_index) {
@@ -389,13 +587,21 @@ uint32_t Compositor::mapped_surface_id_at(size_t z_index) const {
     return 0;
 }
 
+uint32_t Compositor::pointer_focus_surface_id() const {
+    return pointer_focus_ ? pointer_focus_->id : 0;
+}
+
+uint32_t Compositor::keyboard_focus_surface_id() const {
+    return keyboard_focus_ ? keyboard_focus_->id : 0;
+}
+
 void Compositor::raise_surface(SurfaceRecord *surf) {
     if (!surf || surfaces_.prev == &surf->link) {
         return;
     }
     wl_list_remove(&surf->link);
     wl_list_insert(surfaces_.prev, &surf->link);
-    if (surf->mapped) {
+    if (surf->mapped && !surf->is_cursor) {
         add_damage_rect(surface_rect(surf));
     }
 }
@@ -406,7 +612,7 @@ void Compositor::lower_surface(SurfaceRecord *surf) {
     }
     wl_list_remove(&surf->link);
     wl_list_insert(&surfaces_, &surf->link);
-    if (surf->mapped) {
+    if (surf->mapped && !surf->is_cursor) {
         add_damage_rect(surface_rect(surf));
     }
 }
@@ -422,7 +628,7 @@ void Compositor::move_surface(SurfaceRecord *surf, int32_t x, int32_t y) {
     surf->x = x;
     surf->y = y;
     surf->placed = true;
-    if (surf->mapped) {
+    if (surf->mapped && !surf->is_cursor) {
         add_damage_rect(old_rect);
         add_damage_rect(surface_rect(surf));
     }
@@ -453,6 +659,299 @@ bool Compositor::move_surface_by_id(uint32_t surface_id, int32_t x, int32_t y) {
     }
     move_surface(surf, x, y);
     return true;
+}
+
+void Compositor::set_key_repeat(int32_t rate_cps, int32_t delay_ms) {
+    repeat_rate_ = rate_cps > 0 ? rate_cps : 0;
+    repeat_delay_ = delay_ms > 0 ? delay_ms : DEFAULT_REPEAT_DELAY;
+    if (repeat_rate_ == 0) {
+        cancel_key_repeat();
+    }
+    ResourceNode *node = nullptr;
+    wl_list_for_each(node, &keyboard_resources_, link) {
+        if (wl_resource_get_version(node->resource) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
+            wl_keyboard_send_repeat_info(node->resource, repeat_rate_, repeat_delay_);
+        }
+    }
+}
+
+void Compositor::restore_default_cursor() {
+    bool was_custom = cursor_client_controlled_ || cursor_surface_ != nullptr || !cursor_.visible();
+    cursor_surface_ = nullptr;
+    cursor_hot_x_ = 0;
+    cursor_hot_y_ = 0;
+    cursor_client_controlled_ = false;
+    if (was_custom) {
+        cursor_.set_shape(gfx::CursorShape::Arrow);
+        cursor_.set_visible(true);
+        mark_cursor_dirty();
+    }
+}
+
+void Compositor::apply_cursor_surface() {
+    if (!cursor_client_controlled_) {
+        return;
+    }
+    if (!cursor_surface_ || !cursor_surface_->cursor_sprite ||
+        !cursor_surface_->cursor_sprite->valid()) {
+        if (cursor_.visible()) {
+            cursor_.set_visible(false);
+            mark_cursor_dirty();
+        }
+        return;
+    }
+    gfx::CursorSprite sp = *cursor_surface_->cursor_sprite;
+    sp.hot_x = cursor_hot_x_;
+    sp.hot_y = cursor_hot_y_;
+    cursor_.set_sprite(sp);
+    cursor_.set_visible(true);
+    mark_cursor_dirty();
+}
+
+void Compositor::set_pointer_focus(SurfaceRecord *surf, int32_t lx, int32_t ly) {
+    if (surf == pointer_focus_) {
+        return;
+    }
+
+    if (pointer_focus_) {
+        struct wl_client *old_client = wl_resource_get_client(pointer_focus_->resource);
+        uint32_t leave_serial = wl_display_next_serial(display_);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &pointer_resources_, link) {
+            if (wl_resource_get_client(node->resource) == old_client) {
+                wl_pointer_send_leave(node->resource, leave_serial, pointer_focus_->resource);
+                send_pointer_frame(node->resource);
+            }
+        }
+        restore_default_cursor();
+    }
+
+    pointer_focus_ = surf;
+    pointer_enter_serial_ = 0;
+
+    if (pointer_focus_) {
+        struct wl_client *new_client = wl_resource_get_client(pointer_focus_->resource);
+        uint32_t enter_serial = wl_display_next_serial(display_);
+        pointer_enter_serial_ = enter_serial;
+        wl_fixed_t sx = wl_fixed_from_int(lx);
+        wl_fixed_t sy = wl_fixed_from_int(ly);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &pointer_resources_, link) {
+            if (wl_resource_get_client(node->resource) == new_client) {
+                wl_pointer_send_enter(node->resource, enter_serial, pointer_focus_->resource, sx,
+                                      sy);
+                send_pointer_frame(node->resource);
+            }
+        }
+    }
+}
+
+void Compositor::update_pointer_focus(int32_t x, int32_t y, uint32_t time_ms, bool send_motion) {
+    if (!initialized_) {
+        return;
+    }
+
+    /* Implicit pointer grab while any mouse button is held: keep focus on current surface. */
+    if (pressed_button_count_ > 0 && pointer_focus_) {
+        if (send_motion) {
+            struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
+            wl_fixed_t sx = wl_fixed_from_int(x - pointer_focus_->x);
+            wl_fixed_t sy = wl_fixed_from_int(y - pointer_focus_->y);
+            ResourceNode *node = nullptr;
+            wl_list_for_each(node, &pointer_resources_, link) {
+                if (wl_resource_get_client(node->resource) == client) {
+                    wl_pointer_send_motion(node->resource, time_ms, sx, sy);
+                    send_pointer_frame(node->resource);
+                }
+            }
+        }
+        return;
+    }
+
+    int32_t lx = 0;
+    int32_t ly = 0;
+    SurfaceRecord *target = surface_at(x, y, &lx, &ly);
+    if (target != pointer_focus_) {
+        set_pointer_focus(target, lx, ly);
+        return;
+    }
+
+    if (send_motion && pointer_focus_) {
+        struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
+        wl_fixed_t sx = wl_fixed_from_int(lx);
+        wl_fixed_t sy = wl_fixed_from_int(ly);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &pointer_resources_, link) {
+            if (wl_resource_get_client(node->resource) == client) {
+                wl_pointer_send_motion(node->resource, time_ms, sx, sy);
+                send_pointer_frame(node->resource);
+            }
+        }
+    }
+}
+
+void Compositor::send_keyboard_keymap(struct wl_resource *kbd_res) {
+    uint32_t size = 0;
+    int fd = create_xkb_keymap_fd(&input_.keymap, &size);
+    if (fd < 0) {
+        return;
+    }
+    wl_keyboard_send_keymap(kbd_res, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+    close(fd);
+}
+
+void Compositor::send_keyboard_enter_to(struct wl_resource *kbd_res, SurfaceRecord *surf,
+                                        uint32_t serial) {
+    struct wl_array keys;
+    wl_array_init(&keys);
+    if (pressed_key_count_ > 0) {
+        size_t bytes = pressed_key_count_ * sizeof(uint32_t);
+        void *dst = wl_array_add(&keys, bytes);
+        if (dst) {
+            memcpy(dst, pressed_keys_, bytes);
+        }
+    }
+    wl_keyboard_send_enter(kbd_res, serial, surf->resource, &keys);
+    wl_array_release(&keys);
+    wl_keyboard_send_modifiers(kbd_res, serial, mods_depressed_, 0, mods_locked_, 0);
+}
+
+void Compositor::send_keyboard_modifiers_to_focused(uint32_t serial) {
+    if (!keyboard_focus_) {
+        return;
+    }
+    struct wl_client *client = wl_resource_get_client(keyboard_focus_->resource);
+    ResourceNode *node = nullptr;
+    wl_list_for_each(node, &keyboard_resources_, link) {
+        if (wl_resource_get_client(node->resource) == client) {
+            wl_keyboard_send_modifiers(node->resource, serial, mods_depressed_, 0, mods_locked_, 0);
+        }
+    }
+}
+
+void Compositor::set_keyboard_focus(SurfaceRecord *surf) {
+    if (surf == keyboard_focus_) {
+        return;
+    }
+
+    cancel_key_repeat();
+
+    if (keyboard_focus_) {
+        struct wl_client *old_client = wl_resource_get_client(keyboard_focus_->resource);
+        uint32_t leave_serial = wl_display_next_serial(display_);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &keyboard_resources_, link) {
+            if (wl_resource_get_client(node->resource) == old_client) {
+                wl_keyboard_send_leave(node->resource, leave_serial, keyboard_focus_->resource);
+            }
+        }
+    }
+
+    keyboard_focus_ = surf;
+
+    if (keyboard_focus_) {
+        struct wl_client *new_client = wl_resource_get_client(keyboard_focus_->resource);
+        uint32_t enter_serial = wl_display_next_serial(display_);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &keyboard_resources_, link) {
+            if (wl_resource_get_client(node->resource) == new_client) {
+                send_keyboard_enter_to(node->resource, keyboard_focus_, enter_serial);
+            }
+        }
+    }
+}
+
+bool Compositor::update_modifier_state(uint16_t keycode, int32_t value, bool *out_changed) {
+    bool down = (value != 0);
+    bool handled = true;
+    switch (keycode) {
+    case KEY_LEFTSHIFT:
+        mod_lshift_ = down;
+        break;
+    case KEY_RIGHTSHIFT:
+        mod_rshift_ = down;
+        break;
+    case KEY_LEFTCTRL:
+        mod_lctrl_ = down;
+        break;
+    case KEY_RIGHTCTRL:
+        mod_rctrl_ = down;
+        break;
+    case KEY_LEFTALT:
+        mod_lalt_ = down;
+        break;
+    case KEY_RIGHTALT:
+        mod_ralt_ = down;
+        break;
+    case KEY_LEFTMETA:
+        mod_lsuper_ = down;
+        break;
+    case KEY_RIGHTMETA:
+        mod_rsuper_ = down;
+        break;
+    case KEY_CAPSLOCK:
+        if (value == 1) {
+            mod_caps_ = !mod_caps_;
+        }
+        break;
+    case KEY_NUMLOCK:
+        if (value == 1) {
+            mod_num_ = !mod_num_;
+        }
+        break;
+    default:
+        handled = false;
+        break;
+    }
+
+    uint32_t new_dep = 0;
+    if (mod_lshift_ || mod_rshift_) new_dep |= XKB_MOD_SHIFT;
+    if (mod_lctrl_ || mod_rctrl_) new_dep |= XKB_MOD_CTRL;
+    if (mod_lalt_) new_dep |= XKB_MOD_MOD1;
+    if (mod_lsuper_ || mod_rsuper_) new_dep |= XKB_MOD_MOD4;
+    if (mod_ralt_) new_dep |= XKB_MOD_MOD5;
+
+    uint32_t new_lock = 0;
+    if (mod_caps_) new_lock |= XKB_MOD_LOCK;
+    if (mod_num_) new_lock |= XKB_MOD_MOD2;
+
+    bool changed = (new_dep != mods_depressed_ || new_lock != mods_locked_);
+    mods_depressed_ = new_dep;
+    mods_locked_ = new_lock;
+    if (out_changed) {
+        *out_changed = changed;
+    }
+    return handled;
+}
+
+uint32_t Compositor::active_gfx_modifiers() const {
+    uint32_t m = 0;
+    if (mod_lshift_ || mod_rshift_) m |= GFX_MOD_SHIFT;
+    if (mod_lctrl_ || mod_rctrl_) m |= GFX_MOD_CTRL;
+    if (mod_lalt_) m |= GFX_MOD_ALT;
+    if (mod_ralt_) m |= GFX_MOD_ALTGR;
+    if (mod_lsuper_ || mod_rsuper_) m |= GFX_MOD_SUPER;
+    if (mod_caps_) m |= GFX_MOD_CAPS;
+    if (mod_num_) m |= GFX_MOD_NUM;
+    return m;
+}
+
+void Compositor::arm_key_repeat(uint32_t keycode) {
+    if (!key_repeat_timer_ || repeat_rate_ <= 0 || repeat_delay_ <= 0 || !keyboard_focus_) {
+        cancel_key_repeat();
+        return;
+    }
+    repeat_key_ = keycode;
+    repeat_active_ = true;
+    wl_event_source_timer_update(key_repeat_timer_, repeat_delay_);
+}
+
+void Compositor::cancel_key_repeat() {
+    if (repeat_active_ && key_repeat_timer_) {
+        wl_event_source_timer_update(key_repeat_timer_, 0);
+    }
+    repeat_active_ = false;
+    repeat_key_ = 0;
 }
 
 void Compositor::clear_input_sources() {
@@ -500,6 +999,7 @@ void Compositor::sync_input_sources() {
 
 void Compositor::destroy() {
     running_ = false;
+    cancel_key_repeat();
 
     clear_input_sources();
     if (input_hotplug_source_) {
@@ -526,6 +1026,15 @@ void Compositor::destroy() {
         wl_event_source_remove(timer_source_);
         timer_source_ = nullptr;
     }
+    if (key_repeat_timer_) {
+        wl_event_source_remove(key_repeat_timer_);
+        key_repeat_timer_ = nullptr;
+    }
+
+    pointer_focus_ = nullptr;
+    keyboard_focus_ = nullptr;
+    cursor_surface_ = nullptr;
+    cursor_client_controlled_ = false;
 
     if (display_) {
         if (client_listener_added_) {
@@ -533,6 +1042,10 @@ void Compositor::destroy() {
             client_listener_added_ = false;
         }
         wl_display_destroy_clients(display_);
+        if (seat_global_) {
+            wl_global_destroy(seat_global_);
+            seat_global_ = nullptr;
+        }
         if (output_global_) {
             wl_global_destroy(output_global_);
             output_global_ = nullptr;
@@ -562,6 +1075,26 @@ void Compositor::destroy() {
     full_repaint_remaining_ = 0;
     last_sw_cursor_rect_ = gfx::Rect{0, 0, 0, 0};
     cursor_dirty_ = false;
+    pointer_enter_serial_ = 0;
+    cursor_hot_x_ = 0;
+    cursor_hot_y_ = 0;
+    pressed_button_count_ = 0;
+    pressed_key_count_ = 0;
+    mod_lshift_ = false;
+    mod_rshift_ = false;
+    mod_lctrl_ = false;
+    mod_rctrl_ = false;
+    mod_lalt_ = false;
+    mod_ralt_ = false;
+    mod_lsuper_ = false;
+    mod_rsuper_ = false;
+    mod_caps_ = false;
+    mod_num_ = false;
+    mods_depressed_ = 0;
+    mods_locked_ = 0;
+    repeat_key_ = 0;
+    repeat_active_ = false;
+    key_repeat_ticks_ = 0;
     active_clients_ = 0;
     active_surfaces_ = 0;
     mapped_surfaces_ = 0;
@@ -573,6 +1106,10 @@ void Compositor::destroy() {
     last_frame_drawn_surfaces_ = 0;
     next_surface_id_ = 1;
     next_surface_slot_ = 0;
+    wl_list_init(&output_clients_);
+    wl_list_init(&seat_resources_);
+    wl_list_init(&pointer_resources_);
+    wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&inflight_frame_callbacks_);
     socket_name_[0] = '\0';
@@ -652,7 +1189,7 @@ bool Compositor::render_frame() {
         SurfaceRecord *surf = nullptr;
         wl_list_for_each_reverse(surf, &surfaces_, link) {
             surf->render_clip.clear();
-            if (!surf->mapped || !surf->texture || visible.empty()) {
+            if (!surf->mapped || surf->is_cursor || !surf->texture || visible.empty()) {
                 continue;
             }
             gfx::Rect srect = surface_rect(surf);
@@ -682,7 +1219,7 @@ bool Compositor::render_frame() {
 
         /* Composite visible surface slices bottom-to-top with alpha blending. */
         wl_list_for_each(surf, &surfaces_, link) {
-            if (!surf->mapped || !surf->texture || surf->render_clip.empty()) {
+            if (!surf->mapped || surf->is_cursor || !surf->texture || surf->render_clip.empty()) {
                 continue;
             }
             drawn_surfaces++;
@@ -784,14 +1321,17 @@ void Compositor::stop() {
 }
 
 void Compositor::feed_input_event(const struct gfx_input_event &ev) {
+    uint32_t time_ms = ev.time_us != 0 ? static_cast<uint32_t>(ev.time_us / 1000ull)
+                                       : monotonic_ms();
+
     switch (ev.type) {
     case GFX_INPUT_POINTER_MOTION: {
         int32_t ox = cursor_.x();
         int32_t oy = cursor_.y();
         cursor_.move_by(ev.dx, ev.dy);
-        if ((cursor_.x() != ox || cursor_.y() != oy) && !cursor_.using_hardware()) {
-            cursor_dirty_ = true;
-            dirty_ = true;
+        if (cursor_.x() != ox || cursor_.y() != oy) {
+            mark_cursor_dirty();
+            update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, true);
         }
         break;
     }
@@ -799,18 +1339,177 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         int32_t ox = cursor_.x();
         int32_t oy = cursor_.y();
         cursor_.move_to(ev.x, ev.y);
-        if ((cursor_.x() != ox || cursor_.y() != oy) && !cursor_.using_hardware()) {
-            cursor_dirty_ = true;
-            dirty_ = true;
+        if (cursor_.x() != ox || cursor_.y() != oy) {
+            mark_cursor_dirty();
+            update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, true);
         }
         break;
     }
-    case GFX_INPUT_KEY:
-        if (ev.value == 1 && ev.code == KEY_BACKSPACE &&
-            (ev.modifiers & (GFX_MOD_CTRL | GFX_MOD_ALT)) == (GFX_MOD_CTRL | GFX_MOD_ALT)) {
-            stop();
+    case GFX_INPUT_POINTER_BUTTON: {
+        if (ev.value == 1) {
+            bool already = false;
+            for (size_t i = 0; i < pressed_button_count_; i++) {
+                if (pressed_buttons_[i] == ev.code) {
+                    already = true;
+                    break;
+                }
+            }
+            if (!already && pressed_button_count_ < MAX_PRESSED_BUTTONS) {
+                pressed_buttons_[pressed_button_count_++] = ev.code;
+            }
+
+            /* Click-to-focus: raise clicked surface and transfer keyboard focus. */
+            if (pressed_button_count_ == 1) {
+                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, false);
+                if (pointer_focus_) {
+                    raise_surface(pointer_focus_);
+                    set_keyboard_focus(pointer_focus_);
+                } else {
+                    set_keyboard_focus(nullptr);
+                }
+            }
+            if (pointer_focus_) {
+                struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
+                uint32_t serial = wl_display_next_serial(display_);
+                ResourceNode *node = nullptr;
+                wl_list_for_each(node, &pointer_resources_, link) {
+                    if (wl_resource_get_client(node->resource) == client) {
+                        wl_pointer_send_button(node->resource, serial, time_ms, ev.code,
+                                               WL_POINTER_BUTTON_STATE_PRESSED);
+                        send_pointer_frame(node->resource);
+                    }
+                }
+            }
+        } else if (ev.value == 0) {
+            for (size_t i = 0; i < pressed_button_count_; i++) {
+                if (pressed_buttons_[i] == ev.code) {
+                    pressed_buttons_[i] = pressed_buttons_[--pressed_button_count_];
+                    break;
+                }
+            }
+            if (pointer_focus_) {
+                struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
+                uint32_t serial = wl_display_next_serial(display_);
+                ResourceNode *node = nullptr;
+                wl_list_for_each(node, &pointer_resources_, link) {
+                    if (wl_resource_get_client(node->resource) == client) {
+                        wl_pointer_send_button(node->resource, serial, time_ms, ev.code,
+                                               WL_POINTER_BUTTON_STATE_RELEASED);
+                        send_pointer_frame(node->resource);
+                    }
+                }
+            }
+            if (pressed_button_count_ == 0) {
+                update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, false);
+            }
         }
         break;
+    }
+    case GFX_INPUT_POINTER_SCROLL: {
+        if (!pointer_focus_) {
+            break;
+        }
+        struct wl_client *client = wl_resource_get_client(pointer_focus_->resource);
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &pointer_resources_, link) {
+            if (wl_resource_get_client(node->resource) != client) {
+                continue;
+            }
+            int ver = wl_resource_get_version(node->resource);
+            if (ver >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) {
+                wl_pointer_send_axis_source(node->resource, WL_POINTER_AXIS_SOURCE_WHEEL);
+            }
+            if (ev.dy != 0) {
+                /* Linux REL_WHEEL positive = up; Wayland vertical axis negative = up. */
+                int32_t discrete = -ev.dy;
+                wl_fixed_t val = wl_fixed_from_int(discrete * 15);
+                if (ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION) {
+                    wl_pointer_send_axis_discrete(node->resource,
+                                                  WL_POINTER_AXIS_VERTICAL_SCROLL, discrete);
+                }
+                wl_pointer_send_axis(node->resource, time_ms, WL_POINTER_AXIS_VERTICAL_SCROLL, val);
+            }
+            if (ev.dx != 0) {
+                wl_fixed_t val = wl_fixed_from_int(ev.dx * 15);
+                if (ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION) {
+                    wl_pointer_send_axis_discrete(node->resource,
+                                                  WL_POINTER_AXIS_HORIZONTAL_SCROLL, ev.dx);
+                }
+                wl_pointer_send_axis(node->resource, time_ms, WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                                     val);
+            }
+            send_pointer_frame(node->resource);
+        }
+        break;
+    }
+    case GFX_INPUT_KEY: {
+        /* Per Wayland protocol, wl_keyboard.key only emits pressed/released, never evdev repeat. */
+        if (ev.value == 2) {
+            break;
+        }
+
+        uint32_t eff_mods = active_gfx_modifiers() | ev.modifiers;
+        if (ev.value == 1 && ev.code == KEY_BACKSPACE &&
+            (eff_mods & (GFX_MOD_CTRL | GFX_MOD_ALT)) == (GFX_MOD_CTRL | GFX_MOD_ALT)) {
+            stop();
+            break;
+        }
+
+        bool is_press = (ev.value == 1);
+        if (is_press) {
+            bool already = false;
+            for (size_t i = 0; i < pressed_key_count_; i++) {
+                if (pressed_keys_[i] == ev.code) {
+                    already = true;
+                    break;
+                }
+            }
+            if (already) {
+                break;
+            }
+            if (pressed_key_count_ < MAX_PRESSED_KEYS) {
+                pressed_keys_[pressed_key_count_++] = ev.code;
+            }
+        } else {
+            bool found = false;
+            for (size_t i = 0; i < pressed_key_count_; i++) {
+                if (pressed_keys_[i] == ev.code) {
+                    pressed_keys_[i] = pressed_keys_[--pressed_key_count_];
+                    found = true;
+                    break;
+                }
+            }
+            if (!found && !is_modifier_keycode(ev.code)) {
+                break;
+            }
+        }
+
+        bool mods_changed = false;
+        update_modifier_state(ev.code, ev.value, &mods_changed);
+
+        if (is_press && !is_modifier_keycode(ev.code)) {
+            arm_key_repeat(ev.code);
+        } else if (!is_press && repeat_active_ && ev.code == repeat_key_) {
+            cancel_key_repeat();
+        }
+
+        if (keyboard_focus_) {
+            struct wl_client *client = wl_resource_get_client(keyboard_focus_->resource);
+            uint32_t serial = wl_display_next_serial(display_);
+            uint32_t state =
+                is_press ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
+            ResourceNode *node = nullptr;
+            wl_list_for_each(node, &keyboard_resources_, link) {
+                if (wl_resource_get_client(node->resource) == client) {
+                    wl_keyboard_send_key(node->resource, serial, time_ms, ev.code, state);
+                }
+            }
+            if (mods_changed) {
+                send_keyboard_modifiers_to_focused(wl_display_next_serial(display_));
+            }
+        }
+        break;
+    }
     default:
         break;
     }
@@ -861,7 +1560,7 @@ void Compositor::notify_output_changed() {
     cursor_dirty_ = false;
     damage_all();
 
-    OutputClientNode *node = nullptr;
+    ResourceNode *node = nullptr;
     wl_list_for_each(node, &output_clients_, link) {
         send_output_info(node->resource, false);
     }
@@ -881,6 +1580,7 @@ CompositorStats Compositor::stats() const {
     s.last_frame_damaged_pixels = last_frame_damaged_pixels_;
     s.last_frame_backdrop_pixels = last_frame_backdrop_pixels_;
     s.last_frame_drawn_surfaces = last_frame_drawn_surfaces_;
+    s.key_repeat_ticks = key_repeat_ticks_;
     return s;
 }
 
@@ -926,6 +1626,21 @@ int Compositor::on_signal(int sig, void *data) {
 int Compositor::on_timer(void *data) {
     auto *self = static_cast<Compositor *>(data);
     self->stop();
+    return 0;
+}
+
+int Compositor::on_key_repeat_timer(void *data) {
+    auto *self = static_cast<Compositor *>(data);
+    if (!self->repeat_active_ || !self->keyboard_focus_ || self->repeat_rate_ <= 0) {
+        self->cancel_key_repeat();
+        return 0;
+    }
+    self->key_repeat_ticks_++;
+    int32_t interval_ms = 1000 / self->repeat_rate_;
+    if (interval_ms < 1) {
+        interval_ms = 1;
+    }
+    wl_event_source_timer_update(self->key_repeat_timer_, interval_ms);
     return 0;
 }
 
@@ -1003,14 +1718,37 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         output_.destroy_texture(surf->texture);
         surf->texture = nullptr;
     }
+    if (surf->cursor_sprite) {
+        free(surf->cursor_sprite);
+        surf->cursor_sprite = nullptr;
+    }
     surf->width = 0;
     surf->height = 0;
+
+    if (surf == cursor_surface_) {
+        restore_default_cursor();
+    }
+
+    bool was_mapped = surf->mapped;
     if (surf->mapped) {
         surf->mapped = false;
         if (mapped_surfaces_ > 0) {
             mapped_surfaces_--;
         }
         add_damage_rect(old_rect);
+    }
+
+    if (initialized_) {
+        if (surf == pointer_focus_) {
+            pressed_button_count_ = 0;
+            set_pointer_focus(nullptr, 0, 0);
+            update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+        } else if (was_mapped && pressed_button_count_ == 0) {
+            update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+        }
+        if (surf == keyboard_focus_) {
+            set_keyboard_focus(topmost_mapped_surface(surf));
+        }
     }
 }
 
@@ -1057,6 +1795,27 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         return false;
     }
 
+    /* Cursor surfaces only need a straight-alpha CursorSprite and must not map as windows. */
+    if (surf->is_cursor) {
+        wl_shm_buffer_begin_access(shm);
+        void *data = wl_shm_buffer_get_data(shm);
+        gfx::CursorSprite *sp =
+            copy_cursor_sprite_from_shm(data, w, h, static_cast<uint32_t>(stride), fmt);
+        wl_shm_buffer_end_access(shm);
+        wl_buffer_send_release(buf_res);
+
+        free(surf->cursor_sprite);
+        surf->cursor_sprite = sp;
+        surf->width = w;
+        surf->height = h;
+        surf->format = fmt;
+        committed_buffers_++;
+        if (surf == cursor_surface_) {
+            apply_cursor_surface();
+        }
+        return true;
+    }
+
     bool was_mapped = surf->mapped;
     gfx::Rect old_rect = surface_rect(surf);
 
@@ -1091,16 +1850,24 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     }
 
     SurfaceTexture new_tex = surf->texture;
+    gfx::CursorSprite *small_sprite = nullptr;
     if (!skip_upload) {
         wl_shm_buffer_begin_access(shm);
         void *data = wl_shm_buffer_get_data(shm);
         new_tex = output_.upload_shm(surf->texture, data, w, h, static_cast<uint32_t>(stride), fmt,
                                      damage_ptr);
+        if (new_tex && w <= gfx::CURSOR_MAX_DIM && h <= gfx::CURSOR_MAX_DIM) {
+            small_sprite =
+                copy_cursor_sprite_from_shm(data, w, h, static_cast<uint32_t>(stride), fmt);
+        }
         wl_shm_buffer_end_access(shm);
         if (!new_tex) {
+            free(small_sprite);
             wl_client_post_no_memory(client);
             return false;
         }
+        free(surf->cursor_sprite);
+        surf->cursor_sprite = small_sprite;
     }
 
     wl_buffer_send_release(buf_res);
@@ -1134,6 +1901,13 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
                       damage_rect.h});
     }
 
+    if (!was_mapped) {
+        set_keyboard_focus(surf);
+    }
+    if (moved_or_resized && pressed_button_count_ == 0) {
+        update_pointer_focus(cursor_.x(), cursor_.y(), monotonic_ms(), false);
+    }
+
     if (verbose_) {
         printf("[COMP] shm commit %dx%d fmt=%s pos=%d,%d mapped=%zu\n", w, h,
                fmt == BufferFormat::Argb8888 ? "argb8888" : "xrgb8888", surf->x, surf->y,
@@ -1157,6 +1931,174 @@ void Compositor::on_frame_callback_destroy(struct wl_resource *resource) {
         wl_list_remove(&node->link);
         free(node);
     }
+}
+
+void Compositor::on_resource_node_destroy(struct wl_resource *resource) {
+    auto *node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (node) {
+        wl_list_remove(&node->link);
+        free(node);
+    }
+}
+
+void Compositor::seat_get_pointer(struct wl_client *client, struct wl_resource *resource,
+                                  uint32_t id) {
+    auto *seat_node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (!seat_node || !seat_node->comp) {
+        return;
+    }
+    Compositor *self = seat_node->comp;
+    int ver = wl_resource_get_version(resource);
+    struct wl_resource *res = wl_resource_create(client, &wl_pointer_interface, ver, id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *node = static_cast<ResourceNode *>(calloc(1, sizeof(ResourceNode)));
+    if (!node) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    node->comp = self;
+    node->resource = res;
+    wl_list_insert(self->pointer_resources_.prev, &node->link);
+
+    static struct wl_pointer_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.set_cursor = &Compositor::pointer_set_cursor;
+        impl.release = &Compositor::pointer_release;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, node, &Compositor::on_resource_node_destroy);
+
+    /* If this client already owns pointer focus, immediately deliver enter + frame. */
+    if (self->pointer_focus_ && wl_resource_get_client(self->pointer_focus_->resource) == client) {
+        wl_fixed_t sx = wl_fixed_from_int(self->cursor_.x() - self->pointer_focus_->x);
+        wl_fixed_t sy = wl_fixed_from_int(self->cursor_.y() - self->pointer_focus_->y);
+        wl_pointer_send_enter(res, self->pointer_enter_serial_, self->pointer_focus_->resource, sx,
+                              sy);
+        send_pointer_frame(res);
+    }
+}
+
+void Compositor::seat_get_keyboard(struct wl_client *client, struct wl_resource *resource,
+                                   uint32_t id) {
+    auto *seat_node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (!seat_node || !seat_node->comp) {
+        return;
+    }
+    Compositor *self = seat_node->comp;
+    int ver = wl_resource_get_version(resource);
+    struct wl_resource *res = wl_resource_create(client, &wl_keyboard_interface, ver, id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *node = static_cast<ResourceNode *>(calloc(1, sizeof(ResourceNode)));
+    if (!node) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    node->comp = self;
+    node->resource = res;
+    wl_list_insert(self->keyboard_resources_.prev, &node->link);
+
+    static struct wl_keyboard_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.release = &Compositor::keyboard_release;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, node, &Compositor::on_resource_node_destroy);
+
+    self->send_keyboard_keymap(res);
+    if (ver >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
+        wl_keyboard_send_repeat_info(res, self->repeat_rate_, self->repeat_delay_);
+    }
+    if (self->keyboard_focus_ &&
+        wl_resource_get_client(self->keyboard_focus_->resource) == client) {
+        uint32_t serial = wl_display_next_serial(self->display_);
+        self->send_keyboard_enter_to(res, self->keyboard_focus_, serial);
+    }
+}
+
+void Compositor::seat_get_touch(struct wl_client *client, struct wl_resource *resource,
+                                uint32_t id) {
+    int ver = wl_resource_get_version(resource);
+    struct wl_resource *res = wl_resource_create(client, &wl_touch_interface, ver, id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    wl_resource_set_implementation(res, get_touch_impl(), nullptr, nullptr);
+}
+
+void Compositor::seat_release(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::pointer_set_cursor(struct wl_client *client, struct wl_resource *resource,
+                                    uint32_t serial, struct wl_resource *surface, int32_t hotspot_x,
+                                    int32_t hotspot_y) {
+    auto *node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (!node || !node->comp) {
+        return;
+    }
+    Compositor *self = node->comp;
+    if (!self->pointer_focus_ || wl_resource_get_client(self->pointer_focus_->resource) != client ||
+        serial != self->pointer_enter_serial_) {
+        return;
+    }
+
+    if (!surface) {
+        self->cursor_surface_ = nullptr;
+        self->cursor_hot_x_ = 0;
+        self->cursor_hot_y_ = 0;
+        self->cursor_client_controlled_ = true;
+        self->apply_cursor_surface();
+        return;
+    }
+
+    auto *csurf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(surface));
+    if (!csurf || csurf->comp != self) {
+        return;
+    }
+
+    if (csurf->mapped) {
+        /* Unmap from normal window stacking without freeing its cached cursor_sprite. */
+        gfx::Rect old_rect = self->surface_rect(csurf);
+        if (csurf->texture) {
+            self->output_.destroy_texture(csurf->texture);
+            csurf->texture = nullptr;
+        }
+        csurf->mapped = false;
+        if (self->mapped_surfaces_ > 0) {
+            self->mapped_surfaces_--;
+        }
+        self->add_damage_rect(old_rect);
+    }
+    csurf->is_cursor = true;
+    self->cursor_surface_ = csurf;
+    self->cursor_hot_x_ = hotspot_x;
+    self->cursor_hot_y_ = hotspot_y;
+    self->cursor_client_controlled_ = true;
+    self->apply_cursor_surface();
+}
+
+void Compositor::pointer_release(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::keyboard_release(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
 }
 
 void Compositor::region_destroy(struct wl_client *client, struct wl_resource *resource) {
@@ -1288,6 +2230,8 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
     surf->transform = surf->pending_transform;
 
     bool opaque_changed = !surf->opaque_region.equals(surf->pending_opaque_region);
+    bool input_changed = (surf->has_input_region != surf->pending_has_input_region) ||
+                         !surf->input_region.equals(surf->pending_input_region);
     surf->opaque_region = surf->pending_opaque_region;
     surf->has_input_region = surf->pending_has_input_region;
     surf->input_region = surf->pending_input_region;
@@ -1311,7 +2255,7 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
         } else {
             self->import_surface_buffer(surf, buf_res, dx, dy, opaque_changed);
         }
-    } else if (surf->mapped) {
+    } else if (surf->mapped && !surf->is_cursor) {
         if (opaque_changed) {
             self->add_damage_rect(self->surface_rect(surf));
         } else if (surf->pending_surface_damage.active || surf->pending_buffer_damage.active) {
@@ -1335,6 +2279,10 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
                     gfx::Rect{surf->x + combined.x, surf->y + combined.y, combined.w, combined.h});
             }
         }
+    }
+
+    if (input_changed && surf->mapped && !surf->is_cursor && self->pressed_button_count_ == 0) {
+        self->update_pointer_focus(self->cursor_.x(), self->cursor_.y(), monotonic_ms(), false);
     }
 
     surf->pending_surface_damage.reset();
@@ -1408,6 +2356,7 @@ void Compositor::on_surface_resource_destroy(struct wl_resource *resource) {
     }
 
     wl_list_remove(&surf->link);
+    free(surf->cursor_sprite);
     free(surf);
 }
 
@@ -1522,14 +2471,6 @@ void Compositor::bind_compositor(struct wl_client *client, void *data, uint32_t 
     wl_resource_set_implementation(res, &impl, self, nullptr);
 }
 
-void Compositor::on_output_resource_destroy(struct wl_resource *resource) {
-    auto *node = static_cast<OutputClientNode *>(wl_resource_get_user_data(resource));
-    if (node) {
-        wl_list_remove(&node->link);
-        free(node);
-    }
-}
-
 void Compositor::bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     auto *self = static_cast<Compositor *>(data);
     uint32_t bound_ver = version < 4u ? version : 4u;
@@ -1539,17 +2480,55 @@ void Compositor::bind_output(struct wl_client *client, void *data, uint32_t vers
         wl_client_post_no_memory(client);
         return;
     }
-    auto *node = static_cast<OutputClientNode *>(calloc(1, sizeof(OutputClientNode)));
+    auto *node = static_cast<ResourceNode *>(calloc(1, sizeof(ResourceNode)));
     if (!node) {
         wl_resource_destroy(res);
         wl_client_post_no_memory(client);
         return;
     }
+    node->comp = self;
     node->resource = res;
     wl_list_insert(&self->output_clients_, &node->link);
     wl_resource_set_implementation(res, get_output_impl(), node,
-                                   &Compositor::on_output_resource_destroy);
+                                   &Compositor::on_resource_node_destroy);
     self->send_output_info(res, true);
+}
+
+void Compositor::bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    auto *self = static_cast<Compositor *>(data);
+    uint32_t bound_ver = version < 7u ? version : 7u;
+    struct wl_resource *res =
+        wl_resource_create(client, &wl_seat_interface, static_cast<int>(bound_ver), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *node = static_cast<ResourceNode *>(calloc(1, sizeof(ResourceNode)));
+    if (!node) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    node->comp = self;
+    node->resource = res;
+    wl_list_insert(self->seat_resources_.prev, &node->link);
+
+    static struct wl_seat_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.get_pointer = &Compositor::seat_get_pointer;
+        impl.get_keyboard = &Compositor::seat_get_keyboard;
+        impl.get_touch = &Compositor::seat_get_touch;
+        impl.release = &Compositor::seat_release;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, node, &Compositor::on_resource_node_destroy);
+
+    wl_seat_send_capabilities(res, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    if (bound_ver >= WL_SEAT_NAME_SINCE_VERSION) {
+        wl_seat_send_name(res, "seat0");
+    }
 }
 
 } // namespace comp

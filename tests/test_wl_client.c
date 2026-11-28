@@ -22,6 +22,11 @@ struct client_state {
     struct wl_compositor *compositor;
     struct wl_output *output;
     struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    uint32_t seat_caps;
+    char seat_name[32];
     int has_argb8888;
     int has_xrgb8888;
     int32_t width;
@@ -31,6 +36,11 @@ struct client_state {
     int done_count;
     int frame_cb_fired;
     int buffer_released;
+    int log_input;
+    const char *label;
+    uint32_t keymap_size;
+    int32_t repeat_rate;
+    int32_t repeat_delay;
     char make[64];
     char model[64];
     char name[64];
@@ -129,6 +139,204 @@ static const struct wl_buffer_listener buffer_listener = {
     .release = on_buffer_release,
 };
 
+static void on_pointer_enter(void *data, struct wl_pointer *ptr, uint32_t serial,
+                             struct wl_surface *surf, wl_fixed_t sx, wl_fixed_t sy) {
+    (void)ptr;
+    (void)serial;
+    (void)surf;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] ptr_enter %d,%d\n", st->label, wl_fixed_to_int(sx), wl_fixed_to_int(sy));
+        fflush(stdout);
+    }
+}
+
+static void on_pointer_leave(void *data, struct wl_pointer *ptr, uint32_t serial,
+                             struct wl_surface *surf) {
+    (void)ptr;
+    (void)serial;
+    (void)surf;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] ptr_leave\n", st->label);
+        fflush(stdout);
+    }
+}
+
+static void on_pointer_motion(void *data, struct wl_pointer *ptr, uint32_t time, wl_fixed_t sx,
+                              wl_fixed_t sy) {
+    (void)ptr;
+    (void)time;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] ptr_motion %d,%d\n", st->label, wl_fixed_to_int(sx),
+               wl_fixed_to_int(sy));
+        fflush(stdout);
+    }
+}
+
+static void on_pointer_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32_t time,
+                              uint32_t button, uint32_t state) {
+    (void)ptr;
+    (void)serial;
+    (void)time;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] ptr_button %u %u\n", st->label, button, state);
+        fflush(stdout);
+    }
+}
+
+static void on_pointer_axis(void *data, struct wl_pointer *ptr, uint32_t time, uint32_t axis,
+                            wl_fixed_t value) {
+    (void)data;
+    (void)ptr;
+    (void)time;
+    (void)axis;
+    (void)value;
+}
+
+static void on_pointer_frame(void *data, struct wl_pointer *ptr) {
+    (void)data;
+    (void)ptr;
+}
+
+static void on_pointer_axis_source(void *data, struct wl_pointer *ptr, uint32_t axis_source) {
+    (void)data;
+    (void)ptr;
+    (void)axis_source;
+}
+
+static void on_pointer_axis_stop(void *data, struct wl_pointer *ptr, uint32_t time, uint32_t axis) {
+    (void)data;
+    (void)ptr;
+    (void)time;
+    (void)axis;
+}
+
+static void on_pointer_axis_discrete(void *data, struct wl_pointer *ptr, uint32_t axis,
+                                     int32_t discrete) {
+    (void)data;
+    (void)ptr;
+    (void)axis;
+    (void)discrete;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+    .enter = on_pointer_enter,
+    .leave = on_pointer_leave,
+    .motion = on_pointer_motion,
+    .button = on_pointer_button,
+    .axis = on_pointer_axis,
+    .frame = on_pointer_frame,
+    .axis_source = on_pointer_axis_source,
+    .axis_stop = on_pointer_axis_stop,
+    .axis_discrete = on_pointer_axis_discrete,
+};
+
+static void on_kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t format, int32_t fd,
+                          uint32_t size) {
+    (void)kbd;
+    struct client_state *st = (struct client_state *)data;
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+        st->keymap_size = size;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+}
+
+static void on_kbd_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
+                         struct wl_surface *surf, struct wl_array *keys) {
+    (void)kbd;
+    (void)serial;
+    (void)surf;
+    (void)keys;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] kbd_enter\n", st->label);
+        fflush(stdout);
+    }
+}
+
+static void on_kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
+                         struct wl_surface *surf) {
+    (void)kbd;
+    (void)serial;
+    (void)surf;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] kbd_leave\n", st->label);
+        fflush(stdout);
+    }
+}
+
+static void on_kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial, uint32_t time,
+                       uint32_t key, uint32_t state) {
+    (void)kbd;
+    (void)serial;
+    (void)time;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] kbd_key %u %u\n", st->label, key, state);
+        fflush(stdout);
+    }
+}
+
+static void on_kbd_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial,
+                             uint32_t depressed, uint32_t latched, uint32_t locked,
+                             uint32_t group) {
+    (void)kbd;
+    (void)serial;
+    (void)latched;
+    (void)group;
+    struct client_state *st = (struct client_state *)data;
+    if (st->log_input) {
+        printf("[INPUT:%s] kbd_mods %u %u\n", st->label, depressed, locked);
+        fflush(stdout);
+    }
+}
+
+static void on_kbd_repeat_info(void *data, struct wl_keyboard *kbd, int32_t rate, int32_t delay) {
+    (void)kbd;
+    struct client_state *st = (struct client_state *)data;
+    st->repeat_rate = rate;
+    st->repeat_delay = delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = on_kbd_keymap,
+    .enter = on_kbd_enter,
+    .leave = on_kbd_leave,
+    .key = on_kbd_key,
+    .modifiers = on_kbd_modifiers,
+    .repeat_info = on_kbd_repeat_info,
+};
+
+static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+    struct client_state *st = (struct client_state *)data;
+    st->seat_caps = caps;
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) != 0 && !st->pointer) {
+        st->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(st->pointer, &pointer_listener, st);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0 && !st->keyboard) {
+        st->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(st->keyboard, &keyboard_listener, st);
+    }
+}
+
+static void on_seat_name(void *data, struct wl_seat *seat, const char *name) {
+    (void)seat;
+    struct client_state *st = (struct client_state *)data;
+    snprintf(st->seat_name, sizeof(st->seat_name), "%s", name ? name : "");
+}
+
+static const struct wl_seat_listener seat_listener = {
+    .capabilities = on_seat_capabilities,
+    .name = on_seat_name,
+};
+
 static void on_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
                       uint32_t version) {
     struct client_state *st = (struct client_state *)data;
@@ -144,6 +352,10 @@ static void on_global(void *data, struct wl_registry *reg, uint32_t name, const 
         uint32_t v = version < 1u ? version : 1u;
         st->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, v);
         wl_shm_add_listener(st->shm, &shm_listener, st);
+    } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+        uint32_t v = version < 7u ? version : 7u;
+        st->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);
+        wl_seat_add_listener(st->seat, &seat_listener, st);
     }
 }
 
@@ -190,9 +402,11 @@ static uint32_t div255_round(uint32_t x) {
 
 int main(int argc, char **argv) {
     const char *socket_name = NULL;
+    const char *label = "c";
     int crash_mode = 0;
     int hold_mode = 0;
     int force_argb = 0;
+    int log_input = 0;
     int32_t buf_w = 160;
     int32_t buf_h = 120;
     uint32_t rgb = 0x208040u;
@@ -201,6 +415,10 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             socket_name = argv[++i];
+        } else if (strcmp(argv[i], "--label") == 0 && i + 1 < argc) {
+            label = argv[++i];
+        } else if (strcmp(argv[i], "--log-input") == 0) {
+            log_input = 1;
         } else if (strcmp(argv[i], "--crash") == 0) {
             crash_mode = 1;
         } else if (strcmp(argv[i], "--hold") == 0) {
@@ -223,8 +441,8 @@ int main(int argc, char **argv) {
                 return 1;
             }
         } else {
-            printf("Usage: test_wl_client [-s SOCKET] [--size WxH] [--color RRGGBB] [--alpha AA] "
-                   "[--argb] [--hold] [--crash]\n");
+            printf("Usage: test_wl_client [-s SOCKET] [--label NAME] [--log-input] [--size WxH] "
+                   "[--color RRGGBB] [--alpha AA] [--argb] [--hold] [--crash]\n");
             return 1;
         }
     }
@@ -242,6 +460,8 @@ int main(int argc, char **argv) {
 
     struct client_state st;
     memset(&st, 0, sizeof(st));
+    st.log_input = log_input;
+    st.label = label;
 
     dpy = wl_display_connect(socket_name);
     if (!dpy) {
@@ -263,6 +483,10 @@ int main(int argc, char **argv) {
 
     if (wl_display_roundtrip(dpy) < 0) {
         printf("[ERR] wl_client: globals roundtrip failed\n");
+        goto cleanup;
+    }
+    if (st.seat && wl_display_roundtrip(dpy) < 0) {
+        printf("[ERR] wl_client: seat roundtrip failed\n");
         goto cleanup;
     }
 
@@ -357,9 +581,10 @@ int main(int argc, char **argv) {
     }
 
     printf("[OK] wl_client: connected pid=%d make=%s output=%s mode=%dx%d@%d scale=%d done=%d "
-           "shm=argb,xrgb buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
+           "shm=argb,xrgb seat=%s keymap=%u repeat=%d,%d buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
            (int)getpid(), st.make, st.name, st.width, st.height, st.refresh_mhz, st.scale,
-           st.done_count, buf_w, buf_h, use_argb ? "argb" : "xrgb", st.buffer_released,
+           st.done_count, st.seat_name[0] ? st.seat_name : "none", st.keymap_size, st.repeat_rate,
+           st.repeat_delay, buf_w, buf_h, use_argb ? "argb" : "xrgb", st.buffer_released,
            st.frame_cb_fired);
     fflush(stdout);
 
@@ -408,6 +633,15 @@ cleanup:
     }
     if (surf) {
         wl_surface_destroy(surf);
+    }
+    if (st.keyboard) {
+        wl_keyboard_release(st.keyboard);
+    }
+    if (st.pointer) {
+        wl_pointer_release(st.pointer);
+    }
+    if (st.seat) {
+        wl_seat_release(st.seat);
     }
     if (st.shm) {
         wl_shm_destroy(st.shm);

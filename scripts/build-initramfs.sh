@@ -62,7 +62,7 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${
     -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/compositor" \
     "$PROJECT_ROOT/src/compositor/main.cpp" "$PROJECT_ROOT/src/compositor/compositor.cpp" \
     "$PROJECT_ROOT/src/compositor/output.cpp" "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
-    "$PROJECT_ROOT/src/compositor/region.cpp" \
+    "$PROJECT_ROOT/src/compositor/region.cpp" "$PROJECT_ROOT/src/compositor/xkb_keymap.cpp" \
     "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
     "${WAYLAND_SERVER_LIBS[@]}" -lm -o "$BUILD_DIR/compositor"
