@@ -161,10 +161,50 @@ C2_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[
 [ -n "$C2_PID" ] || fail "could not extract second wl_client PID"
 echo "[PASS] two concurrent Wayland SHM clients rendered (pids=$C1_PID,$C2_PID)"
 
-# 4. Move pointer via real PS/2 mouse input and verify surfaces + alpha blending + cursor via screendump.
+# 4. Move pointer via real PS/2 mouse input and verify surfaces + alpha blending + cursor + damage via screendump.
 mon_cmds "mouse_move 90 -60"
 wait_for "pos=490,240" "$STEP_TIMEOUT"
 screendump "$DUMP"
+
+# 4b. Verify incremental partial damage on a subsequent small cursor move (<< full 800x600=480000 px).
+mon_cmds "mouse_move 20 10"
+wait_for "pos=510,250" "$STEP_TIMEOUT"
+LAST_DMG="$(grep -o 'dmg=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
+[ -n "$LAST_DMG" ] || fail "could not parse dmg= from compositor frame log"
+(( LAST_DMG > 0 && LAST_DMG < 10000 )) || fail "expected small incremental cursor damage (<10000 px), got dmg=$LAST_DMG"
+echo "[PASS] incremental damage tracking verified on pointer motion (dmg=$LAST_DMG / 480000 px)"
+
+# 4c. Measure idle CPU usage (~0% CPU) and zero extra flips over a 2-second idle window with 2 active clients.
+FLIPS_BEFORE="$(grep -o 'flips=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
+printf 'cat /proc/%s/stat; sleep 2; cat /proc/%s/stat; echo IDLE_DONE\n' "$COMP_PID" "$COMP_PID" >&"$QIN"
+wait_for "IDLE_DONE" "$STEP_TIMEOUT"
+wait_for "winlinux> " "$STEP_TIMEOUT"
+FLIPS_AFTER="$(grep -o 'flips=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
+[ "$FLIPS_BEFORE" = "$FLIPS_AFTER" ] || fail "compositor rendered frames while idle (flips $FLIPS_BEFORE -> $FLIPS_AFTER)"
+python3 - "$LOG" "$COMP_PID" <<'EOF' || fail "compositor idle CPU check failed"
+import re, sys
+
+log_path, pid = sys.argv[1], sys.argv[2]
+with open(log_path, "r", errors="replace") as f:
+    text = f.read()
+
+pat = re.compile(rf"^{pid} \([^)]*\) (.*)$", re.M)
+matches = pat.findall(text)
+if len(matches) < 2:
+    raise SystemExit(f"expected >= 2 /proc/{pid}/stat snapshots, found {len(matches)}")
+
+def cpu_ticks(rest):
+    fields = rest.split()
+    # After "(comm) ", field 0 is state (stat field 3), so utime (14) = index 11, stime (15) = index 12.
+    return int(fields[11]) + int(fields[12])
+
+t0 = cpu_ticks(matches[-2])
+t1 = cpu_ticks(matches[-1])
+delta = t1 - t0
+if delta < 0 or delta > 3:
+    raise SystemExit(f"idle compositor used too much CPU: delta={delta} ticks over 2s (t0={t0}, t1={t1})")
+print(f"[PASS] idle compositor CPU verified: delta={delta} ticks over 2s (~0% CPU, 0 idle flips)")
+EOF
 
 python3 - "$DUMP" <<'EOF' || fail "compositor SHM screendump verification failed"
 import sys

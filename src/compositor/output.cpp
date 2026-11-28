@@ -197,6 +197,12 @@ HeadlessOutput::HeadlessOutput()
       height_(0),
       refresh_hz_(60),
       flip_count_(0),
+      frame_filled_pixels_(0),
+      frame_blitted_pixels_(0),
+      last_filled_pixels_(0),
+      last_blitted_pixels_(0),
+      last_damage_area_(0),
+      last_damage_count_(0),
       in_frame_(false) {
     memset(name_, 0, sizeof(name_));
 }
@@ -224,6 +230,12 @@ bool HeadlessOutput::init(int32_t width, int32_t height, uint32_t refresh_hz, co
     height_ = height;
     refresh_hz_ = refresh_hz > 0 ? refresh_hz : 60;
     flip_count_ = 0;
+    frame_filled_pixels_ = 0;
+    frame_blitted_pixels_ = 0;
+    last_filled_pixels_ = 0;
+    last_blitted_pixels_ = 0;
+    last_damage_area_ = 0;
+    last_damage_count_ = 0;
     in_frame_ = false;
     snprintf(name_, sizeof(name_), "%s", (name && name[0]) ? name : "HEADLESS-1");
     return true;
@@ -269,6 +281,8 @@ bool HeadlessOutput::s_begin_frame(void *ctx) {
     if (!self->back_ || self->width_ <= 0 || self->height_ <= 0) {
         return false;
     }
+    self->frame_filled_pixels_ = 0;
+    self->frame_blitted_pixels_ = 0;
     self->in_frame_ = true;
     return true;
 }
@@ -280,6 +294,8 @@ void HeadlessOutput::s_clear(void *ctx, gfx::Color color) {
     }
     gfx::Canvas canvas(self->back_, self->width_, self->height_);
     canvas.clear(color);
+    self->frame_filled_pixels_ +=
+        static_cast<uint64_t>(self->width_) * static_cast<uint64_t>(self->height_);
 }
 
 void HeadlessOutput::s_fill_rect(void *ctx, gfx::Rect rect, gfx::Color color) {
@@ -287,8 +303,13 @@ void HeadlessOutput::s_fill_rect(void *ctx, gfx::Rect rect, gfx::Color color) {
     if (!self->in_frame_ || !self->back_) {
         return;
     }
+    gfx::Rect vis = rect.intersect(gfx::Rect{0, 0, self->width_, self->height_});
+    if (vis.empty()) {
+        return;
+    }
     gfx::Canvas canvas(self->back_, self->width_, self->height_);
-    canvas.fill_rect(rect, color);
+    canvas.fill_rect(vis, color);
+    self->frame_filled_pixels_ += static_cast<uint64_t>(vis.w) * static_cast<uint64_t>(vis.h);
 }
 
 SurfaceTexture HeadlessOutput::s_upload_shm(void *ctx, SurfaceTexture existing, const void *pixels,
@@ -310,28 +331,53 @@ void HeadlessOutput::s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x
     if (!self->in_frame_ || !self->back_) {
         return;
     }
+    const auto *stex = static_cast<const SoftTexture *>(tex);
+    if (!stex || !stex->pixels) {
+        return;
+    }
+    gfx::Rect clip_rect{0, 0, self->width_, self->height_};
+    if (clip) {
+        clip_rect = clip_rect.intersect(*clip);
+    }
+    gfx::Rect area = gfx::Rect{dst_x, dst_y, stex->width, stex->height}.intersect(clip_rect);
+    if (area.empty()) {
+        return;
+    }
     uint32_t stride = static_cast<uint32_t>(self->width_) * sizeof(uint32_t);
-    soft_texture_blit(self->back_, self->width_, self->height_, stride,
-                      static_cast<const SoftTexture *>(tex), dst_x, dst_y, clip);
+    soft_texture_blit(self->back_, self->width_, self->height_, stride, stex, dst_x, dst_y, &area);
+    self->frame_blitted_pixels_ += static_cast<uint64_t>(area.w) * static_cast<uint64_t>(area.h);
 }
 
-void HeadlessOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor) {
+void HeadlessOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip) {
     auto *self = static_cast<HeadlessOutput *>(ctx);
     if (!self->in_frame_ || !self->back_) {
         return;
     }
     gfx::Canvas canvas(self->back_, self->width_, self->height_);
+    if (clip) {
+        canvas.set_clip(*clip);
+    }
     cursor.draw_software(canvas);
 }
 
 bool HeadlessOutput::s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                                bool *out_flip_pending) {
-    (void)damage;
-    (void)damage_count;
     auto *self = static_cast<HeadlessOutput *>(ctx);
     if (!self->in_frame_ || !self->front_ || !self->back_) {
         return false;
     }
+    uint64_t dmg_area = 0;
+    if (damage) {
+        for (size_t i = 0; i < damage_count; i++) {
+            if (!damage[i].empty()) {
+                dmg_area += static_cast<uint64_t>(damage[i].w) * static_cast<uint64_t>(damage[i].h);
+            }
+        }
+    }
+    self->last_filled_pixels_ = self->frame_filled_pixels_;
+    self->last_blitted_pixels_ = self->frame_blitted_pixels_;
+    self->last_damage_area_ = dmg_area;
+    self->last_damage_count_ = damage ? damage_count : 0;
     uint32_t *tmp = self->front_;
     self->front_ = self->back_;
     self->back_ = tmp;
