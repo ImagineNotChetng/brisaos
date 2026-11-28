@@ -3,6 +3,7 @@
 #endif
 
 #include "compositor.hpp"
+#include "drm_output.hpp"
 #include "output.hpp"
 #include "region.hpp"
 #include "xkb_keymap.hpp"
@@ -20,6 +21,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-output-unstable-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
 
 namespace {
@@ -2467,17 +2469,598 @@ void test_xdg_wm_move_resize_maximize_minimize_close_and_decorations() {
     rmdir(tmp_dir);
 }
 
+struct MultiMonOutInfo {
+    uint32_t reg_name;
+    struct wl_output *wl_out;
+    struct zxdg_output_v1 *xdg_out;
+    int32_t geom_x;
+    int32_t geom_y;
+    int32_t mode_w;
+    int32_t mode_h;
+    int32_t refresh_mhz;
+    int32_t log_x;
+    int32_t log_y;
+    int32_t log_w;
+    int32_t log_h;
+    char name[32];
+    char xdg_name[32];
+    int done_count;
+};
+
+struct MultiMonClient {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct zxdg_output_manager_v1 *out_mgr;
+    MultiMonOutInfo outs[4];
+    int out_count;
+    struct wl_surface *surface;
+    struct xdg_surface *xdg_surface;
+    struct xdg_toplevel *toplevel;
+    struct zxdg_toplevel_decoration_v1 *deco;
+    struct wl_buffer *buf;
+    struct wl_shm_pool *pool;
+    int shm_fd;
+    void *shm_map;
+    size_t shm_size;
+    int32_t cur_w;
+    int32_t cur_h;
+    int32_t cfg_w;
+    int32_t cfg_h;
+    int configured;
+    uint32_t entered_mask;
+    int enter_events;
+    int leave_events;
+};
+
+int mm_find_out(MultiMonClient *c, struct wl_output *o) {
+    for (int i = 0; i < c->out_count; i++) {
+        if (c->outs[i].wl_out == o) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void mm_out_geom(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+                 int32_t sub, const char *make, const char *model, int32_t tr) {
+    (void)o;
+    (void)pw;
+    (void)ph;
+    (void)sub;
+    (void)make;
+    (void)model;
+    (void)tr;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    oi->geom_x = x;
+    oi->geom_y = y;
+}
+void mm_out_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h,
+                 int32_t refresh) {
+    (void)o;
+    (void)flags;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    oi->mode_w = w;
+    oi->mode_h = h;
+    oi->refresh_mhz = refresh;
+}
+void mm_out_done(void *data, struct wl_output *o) {
+    (void)o;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    oi->done_count++;
+}
+void mm_out_scale(void *data, struct wl_output *o, int32_t factor) {
+    (void)data;
+    (void)o;
+    (void)factor;
+}
+void mm_out_name(void *data, struct wl_output *o, const char *name) {
+    (void)o;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    snprintf(oi->name, sizeof(oi->name), "%s", name ? name : "");
+}
+void mm_out_desc(void *data, struct wl_output *o, const char *desc) {
+    (void)data;
+    (void)o;
+    (void)desc;
+}
+const struct wl_output_listener mm_out_listener = {
+    mm_out_geom, mm_out_mode, mm_out_done, mm_out_scale, mm_out_name, mm_out_desc,
+};
+
+void mm_xout_pos(void *data, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {
+    (void)xo;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    oi->log_x = x;
+    oi->log_y = y;
+}
+void mm_xout_size(void *data, struct zxdg_output_v1 *xo, int32_t w, int32_t h) {
+    (void)xo;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    oi->log_w = w;
+    oi->log_h = h;
+}
+void mm_xout_done(void *data, struct zxdg_output_v1 *xo) {
+    (void)data;
+    (void)xo;
+}
+void mm_xout_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+    (void)xo;
+    auto *oi = static_cast<MultiMonOutInfo *>(data);
+    snprintf(oi->xdg_name, sizeof(oi->xdg_name), "%s", name ? name : "");
+}
+void mm_xout_desc(void *data, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)data;
+    (void)xo;
+    (void)desc;
+}
+const struct zxdg_output_v1_listener mm_xout_listener = {
+    mm_xout_pos, mm_xout_size, mm_xout_done, mm_xout_name, mm_xout_desc,
+};
+
+void mm_surf_enter(void *data, struct wl_surface *s, struct wl_output *o) {
+    (void)s;
+    auto *c = static_cast<MultiMonClient *>(data);
+    int idx = mm_find_out(c, o);
+    if (idx >= 0) {
+        c->entered_mask |= (1u << idx);
+    }
+    c->enter_events++;
+}
+void mm_surf_leave(void *data, struct wl_surface *s, struct wl_output *o) {
+    (void)s;
+    auto *c = static_cast<MultiMonClient *>(data);
+    int idx = mm_find_out(c, o);
+    if (idx >= 0) {
+        c->entered_mask &= ~(1u << idx);
+    }
+    c->leave_events++;
+}
+const struct wl_surface_listener *get_mm_surf_listener() {
+    static struct wl_surface_listener l;
+    static bool ready = false;
+    if (!ready) {
+        memset(&l, 0, sizeof(l));
+        l.enter = mm_surf_enter;
+        l.leave = mm_surf_leave;
+        ready = true;
+    }
+    return &l;
+}
+
+void mm_attach_xdg_outputs(MultiMonClient *c) {
+    if (!c->out_mgr) {
+        return;
+    }
+    for (int i = 0; i < c->out_count; i++) {
+        if (c->outs[i].wl_out && !c->outs[i].xdg_out) {
+            c->outs[i].xdg_out =
+                zxdg_output_manager_v1_get_xdg_output(c->out_mgr, c->outs[i].wl_out);
+            zxdg_output_v1_add_listener(c->outs[i].xdg_out, &mm_xout_listener, &c->outs[i]);
+        }
+    }
+}
+
+void mm_reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
+                   uint32_t ver) {
+    auto *c = static_cast<MultiMonClient *>(data);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        c->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, ver < 4u ? ver : 4u));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        c->shm = static_cast<struct wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, 1u));
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        c->wm_base = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(reg, name, &xdg_wm_base_interface, ver < 6u ? ver : 6u));
+        xdg_wm_base_add_listener(c->wm_base, &xt_wm_listener, c);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        c->deco_mgr = static_cast<struct zxdg_decoration_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1u));
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+        c->out_mgr = static_cast<struct zxdg_output_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, ver < 3u ? ver : 3u));
+        mm_attach_xdg_outputs(c);
+    } else if (strcmp(iface, wl_output_interface.name) == 0 && c->out_count < 4) {
+        MultiMonOutInfo *oi = &c->outs[c->out_count++];
+        memset(oi, 0, sizeof(*oi));
+        oi->reg_name = name;
+        oi->wl_out = static_cast<struct wl_output *>(
+            wl_registry_bind(reg, name, &wl_output_interface, ver < 4u ? ver : 4u));
+        wl_output_add_listener(oi->wl_out, &mm_out_listener, oi);
+        mm_attach_xdg_outputs(c);
+    }
+}
+void mm_reg_remove(void *data, struct wl_registry *reg, uint32_t name) {
+    (void)data;
+    (void)reg;
+    (void)name;
+}
+const struct wl_registry_listener mm_reg_listener = {mm_reg_global, mm_reg_remove};
+
+void mm_commit_buf(MultiMonClient *c, int32_t w, int32_t h) {
+    if (c->buf) wl_buffer_destroy(c->buf);
+    if (c->pool) wl_shm_pool_destroy(c->pool);
+    if (c->shm_map && c->shm_map != MAP_FAILED) munmap(c->shm_map, c->shm_size);
+    if (c->shm_fd >= 0) close(c->shm_fd);
+    c->shm_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    c->shm_fd = memfd_create("mm-win", MFD_CLOEXEC);
+    assert(c->shm_fd >= 0 && ftruncate(c->shm_fd, static_cast<off_t>(c->shm_size)) == 0);
+    c->shm_map = mmap(nullptr, c->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, c->shm_fd, 0);
+    assert(c->shm_map != MAP_FAILED);
+    auto *px = static_cast<uint32_t *>(c->shm_map);
+    for (size_t i = 0; i < static_cast<size_t>(w) * static_cast<size_t>(h); i++) {
+        px[i] = 0xff2890c8u;
+    }
+    c->pool = wl_shm_create_pool(c->shm, c->shm_fd, static_cast<int32_t>(c->shm_size));
+    c->buf = wl_shm_pool_create_buffer(c->pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+    c->cur_w = w;
+    c->cur_h = h;
+    wl_surface_attach(c->surface, c->buf, 0, 0);
+    wl_surface_damage_buffer(c->surface, 0, 0, w, h);
+    wl_surface_commit(c->surface);
+}
+
+void mm_xdg_surf_cfg(void *data, struct xdg_surface *xs, uint32_t serial) {
+    auto *c = static_cast<MultiMonClient *>(data);
+    xdg_surface_ack_configure(xs, serial);
+    c->configured++;
+    int32_t w = c->cfg_w > 0 ? c->cfg_w : (c->cur_w > 0 ? c->cur_w : 200);
+    int32_t h = c->cfg_h > 0 ? c->cfg_h : (c->cur_h > 0 ? c->cur_h : 120);
+    if (w != c->cur_w || h != c->cur_h) {
+        mm_commit_buf(c, w, h);
+    }
+}
+const struct xdg_surface_listener mm_xdg_surf_listener = {mm_xdg_surf_cfg};
+
+void mm_xdg_tl_cfg(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h,
+                   struct wl_array *states) {
+    (void)tl;
+    (void)states;
+    auto *c = static_cast<MultiMonClient *>(data);
+    c->cfg_w = w;
+    c->cfg_h = h;
+}
+void mm_xdg_tl_close(void *data, struct xdg_toplevel *tl) {
+    (void)data;
+    (void)tl;
+}
+void mm_xdg_tl_bounds(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h) {
+    (void)data;
+    (void)tl;
+    (void)w;
+    (void)h;
+}
+void mm_xdg_tl_caps(void *data, struct xdg_toplevel *tl, struct wl_array *caps) {
+    (void)data;
+    (void)tl;
+    (void)caps;
+}
+const struct xdg_toplevel_listener *get_mm_tl_listener() {
+    static struct xdg_toplevel_listener l;
+    static bool ready = false;
+    if (!ready) {
+        memset(&l, 0, sizeof(l));
+        l.configure = mm_xdg_tl_cfg;
+        l.close = mm_xdg_tl_close;
+        l.configure_bounds = mm_xdg_tl_bounds;
+        l.wm_capabilities = mm_xdg_tl_caps;
+        ready = true;
+    }
+    return &l;
+}
+
+char read_token(int fd) {
+    char tok = 0;
+    return read(fd, &tok, 1) == 1 ? tok : 0;
+}
+
+void test_output_mode_spec_parser() {
+    comp::OutputModeSpec sp{};
+    assert(comp::parse_output_mode_spec("HDMI-A-1:1920x1080@60+1280+0", &sp));
+    assert(strcmp(sp.name, "HDMI-A-1") == 0);
+    assert(strcmp(sp.mode_str, "1920x1080@60") == 0);
+    assert(sp.has_pos && sp.x == 1280 && sp.y == 0);
+
+    assert(comp::parse_output_mode_spec("DP-1:2560x1440@144", &sp));
+    assert(strcmp(sp.name, "DP-1") == 0);
+    assert(strcmp(sp.mode_str, "2560x1440@144") == 0);
+    assert(!sp.has_pos);
+
+    assert(comp::parse_output_mode_spec("Virtual-2:+800+0", &sp));
+    assert(strcmp(sp.name, "Virtual-2") == 0);
+    assert(sp.mode_str[0] == '\0');
+    assert(sp.has_pos && sp.x == 800 && sp.y == 0);
+
+    assert(comp::parse_output_mode_spec("Virtual-1:-640+120", &sp));
+    assert(strcmp(sp.name, "Virtual-1") == 0);
+    assert(sp.has_pos && sp.x == -640 && sp.y == 120);
+
+    assert(comp::parse_output_mode_spec("800x600@75", &sp));
+    assert(sp.name[0] == '\0');
+    assert(strcmp(sp.mode_str, "800x600@75") == 0);
+    assert(!sp.has_pos);
+
+    assert(!comp::parse_output_mode_spec("", &sp));
+    assert(!comp::parse_output_mode_spec(":800x600", &sp));
+    assert(!comp::parse_output_mode_spec("HDMI-1:", &sp));
+    assert(!comp::parse_output_mode_spec("HDMI-1:badmode", &sp));
+    assert(!comp::parse_output_mode_spec("HDMI-1:+800", &sp));
+}
+
+void test_multi_monitor_arrangement_modes_and_routing() {
+    char tmp_dir[] = "/tmp/winlinux-comp-mm-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput out1;
+    comp::HeadlessOutput out2;
+    assert(out1.init(640, 480, 60, "OUT-1"));
+    assert(out2.init(800, 600, 144, "OUT-2"));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-mm";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(out1.output(), cfg, 0, 0));
+    uint32_t id1 = compositor.output_layout(0).id;
+    assert(id1 != 0);
+    uint32_t id2 = compositor.add_output(out2.output(), 640, 0);
+    assert(id2 != 0 && id2 != id1);
+    assert(compositor.output_count() == 2);
+
+    comp::OutputLayoutInfo lay0 = compositor.output_layout(0);
+    comp::OutputLayoutInfo lay1 = compositor.output_layout(1);
+    assert(lay0.x == 0 && lay0.y == 0 && lay0.width == 640 && lay0.height == 480 &&
+           lay0.refresh_hz == 60 && strcmp(lay0.name, "OUT-1") == 0);
+    assert(lay1.x == 640 && lay1.y == 0 && lay1.width == 800 && lay1.height == 600 &&
+           lay1.refresh_hz == 144 && strcmp(lay1.name, "OUT-2") == 0);
+    assert(compositor.step(0) == 0);
+
+    /* Pointer starts centered on OUT-1 (320, 240); cross seam to OUT-2 and test L-shape clamp. */
+    assert(compositor.cursor_output_id() == id1);
+    auto send_rel = [&](int32_t dx, int32_t dy) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_MOTION;
+        e.dx = dx;
+        e.dy = dy;
+        compositor.feed_input_event(e);
+    };
+    send_rel(340, 0); /* 320 + 340 = 660 -> inside OUT-2 [640..1440) */
+    assert(compositor.pointer_x() == 660 && compositor.pointer_y() == 240);
+    assert(compositor.cursor_output_id() == id2);
+    assert(compositor.step(0) == 0);
+
+    /* Move down into OUT-2's lower extension (680, 540), then push left into empty L-notch. */
+    send_rel(20, 300);
+    assert(compositor.pointer_x() == 680 && compositor.pointer_y() == 540);
+    send_rel(-80, 0); /* (600, 540) is outside both -> closest point is (640, 540) on OUT-2! */
+    assert(compositor.pointer_x() == 640 && compositor.pointer_y() == 540);
+    assert(compositor.cursor_output_id() == id2);
+
+    /* Move back to OUT-1 and clamp at its bottom edge (300, 479). */
+    send_rel(-340, -100);
+    assert(compositor.pointer_x() == 300 && compositor.pointer_y() == 440);
+    assert(compositor.cursor_output_id() == id1);
+    send_rel(0, 80);
+    assert(compositor.pointer_x() == 300 && compositor.pointer_y() == 479);
+
+    int p2c[2];
+    int c2p[2];
+    assert(pipe(p2c) == 0 && pipe(c2p) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        struct wl_display *dpy = wl_display_connect("wayland-mm");
+        if (!dpy) _exit(10);
+
+        MultiMonClient c{};
+        c.shm_fd = -1;
+        c.shm_map = MAP_FAILED;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &mm_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+
+        if (!c.compositor || !c.shm || !c.wm_base || !c.deco_mgr || !c.out_mgr || c.out_count != 2)
+            _exit(11);
+        /* Verify both wl_output and zxdg_output_v1 reported exact per-monitor modes & layout. */
+        if (c.outs[0].mode_w != 640 || c.outs[0].mode_h != 480 || c.outs[0].refresh_mhz != 60000 ||
+            c.outs[0].log_x != 0 || c.outs[0].log_y != 0 || c.outs[0].log_w != 640 ||
+            c.outs[0].log_h != 480 || strcmp(c.outs[0].xdg_name, "OUT-1") != 0) {
+            _exit(12);
+        }
+        if (c.outs[1].mode_w != 800 || c.outs[1].mode_h != 600 ||
+            c.outs[1].refresh_mhz != 144000 || c.outs[1].log_x != 640 || c.outs[1].log_y != 0 ||
+            c.outs[1].log_w != 800 || c.outs[1].log_h != 600 ||
+            strcmp(c.outs[1].xdg_name, "OUT-2") != 0) {
+            _exit(13);
+        }
+
+        c.surface = wl_compositor_create_surface(c.compositor);
+        wl_surface_add_listener(c.surface, get_mm_surf_listener(), &c);
+        c.xdg_surface = xdg_wm_base_get_xdg_surface(c.wm_base, c.surface);
+        xdg_surface_add_listener(c.xdg_surface, &mm_xdg_surf_listener, &c);
+        c.toplevel = xdg_surface_get_toplevel(c.xdg_surface);
+        xdg_toplevel_add_listener(c.toplevel, get_mm_tl_listener(), &c);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.toplevel);
+        wl_surface_commit(c.surface);
+        while (c.cur_w == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(14);
+        }
+        wl_display_roundtrip(dpy);
+        if (c.entered_mask != 0x1u) _exit(15); /* initially only on OUT-1 */
+        if (!send_token(c2p[1], '1')) _exit(16);
+
+        /* Wait for step A: window moved to span both monitors -> entered_mask == 0x3. */
+        if (read_token(p2c[0]) != 'A') _exit(17);
+        wl_display_roundtrip(dpy);
+        if (c.entered_mask != 0x3u) _exit(18);
+        if (!send_token(c2p[1], '2')) _exit(19);
+
+        /* Wait for step B: moved exclusively onto OUT-2 -> entered_mask == 0x2. */
+        if (read_token(p2c[0]) != 'B') _exit(20);
+        wl_display_roundtrip(dpy);
+        if (c.entered_mask != 0x2u) _exit(21);
+        if (!send_token(c2p[1], '3')) _exit(22);
+
+        /* Wait for step C: maximized on OUT-2 -> must receive 800 x (600 - 32). */
+        if (read_token(p2c[0]) != 'C') _exit(23);
+        wl_display_roundtrip(dpy);
+        if (c.cfg_w != 800 || c.cfg_h != 600 - comp::SSD_TITLEBAR_HEIGHT) _exit(24);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '4')) _exit(25);
+
+        /* Step D: request explicit fullscreen on OUT-1 (wl_output 0), then unfullscreen. */
+        if (read_token(p2c[0]) != 'D') _exit(26);
+        xdg_toplevel_unset_maximized(c.toplevel);
+        wl_display_roundtrip(dpy);
+        xdg_toplevel_set_fullscreen(c.toplevel, c.outs[0].wl_out);
+        wl_display_roundtrip(dpy);
+        if (c.cfg_w != 640 || c.cfg_h != 480) _exit(27);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '5')) _exit(28);
+
+        /* Step E: unfullscreen, then check live rearrangement + per-monitor mode change. */
+        if (read_token(p2c[0]) != 'E') _exit(29);
+        xdg_toplevel_unset_fullscreen(c.toplevel);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '6')) _exit(30);
+
+        if (read_token(p2c[0]) != 'F') _exit(31);
+        wl_display_roundtrip(dpy);
+        if (c.outs[1].log_x != 0 || c.outs[1].log_y != 480 || c.outs[1].mode_w != 1024 ||
+            c.outs[1].mode_h != 768 || c.outs[1].refresh_mhz != 75000 ||
+            c.outs[1].log_w != 1024 || c.outs[1].log_h != 768) {
+            _exit(32);
+        }
+        /* OUT-1 must remain unaffected at 640x480@60. */
+        if (c.outs[0].mode_w != 640 || c.outs[0].mode_h != 480 || c.outs[0].refresh_mhz != 60000) {
+            _exit(33);
+        }
+        if (!send_token(c2p[1], '7')) _exit(34);
+
+        /* Step G: OUT-2 removed -> window relocated onto OUT-1, entered_mask == 0x1. */
+        if (read_token(p2c[0]) != 'G') _exit(35);
+        wl_display_roundtrip(dpy);
+        if (c.entered_mask != 0x1u) _exit(36);
+        if (!send_token(c2p[1], '8')) _exit(37);
+
+        if (c.buf) wl_buffer_destroy(c.buf);
+        if (c.pool) wl_shm_pool_destroy(c.pool);
+        if (c.shm_map && c.shm_map != MAP_FAILED) munmap(c.shm_map, c.shm_size);
+        if (c.shm_fd >= 0) close(c.shm_fd);
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        xdg_toplevel_destroy(c.toplevel);
+        xdg_surface_destroy(c.xdg_surface);
+        wl_surface_destroy(c.surface);
+        for (int i = 0; i < c.out_count; i++) {
+            if (c.outs[i].xdg_out) zxdg_output_v1_destroy(c.outs[i].xdg_out);
+            if (c.outs[i].wl_out) wl_output_release(c.outs[i].wl_out);
+        }
+        zxdg_output_manager_v1_destroy(c.out_mgr);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(p2c[0]);
+    close(c2p[1]);
+
+    assert(pump_until_token(compositor, c2p[0]) == '1');
+    uint32_t sid = compositor.mapped_surface_id_at(0);
+    assert(sid != 0);
+
+    /* Step A: move window to (560, 100) spanning seam x=640 across OUT-1 and OUT-2. */
+    assert(compositor.move_surface_by_id(sid, 560, 100));
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(out1, 580, 140) == 0xff2890c8u); /* left slice on OUT-1 */
+    assert(pixel_at(out2, 60, 140) == 0xff2890c8u);  /* right slice at 700 - 640 = 60 on OUT-2 */
+    assert(pixel_at(out2, 10, 100 - comp::SSD_TITLEBAR_HEIGHT - 1) ==
+           gfx::Color::rgb(96, 165, 250).to_argb()); /* SSD top border continues onto OUT-2 */
+    assert(send_token(p2c[1], 'A'));
+    assert(pump_until_token(compositor, c2p[0]) == '2');
+
+    /* Step B: move window completely onto OUT-2 at (720, 120) -> OUT-1 cleared, OUT-2 painted. */
+    assert(compositor.move_surface_by_id(sid, 720, 120));
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(out1, 580, 140) == gfx::Color::rgb(18, 28, 46).to_argb());
+    assert(pixel_at(out2, 100, 150) == 0xff2890c8u);
+    assert(send_token(p2c[1], 'B'));
+    assert(pump_until_token(compositor, c2p[0]) == '3');
+
+    /* Step C: maximize on OUT-2 -> fills (640, 32, 800, 568). */
+    assert(compositor.maximize_surface_by_id(sid));
+    assert(send_token(p2c[1], 'C'));
+    assert(pump_until_token(compositor, c2p[0]) == '4');
+    gfx::Rect g = compositor.surface_geometry_by_id(sid);
+    assert(g.x == 640 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 800 &&
+           g.h == 600 - comp::SSD_TITLEBAR_HEIGHT);
+
+    /* Step D: explicit fullscreen on OUT-1 (0, 0, 640, 480). */
+    assert(send_token(p2c[1], 'D'));
+    assert(pump_until_token(compositor, c2p[0]) == '5');
+    g = compositor.surface_geometry_by_id(sid);
+    assert(g.x == 0 && g.y == 0 && g.w == 640 && g.h == 480);
+
+    /* Step E: unfullscreen back to OUT-2, then rearrange vertically & resize OUT-2 to 1024x768@75. */
+    assert(send_token(p2c[1], 'E'));
+    assert(pump_until_token(compositor, c2p[0]) == '6');
+
+    assert(compositor.set_output_position(id2, 0, 480));
+    assert(out2.resize(1024, 768, 75));
+    compositor.notify_output_changed(id2);
+    assert(compositor.step(0) == 0);
+    /* Pointer can now cross vertically from OUT-1 bottom (300, 479) into OUT-2 (300, 509)! */
+    send_rel(0, 30);
+    assert(compositor.pointer_x() == 300 && compositor.pointer_y() == 509);
+    assert(compositor.cursor_output_id() == id2);
+    assert(send_token(p2c[1], 'F'));
+    assert(pump_until_token(compositor, c2p[0]) == '7');
+
+    /* Step G: park window exclusively on OUT-2, then remove OUT-2 -> pointer & window recover! */
+    assert(compositor.move_surface_by_id(sid, 100, 600));
+    assert(compositor.step(0) == 0);
+    assert(compositor.remove_output(id2));
+    assert(compositor.output_count() == 1);
+    assert(compositor.cursor_output_id() == id1);
+    assert(compositor.pointer_y() == 479);
+    g = compositor.surface_geometry_by_id(sid);
+    assert(g.x < 640 && g.y < 480); /* relocated onto OUT-1 */
+    assert(send_token(p2c[1], 'G'));
+    assert(pump_until_token(compositor, c2p[0]) == '8');
+
+    close(p2c[1]);
+    close(c2p[0]);
+    assert(pump_until_exit(compositor, pid) == 0);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_region_algebra();
     test_xkb_keymap_generation();
+    test_output_mode_spec_parser();
     test_compositor_lifecycle_clients_and_input();
     test_shm_buffers_alpha_damage_and_resize();
     test_shm_errors_and_sigbus_resilience();
     test_composition_stacking_alpha_damage_and_idle();
     test_input_routing_focus_click_and_repeat();
     test_xdg_wm_move_resize_maximize_minimize_close_and_decorations();
+    test_multi_monitor_arrangement_modes_and_routing();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

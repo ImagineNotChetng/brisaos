@@ -16,6 +16,7 @@ WLP="$WL_DIR/share/wayland-protocols"
 PROTOCOLS=(
     "xdg-shell|$WLP/stable/xdg-shell/xdg-shell.xml"
     "xdg-decoration-unstable-v1|$WLP/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+    "xdg-output-unstable-v1|$WLP/unstable/xdg-output/xdg-output-unstable-v1.xml"
 )
 
 mkdir -p "$PROTO_DIR"

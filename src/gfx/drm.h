@@ -56,6 +56,7 @@ struct drm_cursor {
 
 struct drm_device {
     int fd;
+    int shared_fd; /* non-zero if fd is borrowed/shared across multiple outputs */
     uint32_t connector_id;
     uint32_t connector_type;
     uint32_t connector_type_id;
@@ -114,6 +115,23 @@ int drm_parse_flip_events(const uint8_t *buf, size_t len, uint64_t want_user_dat
 
 /* Opens a DRM device, picks a connected connector, CRTC, and preferred (native) mode. */
 int drm_open(const char *path, struct drm_device *dev);
+
+/* Opens a DRM device and populates all connected connectors (each with a unique CRTC) sharing one
+ * fd. Only devs[0] owns the fd (devs[1..count-1].shared_fd = 1); close in reverse or via
+ * drm_close_all(). Returns 0 on success (at least one connected output), -1 on error.
+ */
+int drm_open_all(const char *path, struct drm_device *devs, size_t max_devs, size_t *out_count);
+
+/* Closes an array of devices opened by drm_open_all() cleanly (restoring CRTCs, closing fd once). */
+void drm_close_all(struct drm_device *devs, size_t count);
+
+/* Reads all available DRM_EVENT_FLIP_COMPLETE events from fd into out_events[0..max_events).
+ * Returns the number of flip events read (>= 0), or -1 on fatal read error.
+ */
+int drm_read_flip_events(int fd, struct drm_flip_event *out_events, size_t max_events);
+
+/* Completes a pending swapchain page flip from an already-read DRM flip event. */
+void drm_swapchain_complete_flip(struct drm_swapchain *sc, const struct drm_flip_event *ev);
 
 /* Re-probes the connector and refreshes dev->modes and dev->preferred_mode_idx. */
 int drm_refresh_modes(struct drm_device *dev);

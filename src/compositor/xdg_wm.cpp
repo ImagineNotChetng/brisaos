@@ -6,6 +6,7 @@
 #include <string.h>
 #include <wayland-server-protocol.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
+#include <xdg-output-unstable-v1-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
 
 namespace comp {
@@ -135,11 +136,18 @@ void Compositor::init_xdg_globals() {
     decoration_manager_global_ =
         wl_global_create(display_, &zxdg_decoration_manager_v1_interface, 1, this,
                          &Compositor::bind_decoration_manager);
+    xdg_output_manager_global_ =
+        wl_global_create(display_, &zxdg_output_manager_v1_interface, 3, this,
+                         &Compositor::bind_xdg_output_manager);
 }
 
 void Compositor::destroy_xdg_globals() {
     cancel_window_grab();
     hovered_surface_ = nullptr;
+    if (xdg_output_manager_global_) {
+        wl_global_destroy(xdg_output_manager_global_);
+        xdg_output_manager_global_ = nullptr;
+    }
     if (decoration_manager_global_) {
         wl_global_destroy(decoration_manager_global_);
         decoration_manager_global_ = nullptr;
@@ -149,6 +157,38 @@ void Compositor::destroy_xdg_globals() {
         xdg_wm_base_global_ = nullptr;
     }
     decorations_.destroy();
+}
+
+void Compositor::send_xdg_output_info(XdgOutputNode *node, bool initial) {
+    if (!node || !node->slot || !node->slot->active || !node->resource) {
+        return;
+    }
+    OutputSlot *slot = node->slot;
+    int ver = wl_resource_get_version(node->resource);
+    zxdg_output_v1_send_logical_position(node->resource, slot->x, slot->y);
+    zxdg_output_v1_send_logical_size(node->resource, slot->width, slot->height);
+    if (initial && ver >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION) {
+        zxdg_output_v1_send_name(node->resource, slot->name);
+    }
+    if (initial && ver >= ZXDG_OUTPUT_V1_DESCRIPTION_SINCE_VERSION) {
+        zxdg_output_v1_send_description(node->resource, "WinLinux Display Output");
+    }
+    if (ver < 3) {
+        zxdg_output_v1_send_done(node->resource);
+    } else if (node->wl_output_resource &&
+               wl_resource_get_version(node->wl_output_resource) >= WL_OUTPUT_DONE_SINCE_VERSION) {
+        wl_output_send_done(node->wl_output_resource);
+    }
+}
+
+void Compositor::broadcast_xdg_output_info(OutputSlot *slot) {
+    if (!slot || !slot->active) {
+        return;
+    }
+    XdgOutputNode *node = nullptr;
+    wl_list_for_each(node, &slot->xdg_outputs, link) {
+        send_xdg_output_info(node, false);
+    }
 }
 
 bool Compositor::is_surface_visible(const SurfaceRecord *surf) const {
@@ -235,8 +275,12 @@ void Compositor::ensure_titlebar_texture(SurfaceRecord *surf) {
     if (!tl->titlebar_dirty && tl->titlebar_tex && tl->titlebar_w == surf->width) {
         return;
     }
+    OutputSlot *tex_out = first_active_output();
+    if (!tex_out) {
+        return;
+    }
     SurfaceTexture tex =
-        decorations_.render_titlebar(output_, tl->titlebar_tex, surf->width, tl->title,
+        decorations_.render_titlebar(tex_out->backend, tl->titlebar_tex, surf->width, tl->title,
                                      tl->activated, tl->maximized, tl->hovered_btn);
     if (tex) {
         tl->titlebar_tex = tex;
@@ -366,7 +410,8 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
         return;
     }
 
-    gfx::Rect out = output_rect();
+    OutputSlot *target = output_for_surface(surf);
+    gfx::Rect out = output_slot_rect(target);
     gfx::Rect old_frame = window_frame_rect(surf);
 
     if (maximized) {
@@ -383,12 +428,13 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
         int32_t top_off = ssd ? SSD_TITLEBAR_HEIGHT : 0;
         int32_t target_w = out.w > 0 ? out.w : 640;
         int32_t target_h = out.h > top_off ? (out.h - top_off) : 480;
-        surf->x = 0;
-        surf->y = top_off;
+        surf->x = out.x;
+        surf->y = out.y + top_off;
         surf->placed = true;
         tl->titlebar_dirty = true;
         add_damage_rect(old_frame);
         add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
         send_toplevel_configure(surf, target_w, target_h);
     } else {
         tl->pending_maximized = false;
@@ -403,20 +449,24 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
         tl->titlebar_dirty = true;
         add_damage_rect(old_frame);
         add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
         send_toplevel_configure(surf, target_w, target_h);
     }
 }
 
-void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen) {
+void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
+                                         OutputSlot *target_output) {
     if (!surf || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
         return;
     }
     XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
-    if (tl->pending_fullscreen == fullscreen && tl->fullscreen == fullscreen) {
+    if (tl->pending_fullscreen == fullscreen && tl->fullscreen == fullscreen && !target_output) {
         return;
     }
 
-    gfx::Rect out = output_rect();
+    OutputSlot *target = (target_output && target_output->active) ? target_output
+                                                                  : output_for_surface(surf);
+    gfx::Rect out = output_slot_rect(target);
     gfx::Rect old_frame = window_frame_rect(surf);
 
     if (fullscreen) {
@@ -429,11 +479,12 @@ void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen) {
         }
         tl->pending_fullscreen = true;
         tl->fullscreen = true;
-        surf->x = 0;
-        surf->y = 0;
+        surf->x = out.x;
+        surf->y = out.y;
         surf->placed = true;
         add_damage_rect(old_frame);
         add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
         send_toplevel_configure(surf, out.w > 0 ? out.w : 640, out.h > 0 ? out.h : 480);
     } else {
         tl->pending_fullscreen = false;
@@ -448,6 +499,7 @@ void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen) {
         tl->titlebar_dirty = true;
         add_damage_rect(old_frame);
         add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
         send_toplevel_configure(surf, target_w, target_h);
     }
 }
@@ -470,10 +522,11 @@ void Compositor::set_toplevel_minimized(SurfaceRecord *surf, bool minimized) {
             clear_deco_hover();
         }
         tl->minimized = true;
+        update_surface_outputs(surf);
         add_damage_rect(old_frame);
         if (pointer_focus_ == surf) {
             set_pointer_focus(nullptr, 0, 0);
-            update_pointer_focus(cursor_.x(), cursor_.y(), 0, false);
+            update_pointer_focus(ptr_x_, ptr_y_, 0, false);
         }
         if (keyboard_focus_ == surf) {
             set_keyboard_focus(topmost_mapped_surface(surf));
@@ -482,8 +535,9 @@ void Compositor::set_toplevel_minimized(SurfaceRecord *surf, bool minimized) {
         tl->minimized = false;
         raise_surface(surf);
         set_keyboard_focus(surf);
+        update_surface_outputs(surf);
         add_damage_rect(window_frame_rect(surf));
-        update_pointer_focus(cursor_.x(), cursor_.y(), 0, false);
+        update_pointer_focus(ptr_x_, ptr_y_, 0, false);
     }
 }
 
@@ -495,10 +549,12 @@ void Compositor::begin_interactive_move(SurfaceRecord *surf, uint32_t button) {
         surf->xdg_surface->toplevel->maximized) {
         XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
         int32_t restore_w = tl->has_saved_geom && tl->saved_w > 0 ? tl->saved_w : surf->width;
+        OutputSlot *out = output_at_point(ptr_x_, ptr_y_);
+        gfx::Rect out_r = out ? output_slot_rect(out) : desktop_bounds();
         set_toplevel_maximized(surf, false);
-        int32_t new_x = cursor_.x() - restore_w / 2;
-        if (new_x < 0) new_x = 0;
-        int32_t new_y = has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0;
+        int32_t new_x = ptr_x_ - restore_w / 2;
+        if (new_x < out_r.x) new_x = out_r.x;
+        int32_t new_y = out_r.y + (has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0);
         move_surface(surf, new_x, new_y);
     }
 
@@ -512,8 +568,8 @@ void Compositor::begin_interactive_move(SurfaceRecord *surf, uint32_t button) {
     grab_.button = button;
     grab_.deco_btn = DecoButton::None;
     grab_.resize_edges = 0;
-    grab_.start_ptr_x = cursor_.x();
-    grab_.start_ptr_y = cursor_.y();
+    grab_.start_ptr_x = ptr_x_;
+    grab_.start_ptr_y = ptr_y_;
     grab_.start_win_x = surf->x;
     grab_.start_win_y = surf->y;
     grab_.start_win_w = surf->width;
@@ -542,8 +598,8 @@ void Compositor::begin_interactive_resize(SurfaceRecord *surf, uint32_t button, 
     grab_.button = button;
     grab_.deco_btn = DecoButton::None;
     grab_.resize_edges = edges;
-    grab_.start_ptr_x = cursor_.x();
-    grab_.start_ptr_y = cursor_.y();
+    grab_.start_ptr_x = ptr_x_;
+    grab_.start_ptr_y = ptr_y_;
     grab_.start_win_x = surf->x;
     grab_.start_win_y = surf->y;
     grab_.start_win_w = surf->width;
@@ -584,12 +640,12 @@ bool Compositor::handle_grab_motion(int32_t x, int32_t y) {
     if (grab_.mode == GrabMode::Move) {
         int32_t nx = grab_.start_win_x + (x - grab_.start_ptr_x);
         int32_t ny = grab_.start_win_y + (y - grab_.start_ptr_y);
-        gfx::Rect out = output_rect();
-        int32_t min_y = has_ssd(grab_.surface) ? SSD_TITLEBAR_HEIGHT : 0;
+        gfx::Rect bb = desktop_bounds();
+        int32_t min_y = bb.y + (has_ssd(grab_.surface) ? SSD_TITLEBAR_HEIGHT : 0);
         if (ny < min_y) ny = min_y;
-        if (out.h > 0 && ny > out.h - 24) ny = out.h - 24;
-        if (nx + grab_.surface->width < 32) nx = 32 - grab_.surface->width;
-        if (out.w > 0 && nx > out.w - 32) nx = out.w - 32;
+        if (bb.h > 0 && ny > bb.bottom() - 24) ny = static_cast<int32_t>(bb.bottom()) - 24;
+        if (nx + grab_.surface->width < bb.x + 32) nx = bb.x + 32 - grab_.surface->width;
+        if (bb.w > 0 && nx > bb.right() - 32) nx = static_cast<int32_t>(bb.right()) - 32;
         move_surface(grab_.surface, nx, ny);
         return true;
     }
@@ -646,7 +702,7 @@ bool Compositor::handle_wm_button_press(uint32_t button, uint32_t time_ms) {
     SurfaceRecord *hit_surf = nullptr;
     int32_t lx = 0;
     int32_t ly = 0;
-    WindowHit hit = window_hit_at(cursor_.x(), cursor_.y(), &hit_surf, &lx, &ly);
+    WindowHit hit = window_hit_at(ptr_x_, ptr_y_, &hit_surf, &lx, &ly);
 
     if (!hit_surf) {
         set_keyboard_focus(nullptr);
@@ -719,7 +775,7 @@ bool Compositor::handle_wm_button_release(uint32_t button, uint32_t time_ms) {
 
     if (mode == GrabMode::DecoButtonPress && surf && is_surface_visible(surf)) {
         SurfaceRecord *hit_surf = nullptr;
-        WindowHit hit = window_hit_at(cursor_.x(), cursor_.y(), &hit_surf, nullptr, nullptr);
+        WindowHit hit = window_hit_at(ptr_x_, ptr_y_, &hit_surf, nullptr, nullptr);
         if (hit_surf == surf && hit_to_deco_button(hit) == deco_btn) {
             if (deco_btn == DecoButton::Close) {
                 send_toplevel_close(surf);
@@ -732,7 +788,7 @@ bool Compositor::handle_wm_button_release(uint32_t button, uint32_t time_ms) {
         }
     }
 
-    update_pointer_focus(cursor_.x(), cursor_.y(), time_ms, false);
+    update_pointer_focus(ptr_x_, ptr_y_, time_ms, false);
     return true;
 }
 
@@ -844,7 +900,10 @@ void Compositor::cleanup_surface_xdg(SurfaceRecord *surf) {
     }
     if (surf->xdg_surface) {
         if (surf->xdg_surface->toplevel && surf->xdg_surface->toplevel->titlebar_tex) {
-            output_.destroy_texture(surf->xdg_surface->toplevel->titlebar_tex);
+            OutputSlot *tex_out = first_active_output();
+            if (tex_out) {
+                tex_out->backend.destroy_texture(surf->xdg_surface->toplevel->titlebar_tex);
+            }
             surf->xdg_surface->toplevel->titlebar_tex = nullptr;
         }
         surf->xdg_surface->surface = nullptr;
@@ -1151,7 +1210,10 @@ void Compositor::on_xdg_toplevel_destroy(struct wl_resource *resource) {
     }
     if (tl->xdg_surface) {
         if (tl->titlebar_tex && tl->xdg_surface->comp) {
-            tl->xdg_surface->comp->output_.destroy_texture(tl->titlebar_tex);
+            OutputSlot *tex_out = tl->xdg_surface->comp->first_active_output();
+            if (tex_out) {
+                tex_out->backend.destroy_texture(tl->titlebar_tex);
+            }
             tl->titlebar_tex = nullptr;
         }
         if (tl->xdg_surface->surface && tl->xdg_surface->comp) {
@@ -1297,10 +1359,11 @@ void Compositor::xdg_toplevel_unset_maximized(struct wl_client *client,
 void Compositor::xdg_toplevel_set_fullscreen(struct wl_client *client, struct wl_resource *resource,
                                              struct wl_resource *output) {
     (void)client;
-    (void)output;
     auto *tl = static_cast<XdgToplevelRecord *>(wl_resource_get_user_data(resource));
     if (tl && tl->xdg_surface && tl->xdg_surface->comp && tl->xdg_surface->surface) {
-        tl->xdg_surface->comp->set_toplevel_fullscreen(tl->xdg_surface->surface, true);
+        Compositor *self = tl->xdg_surface->comp;
+        OutputSlot *target = self->output_from_wl_resource(output);
+        self->set_toplevel_fullscreen(tl->xdg_surface->surface, true, target);
     }
 }
 
@@ -1460,6 +1523,87 @@ void Compositor::on_toplevel_deco_destroy(struct wl_resource *resource) {
         dec->toplevel->pending_deco_mode = DecorationMode::ClientSide;
     }
     free(dec);
+}
+
+void Compositor::xdg_output_mgr_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::xdg_output_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_xdg_output_destroy(struct wl_resource *resource) {
+    auto *node = static_cast<XdgOutputNode *>(wl_resource_get_user_data(resource));
+    if (node) {
+        wl_list_remove(&node->link);
+        free(node);
+    }
+}
+
+void Compositor::xdg_output_mgr_get_xdg_output(struct wl_client *client,
+                                               struct wl_resource *resource, uint32_t id,
+                                               struct wl_resource *output) {
+    auto *self = static_cast<Compositor *>(wl_resource_get_user_data(resource));
+    if (!self) {
+        return;
+    }
+    int ver = wl_resource_get_version(resource);
+    struct wl_resource *res = wl_resource_create(client, &zxdg_output_v1_interface, ver, id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *node = static_cast<XdgOutputNode *>(calloc(1, sizeof(XdgOutputNode)));
+    if (!node) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    OutputSlot *slot = self->output_from_wl_resource(output);
+    node->comp = self;
+    node->slot = slot;
+    node->resource = res;
+    node->wl_output_resource = slot ? output : nullptr;
+    wl_list_init(&node->link);
+    if (slot) {
+        wl_list_insert(slot->xdg_outputs.prev, &node->link);
+    }
+
+    static struct zxdg_output_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::xdg_output_destroy;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, node, &Compositor::on_xdg_output_destroy);
+    if (slot) {
+        self->send_xdg_output_info(node, true);
+    }
+}
+
+void Compositor::bind_xdg_output_manager(struct wl_client *client, void *data, uint32_t version,
+                                         uint32_t id) {
+    auto *self = static_cast<Compositor *>(data);
+    uint32_t bound_ver = version < 3u ? version : 3u;
+    struct wl_resource *res = wl_resource_create(client, &zxdg_output_manager_v1_interface,
+                                                 static_cast<int>(bound_ver), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    static struct zxdg_output_manager_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::xdg_output_mgr_destroy;
+        impl.get_xdg_output = &Compositor::xdg_output_mgr_get_xdg_output;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, self, nullptr);
 }
 
 } // namespace comp
