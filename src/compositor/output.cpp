@@ -190,6 +190,154 @@ void soft_texture_blit(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
     }
 }
 
+namespace {
+
+inline uint32_t bilerp_channel(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, uint32_t fx,
+                               uint32_t fy) {
+    uint32_t inv_x = 256u - fx;
+    uint32_t inv_y = 256u - fy;
+    uint32_t top = c00 * inv_x + c10 * fx;
+    uint32_t bot = c01 * inv_x + c11 * fx;
+    return (top * inv_y + bot * fy + 32768u) >> 16;
+}
+
+inline uint32_t sample_bilinear_argb(const SoftTexture *tex, int32_t min_x, int32_t min_y,
+                                     int32_t max_x, int32_t max_y, int64_t sx_fp8, int64_t sy_fp8) {
+    int64_t lo_x = static_cast<int64_t>(min_x) << 8;
+    int64_t lo_y = static_cast<int64_t>(min_y) << 8;
+    int64_t hi_x = static_cast<int64_t>(max_x) << 8;
+    int64_t hi_y = static_cast<int64_t>(max_y) << 8;
+    if (sx_fp8 < lo_x) sx_fp8 = lo_x;
+    if (sx_fp8 > hi_x) sx_fp8 = hi_x;
+    if (sy_fp8 < lo_y) sy_fp8 = lo_y;
+    if (sy_fp8 > hi_y) sy_fp8 = hi_y;
+
+    int32_t x0 = static_cast<int32_t>(sx_fp8 >> 8);
+    int32_t y0 = static_cast<int32_t>(sy_fp8 >> 8);
+    int32_t x1 = x0 < max_x ? x0 + 1 : max_x;
+    int32_t y1 = y0 < max_y ? y0 + 1 : max_y;
+    uint32_t fx = static_cast<uint32_t>(sx_fp8 & 0xff);
+    uint32_t fy = static_cast<uint32_t>(sy_fp8 & 0xff);
+
+    const uint32_t *r0 = tex->pixels + static_cast<size_t>(y0) * static_cast<size_t>(tex->width);
+    const uint32_t *r1 = tex->pixels + static_cast<size_t>(y1) * static_cast<size_t>(tex->width);
+    uint32_t p00 = r0[x0];
+    uint32_t p10 = r0[x1];
+    uint32_t p01 = r1[x0];
+    uint32_t p11 = r1[x1];
+    if (p00 == p10 && p00 == p01 && p00 == p11) {
+        return p00;
+    }
+
+    uint32_t a = bilerp_channel((p00 >> 24) & 0xffu, (p10 >> 24) & 0xffu, (p01 >> 24) & 0xffu,
+                                (p11 >> 24) & 0xffu, fx, fy);
+    uint32_t r = bilerp_channel((p00 >> 16) & 0xffu, (p10 >> 16) & 0xffu, (p01 >> 16) & 0xffu,
+                                (p11 >> 16) & 0xffu, fx, fy);
+    uint32_t g = bilerp_channel((p00 >> 8) & 0xffu, (p10 >> 8) & 0xffu, (p01 >> 8) & 0xffu,
+                                (p11 >> 8) & 0xffu, fx, fy);
+    uint32_t b = bilerp_channel(p00 & 0xffu, p10 & 0xffu, p01 & 0xffu, p11 & 0xffu, fx, fy);
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+} // namespace
+
+void soft_texture_blit_scaled(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
+                              uint32_t dst_stride_bytes, const SoftTexture *tex, gfx::Rect src_rect,
+                              gfx::Rect dst_rect, const gfx::Rect *clip) {
+    if (!dst_pixels || dst_w <= 0 || dst_h <= 0 || !tex || !tex->pixels || tex->width <= 0 ||
+        tex->height <= 0 || dst_rect.empty()) {
+        return;
+    }
+    if (static_cast<uint64_t>(dst_stride_bytes) < static_cast<uint64_t>(dst_w) * sizeof(uint32_t)) {
+        return;
+    }
+
+    gfx::Rect tex_bounds{0, 0, tex->width, tex->height};
+    src_rect = src_rect.intersect(tex_bounds);
+    if (src_rect.empty()) {
+        return;
+    }
+
+    /* Fast path: 1:1 unscaled copy/blend (also covers native HiDPI buffers matching output scale). */
+    if (src_rect.x == 0 && src_rect.y == 0 && src_rect.w == tex->width &&
+        src_rect.h == tex->height && dst_rect.w == tex->width && dst_rect.h == tex->height) {
+        soft_texture_blit(dst_pixels, dst_w, dst_h, dst_stride_bytes, tex, dst_rect.x, dst_rect.y,
+                          clip);
+        return;
+    }
+
+    gfx::Rect clip_rect{0, 0, dst_w, dst_h};
+    if (clip) {
+        clip_rect = clip_rect.intersect(*clip);
+    }
+    gfx::Rect area = dst_rect.intersect(clip_rect);
+    if (area.empty()) {
+        return;
+    }
+
+    auto *dst_base = reinterpret_cast<uint8_t *>(dst_pixels);
+
+    /* Fast path: 1:1 cropped blit without scaling. */
+    if (src_rect.w == dst_rect.w && src_rect.h == dst_rect.h) {
+        int32_t sx0 = src_rect.x + (area.x - dst_rect.x);
+        int32_t sy0 = src_rect.y + (area.y - dst_rect.y);
+        if (tex->format == BufferFormat::Xrgb8888) {
+            size_t row_bytes = static_cast<size_t>(area.w) * sizeof(uint32_t);
+            for (int32_t dy = 0; dy < area.h; dy++) {
+                const uint32_t *srow =
+                    tex->pixels + static_cast<size_t>(sy0 + dy) * static_cast<size_t>(tex->width) +
+                    static_cast<size_t>(sx0);
+                auto *drow = reinterpret_cast<uint32_t *>(
+                    dst_base + static_cast<size_t>(area.y + dy) * dst_stride_bytes);
+                memcpy(drow + area.x, srow, row_bytes);
+            }
+        } else {
+            for (int32_t dy = 0; dy < area.h; dy++) {
+                const uint32_t *srow =
+                    tex->pixels + static_cast<size_t>(sy0 + dy) * static_cast<size_t>(tex->width) +
+                    static_cast<size_t>(sx0);
+                auto *drow = reinterpret_cast<uint32_t *>(
+                    dst_base + static_cast<size_t>(area.y + dy) * dst_stride_bytes);
+                uint32_t *dspan = drow + area.x;
+                for (int32_t dx = 0; dx < area.w; dx++) {
+                    dspan[dx] = blend_premul_argb(dspan[dx], srow[dx]);
+                }
+            }
+        }
+        return;
+    }
+
+    /* Bilinear resampling in 24.8 fixed-point mapping pixel centers across [src_rect] -> [dst_rect]. */
+    int32_t min_x = src_rect.x;
+    int32_t min_y = src_rect.y;
+    int32_t max_x = src_rect.x + src_rect.w - 1;
+    int32_t max_y = src_rect.y + src_rect.h - 1;
+    int64_t src_x0_fp8 = static_cast<int64_t>(src_rect.x) << 8;
+    int64_t src_y0_fp8 = static_cast<int64_t>(src_rect.y) << 8;
+    bool opaque = (tex->format == BufferFormat::Xrgb8888);
+
+    for (int32_t dy = 0; dy < area.h; dy++) {
+        int32_t py = area.y + dy;
+        int64_t rel_y = static_cast<int64_t>(py - dst_rect.y);
+        int64_t sy_fp8 =
+            src_y0_fp8 + (((rel_y * 2 + 1) * static_cast<int64_t>(src_rect.h) * 128) / dst_rect.h) -
+            128;
+        auto *drow =
+            reinterpret_cast<uint32_t *>(dst_base + static_cast<size_t>(py) * dst_stride_bytes);
+        uint32_t *dspan = drow + area.x;
+
+        for (int32_t dx = 0; dx < area.w; dx++) {
+            int64_t rel_x = static_cast<int64_t>(area.x + dx - dst_rect.x);
+            int64_t sx_fp8 = src_x0_fp8 +
+                             (((rel_x * 2 + 1) * static_cast<int64_t>(src_rect.w) * 128) /
+                              dst_rect.w) -
+                             128;
+            uint32_t px = sample_bilinear_argb(tex, min_x, min_y, max_x, max_y, sx_fp8, sy_fp8);
+            dspan[dx] = opaque ? (px | 0xff000000u) : blend_premul_argb(dspan[dx], px);
+        }
+    }
+}
+
 HeadlessOutput::HeadlessOutput()
     : front_(nullptr),
       back_(nullptr),
@@ -348,6 +496,30 @@ void HeadlessOutput::s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x
     self->frame_blitted_pixels_ += static_cast<uint64_t>(area.w) * static_cast<uint64_t>(area.h);
 }
 
+void HeadlessOutput::s_blit_texture_scaled(void *ctx, SurfaceTexture tex, gfx::Rect src_rect,
+                                           gfx::Rect dst_rect, const gfx::Rect *clip) {
+    auto *self = static_cast<HeadlessOutput *>(ctx);
+    if (!self->in_frame_ || !self->back_) {
+        return;
+    }
+    const auto *stex = static_cast<const SoftTexture *>(tex);
+    if (!stex || !stex->pixels) {
+        return;
+    }
+    gfx::Rect clip_rect{0, 0, self->width_, self->height_};
+    if (clip) {
+        clip_rect = clip_rect.intersect(*clip);
+    }
+    gfx::Rect area = dst_rect.intersect(clip_rect);
+    if (area.empty()) {
+        return;
+    }
+    uint32_t stride = static_cast<uint32_t>(self->width_) * sizeof(uint32_t);
+    soft_texture_blit_scaled(self->back_, self->width_, self->height_, stride, stex, src_rect,
+                             dst_rect, &area);
+    self->frame_blitted_pixels_ += static_cast<uint64_t>(area.w) * static_cast<uint64_t>(area.h);
+}
+
 void HeadlessOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip) {
     auto *self = static_cast<HeadlessOutput *>(ctx);
     if (!self->in_frame_ || !self->back_) {
@@ -446,6 +618,7 @@ Output HeadlessOutput::output() {
         &HeadlessOutput::s_upload_shm,
         &HeadlessOutput::s_destroy_texture,
         &HeadlessOutput::s_blit_texture,
+        &HeadlessOutput::s_blit_texture_scaled,
         &HeadlessOutput::s_draw_cursor,
         &HeadlessOutput::s_present,
         &HeadlessOutput::s_handle_page_flip,

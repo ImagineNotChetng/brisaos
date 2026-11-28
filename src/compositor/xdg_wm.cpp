@@ -1,9 +1,11 @@
 #include "compositor.hpp"
 
+#include <fractional-scale-v1-server-protocol.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <viewporter-server-protocol.h>
 #include <wayland-server-protocol.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
 #include <xdg-output-unstable-v1-server-protocol.h>
@@ -139,11 +141,24 @@ void Compositor::init_xdg_globals() {
     xdg_output_manager_global_ =
         wl_global_create(display_, &zxdg_output_manager_v1_interface, 3, this,
                          &Compositor::bind_xdg_output_manager);
+    viewporter_global_ =
+        wl_global_create(display_, &wp_viewporter_interface, 1, this, &Compositor::bind_viewporter);
+    fractional_scale_manager_global_ =
+        wl_global_create(display_, &wp_fractional_scale_manager_v1_interface, 1, this,
+                         &Compositor::bind_fractional_scale_manager);
 }
 
 void Compositor::destroy_xdg_globals() {
     cancel_window_grab();
     hovered_surface_ = nullptr;
+    if (fractional_scale_manager_global_) {
+        wl_global_destroy(fractional_scale_manager_global_);
+        fractional_scale_manager_global_ = nullptr;
+    }
+    if (viewporter_global_) {
+        wl_global_destroy(viewporter_global_);
+        viewporter_global_ = nullptr;
+    }
     if (xdg_output_manager_global_) {
         wl_global_destroy(xdg_output_manager_global_);
         xdg_output_manager_global_ = nullptr;
@@ -267,12 +282,16 @@ WindowHit Compositor::window_hit_at(int32_t x, int32_t y, SurfaceRecord **out_su
     return WindowHit::None;
 }
 
-void Compositor::ensure_titlebar_texture(SurfaceRecord *surf) {
+void Compositor::ensure_titlebar_texture(SurfaceRecord *surf, uint32_t scale_120) {
     if (!has_ssd(surf) || surf->width <= 0) {
         return;
     }
+    if (scale_120 < SCALE_100) {
+        scale_120 = SCALE_100;
+    }
     XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
-    if (!tl->titlebar_dirty && tl->titlebar_tex && tl->titlebar_w == surf->width) {
+    if (!tl->titlebar_dirty && tl->titlebar_tex && tl->titlebar_w == surf->width &&
+        tl->titlebar_scale_120 == scale_120) {
         return;
     }
     OutputSlot *tex_out = first_active_output();
@@ -281,10 +300,15 @@ void Compositor::ensure_titlebar_texture(SurfaceRecord *surf) {
     }
     SurfaceTexture tex =
         decorations_.render_titlebar(tex_out->backend, tl->titlebar_tex, surf->width, tl->title,
-                                     tl->activated, tl->maximized, tl->hovered_btn);
+                                     tl->activated, tl->maximized, tl->hovered_btn, scale_120);
     if (tex) {
         tl->titlebar_tex = tex;
         tl->titlebar_w = surf->width;
+        tl->titlebar_scale_120 = scale_120;
+        tl->titlebar_phys_w = static_cast<int32_t>(
+            (static_cast<int64_t>(surf->width) * scale_120 + 60) / 120);
+        tl->titlebar_phys_h = static_cast<int32_t>(
+            (static_cast<int64_t>(SSD_TITLEBAR_HEIGHT) * scale_120 + 60) / 120);
         tl->titlebar_dirty = false;
     }
 }
@@ -1601,6 +1625,237 @@ void Compositor::bind_xdg_output_manager(struct wl_client *client, void *data, u
         memset(&impl, 0, sizeof(impl));
         impl.destroy = &Compositor::xdg_output_mgr_destroy;
         impl.get_xdg_output = &Compositor::xdg_output_mgr_get_xdg_output;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, self, nullptr);
+}
+
+/* ---- wp_viewporter & wp_fractional_scale_manager_v1 (HiDPI 8.8) ---- */
+
+void Compositor::viewporter_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::viewport_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_viewport_destroy(struct wl_resource *resource) {
+    auto *vp = static_cast<ViewportRecord *>(wl_resource_get_user_data(resource));
+    if (!vp) {
+        return;
+    }
+    if (vp->surface) {
+        if (vp->surface->viewport == vp) {
+            vp->surface->viewport = nullptr;
+        }
+        vp->surface->pending_vp_has_src = false;
+        vp->surface->pending_vp_has_dst = false;
+    }
+    free(vp);
+}
+
+void Compositor::viewport_set_source(struct wl_client *client, struct wl_resource *resource,
+                                     wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
+                                     wl_fixed_t height) {
+    (void)client;
+    auto *vp = static_cast<ViewportRecord *>(wl_resource_get_user_data(resource));
+    if (!vp) {
+        return;
+    }
+    if (!vp->surface) {
+        wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
+                               "associated wl_surface was destroyed");
+        return;
+    }
+    wl_fixed_t neg1 = wl_fixed_from_int(-1);
+    if (x == neg1 && y == neg1 && width == neg1 && height == neg1) {
+        vp->surface->pending_vp_has_src = false;
+        return;
+    }
+    if (x < 0 || y < 0 || width <= 0 || height <= 0) {
+        wl_resource_post_error(resource, WP_VIEWPORT_ERROR_BAD_VALUE,
+                               "invalid viewport source rect");
+        return;
+    }
+    vp->surface->pending_vp_has_src = true;
+    vp->surface->pending_vp_src_x = x;
+    vp->surface->pending_vp_src_y = y;
+    vp->surface->pending_vp_src_w = width;
+    vp->surface->pending_vp_src_h = height;
+}
+
+void Compositor::viewport_set_destination(struct wl_client *client, struct wl_resource *resource,
+                                          int32_t width, int32_t height) {
+    (void)client;
+    auto *vp = static_cast<ViewportRecord *>(wl_resource_get_user_data(resource));
+    if (!vp) {
+        return;
+    }
+    if (!vp->surface) {
+        wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
+                               "associated wl_surface was destroyed");
+        return;
+    }
+    if (width == -1 && height == -1) {
+        vp->surface->pending_vp_has_dst = false;
+        return;
+    }
+    if (width <= 0 || height <= 0 || width > MAX_SURFACE_DIM || height > MAX_SURFACE_DIM) {
+        wl_resource_post_error(resource, WP_VIEWPORT_ERROR_BAD_VALUE,
+                               "invalid viewport destination size %dx%d", width, height);
+        return;
+    }
+    vp->surface->pending_vp_has_dst = true;
+    vp->surface->pending_vp_dst_w = width;
+    vp->surface->pending_vp_dst_h = height;
+}
+
+void Compositor::viewporter_get_viewport(struct wl_client *client, struct wl_resource *resource,
+                                         uint32_t id, struct wl_resource *surface_res) {
+    auto *self = static_cast<Compositor *>(wl_resource_get_user_data(resource));
+    auto *surf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(surface_res));
+    if (!self || !surf) {
+        return;
+    }
+    if (surf->viewport) {
+        wl_resource_post_error(resource, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
+                               "wl_surface already has a wp_viewport");
+        return;
+    }
+    struct wl_resource *res =
+        wl_resource_create(client, &wp_viewport_interface, wl_resource_get_version(resource), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *vp = static_cast<ViewportRecord *>(calloc(1, sizeof(ViewportRecord)));
+    if (!vp) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    vp->comp = self;
+    vp->surface = surf;
+    vp->resource = res;
+    surf->viewport = vp;
+
+    static struct wp_viewport_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::viewport_destroy;
+        impl.set_source = &Compositor::viewport_set_source;
+        impl.set_destination = &Compositor::viewport_set_destination;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, vp, &Compositor::on_viewport_destroy);
+}
+
+void Compositor::bind_viewporter(struct wl_client *client, void *data, uint32_t version,
+                                 uint32_t id) {
+    auto *self = static_cast<Compositor *>(data);
+    uint32_t bound_ver = version < 1u ? version : 1u;
+    struct wl_resource *res =
+        wl_resource_create(client, &wp_viewporter_interface, static_cast<int>(bound_ver), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    static struct wp_viewporter_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::viewporter_destroy;
+        impl.get_viewport = &Compositor::viewporter_get_viewport;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, self, nullptr);
+}
+
+void Compositor::frac_scale_mgr_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::frac_scale_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_frac_scale_destroy(struct wl_resource *resource) {
+    auto *fs = static_cast<FractionalScaleRecord *>(wl_resource_get_user_data(resource));
+    if (!fs) {
+        return;
+    }
+    if (fs->surface && fs->surface->fractional_scale == fs) {
+        fs->surface->fractional_scale = nullptr;
+        fs->surface->last_preferred_scale_120 = 0;
+    }
+    free(fs);
+}
+
+void Compositor::frac_scale_mgr_get_fractional_scale(struct wl_client *client,
+                                                     struct wl_resource *resource, uint32_t id,
+                                                     struct wl_resource *surface_res) {
+    auto *self = static_cast<Compositor *>(wl_resource_get_user_data(resource));
+    auto *surf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(surface_res));
+    if (!self || !surf) {
+        return;
+    }
+    if (surf->fractional_scale) {
+        wl_resource_post_error(resource,
+                               WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
+                               "wl_surface already has a wp_fractional_scale_v1");
+        return;
+    }
+    struct wl_resource *res = wl_resource_create(client, &wp_fractional_scale_v1_interface,
+                                                 wl_resource_get_version(resource), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *fs = static_cast<FractionalScaleRecord *>(calloc(1, sizeof(FractionalScaleRecord)));
+    if (!fs) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    fs->comp = self;
+    fs->surface = surf;
+    fs->resource = res;
+    surf->fractional_scale = fs;
+    surf->last_preferred_scale_120 = 0;
+
+    static struct wp_fractional_scale_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::frac_scale_destroy;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, fs, &Compositor::on_frac_scale_destroy);
+    self->notify_surface_preferred_scale(surf);
+}
+
+void Compositor::bind_fractional_scale_manager(struct wl_client *client, void *data,
+                                               uint32_t version, uint32_t id) {
+    auto *self = static_cast<Compositor *>(data);
+    uint32_t bound_ver = version < 1u ? version : 1u;
+    struct wl_resource *res = wl_resource_create(client, &wp_fractional_scale_manager_v1_interface,
+                                                 static_cast<int>(bound_ver), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    static struct wp_fractional_scale_manager_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::frac_scale_mgr_destroy;
+        impl.get_fractional_scale = &Compositor::frac_scale_mgr_get_fractional_scale;
         ready = true;
     }
     wl_resource_set_implementation(res, &impl, self, nullptr);

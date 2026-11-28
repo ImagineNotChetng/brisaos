@@ -9,11 +9,12 @@
 namespace {
 
 void usage() {
-    printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-P auto|sw|hw] "
-           "[-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
+    printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-S [NAME:]SCALE] "
+           "[-P auto|sw|hw] [-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
     printf("  -d DEV                   DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
     printf("  -m WxH[@HZ]              Select primary display mode (default: native/preferred)\n");
     printf("  -o [NAME:]WxH[@HZ][+X+Y] Per-output mode and/or position (repeatable)\n");
+    printf("  -S [NAME:]SCALE          Per-output HiDPI scale: 1/1.25/1.5/2 or 100%%..200%%\n");
     printf("  -P MODE                  Cursor mode: auto (default), sw (software), or hw\n");
     printf("  -k KEYMAP                Keymap name or path (default: /etc/keymap)\n");
     printf("  -r RATE,DELAY            Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
@@ -60,7 +61,7 @@ int main(int argc, char **argv) {
     int32_t repeat_rate = 0;
     int32_t repeat_delay = 0;
     bool verbose = false;
-    comp::OutputModeSpec out_specs[comp::DRM_MAX_OUTPUTS];
+    comp::OutputModeSpec out_specs[comp::DRM_MAX_OUTPUTS * 2];
     size_t out_spec_count = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -73,9 +74,17 @@ int main(int argc, char **argv) {
             mode_spec = argv[++i];
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
-            if (out_spec_count >= comp::DRM_MAX_OUTPUTS ||
+            if (out_spec_count >= sizeof(out_specs) / sizeof(out_specs[0]) ||
                 !comp::parse_output_mode_spec(arg, &out_specs[out_spec_count])) {
                 printf("[ERR] compositor: invalid output spec '%s'\n", arg);
+                return 1;
+            }
+            out_spec_count++;
+        } else if (strcmp(argv[i], "-S") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            if (out_spec_count >= sizeof(out_specs) / sizeof(out_specs[0]) ||
+                !comp::parse_output_scale_spec(arg, &out_specs[out_spec_count])) {
+                printf("[ERR] compositor: invalid scale spec '%s'\n", arg);
                 return 1;
             }
             out_spec_count++;
@@ -131,12 +140,13 @@ int main(int argc, char **argv) {
     cfg.install_signals = true;
 
     comp::Compositor compositor;
-    if (!compositor.init(drm_mgr.output(0), cfg, drm_mgr.initial_x(0), drm_mgr.initial_y(0))) {
+    if (!compositor.init(drm_mgr.output(0), cfg, drm_mgr.initial_x(0), drm_mgr.initial_y(0),
+                         drm_mgr.initial_scale_120(0))) {
         return 1;
     }
     for (size_t i = 1; i < drm_mgr.count(); i++) {
-        if (compositor.add_output(drm_mgr.output(i), drm_mgr.initial_x(i), drm_mgr.initial_y(i)) ==
-            0) {
+        if (compositor.add_output(drm_mgr.output(i), drm_mgr.initial_x(i), drm_mgr.initial_y(i),
+                                  drm_mgr.initial_scale_120(i)) == 0) {
             printf("[ERR] compositor: failed to attach secondary output %zu\n", i);
             compositor.destroy();
             drm_mgr.destroy();
@@ -145,16 +155,21 @@ int main(int argc, char **argv) {
     }
 
     comp::OutputInfo info = drm_mgr.output(0).info();
-    printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u output=%s outputs=%zu "
-           "cursor=%s devs=%zu)\n",
+    comp::OutputLayoutInfo lay0 = compositor.output_layout(0);
+    uint32_t pct0 = (lay0.scale_120 * 100u + 60u) / 120u;
+    printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u scale=%u%% output=%s "
+           "outputs=%zu cursor=%s devs=%zu)\n",
            compositor.socket_name(), static_cast<int>(getpid()), compositor.runtime_dir(),
-           info.width, info.height, info.refresh_hz, info.name, compositor.output_count(),
+           info.width, info.height, info.refresh_hz, pct0, info.name, compositor.output_count(),
            info.hw_cursor ? "hw" : "sw", compositor.input_device_count());
     for (size_t i = 0; i < compositor.output_count(); i++) {
         comp::OutputLayoutInfo lay = compositor.output_layout(i);
-        if (compositor.output_count() > 1 || lay.x != 0 || lay.y != 0) {
-            printf("[OK] compositor: output[%zu] %s %dx%d@%u pos=%d,%d\n", i, lay.name, lay.width,
-                   lay.height, lay.refresh_hz, lay.x, lay.y);
+        uint32_t pct = (lay.scale_120 * 100u + 60u) / 120u;
+        if (compositor.output_count() > 1 || lay.x != 0 || lay.y != 0 ||
+            lay.scale_120 != comp::SCALE_100) {
+            printf("[OK] compositor: output[%zu] %s %dx%d@%u logical=%dx%d pos=%d,%d scale=%u%%\n",
+                   i, lay.name, lay.phys_width, lay.phys_height, lay.refresh_hz, lay.width,
+                   lay.height, lay.x, lay.y, pct);
         }
     }
     fflush(stdout);

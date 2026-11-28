@@ -219,7 +219,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **8.5** Input routing: pointer focus, keyboard focus, click-to-focus, key repeat.
 - [x] **8.6** Window management: move, resize, minimize, maximize, close, z-order; server-side or client-side decorations (decide). See [ADR 0014](docs/decisions/0014-window-decorations.md).
 - [x] **8.7** Multiple monitors: arrangement, per-monitor resolution and refresh rate.
-- [ ] **8.8** HiDPI: per-monitor scale factors (100%, 125%, 150%, 200%).
+- [x] **8.8** HiDPI: per-monitor scale factors (100%, 125%, 150%, 200%).
 - [ ] **8.9** Popups, menus and tooltips positioned correctly.
 - [ ] **8.10** Crash safety: a crashing client never takes down the compositor; the compositor restarts on crash and the session survives where possible.
 - [ ] **8.11** Run a third-party client (e.g. a terminal or a demo from an existing toolkit) if Wayland was chosen.

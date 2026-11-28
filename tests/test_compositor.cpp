@@ -10,6 +10,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <fractional-scale-v1-client-protocol.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <viewporter-client-protocol.h>
 #include <wayland-client.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
 #include <xdg-output-unstable-v1-client-protocol.h>
@@ -3048,12 +3050,495 @@ void test_multi_monitor_arrangement_modes_and_routing() {
     rmdir(tmp_dir);
 }
 
+struct HiDpiOutInfo {
+    struct wl_output *wl_out;
+    struct zxdg_output_v1 *xdg_out;
+    int32_t mode_w;
+    int32_t mode_h;
+    int32_t int_scale;
+    int32_t log_x;
+    int32_t log_y;
+    int32_t log_w;
+    int32_t log_h;
+    char name[32];
+};
+
+struct HiDpiClient {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct zxdg_output_manager_v1 *out_mgr;
+    struct wp_viewporter *viewporter;
+    struct wp_fractional_scale_manager_v1 *frac_mgr;
+    HiDpiOutInfo outs[4];
+    int out_count;
+    struct wl_surface *surface;
+    struct xdg_surface *xdg_surface;
+    struct xdg_toplevel *toplevel;
+    struct zxdg_toplevel_decoration_v1 *deco;
+    struct wp_viewport *viewport;
+    struct wp_fractional_scale_v1 *frac_scale;
+    uint32_t preferred_scale_120;
+    int32_t cfg_w;
+    int32_t cfg_h;
+    int configured;
+    struct wl_buffer *buf;
+    struct wl_shm_pool *pool;
+    int shm_fd;
+    void *shm_map;
+    size_t shm_size;
+};
+
+void hd_out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+                 int32_t sub, const char *mk, const char *md, int32_t tr) {
+    (void)d;
+    (void)o;
+    (void)x;
+    (void)y;
+    (void)pw;
+    (void)ph;
+    (void)sub;
+    (void)mk;
+    (void)md;
+    (void)tr;
+}
+void hd_out_mode(void *d, struct wl_output *o, uint32_t fl, int32_t w, int32_t h, int32_t r) {
+    (void)o;
+    (void)fl;
+    (void)r;
+    auto *oi = static_cast<HiDpiOutInfo *>(d);
+    oi->mode_w = w;
+    oi->mode_h = h;
+}
+void hd_out_done(void *d, struct wl_output *o) {
+    (void)d;
+    (void)o;
+}
+void hd_out_scale(void *d, struct wl_output *o, int32_t factor) {
+    (void)o;
+    static_cast<HiDpiOutInfo *>(d)->int_scale = factor;
+}
+void hd_out_name(void *d, struct wl_output *o, const char *name) {
+    (void)o;
+    auto *oi = static_cast<HiDpiOutInfo *>(d);
+    snprintf(oi->name, sizeof(oi->name), "%s", name ? name : "");
+}
+void hd_out_desc(void *d, struct wl_output *o, const char *desc) {
+    (void)d;
+    (void)o;
+    (void)desc;
+}
+const struct wl_output_listener hd_out_listener = {
+    hd_out_geom, hd_out_mode, hd_out_done, hd_out_scale, hd_out_name, hd_out_desc,
+};
+
+void hd_xout_pos(void *d, struct zxdg_output_v1 *xo, int32_t x, int32_t y) {
+    (void)xo;
+    auto *oi = static_cast<HiDpiOutInfo *>(d);
+    oi->log_x = x;
+    oi->log_y = y;
+}
+void hd_xout_size(void *d, struct zxdg_output_v1 *xo, int32_t w, int32_t h) {
+    (void)xo;
+    auto *oi = static_cast<HiDpiOutInfo *>(d);
+    oi->log_w = w;
+    oi->log_h = h;
+}
+void hd_xout_done(void *d, struct zxdg_output_v1 *xo) {
+    (void)d;
+    (void)xo;
+}
+void hd_xout_name(void *d, struct zxdg_output_v1 *xo, const char *n) {
+    (void)d;
+    (void)xo;
+    (void)n;
+}
+void hd_xout_desc(void *d, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)d;
+    (void)xo;
+    (void)desc;
+}
+const struct zxdg_output_v1_listener hd_xout_listener = {
+    hd_xout_pos, hd_xout_size, hd_xout_done, hd_xout_name, hd_xout_desc,
+};
+
+void hd_frac_pref(void *d, struct wp_fractional_scale_v1 *fs, uint32_t scale) {
+    (void)fs;
+    static_cast<HiDpiClient *>(d)->preferred_scale_120 = scale;
+}
+const struct wp_fractional_scale_v1_listener hd_frac_listener = {hd_frac_pref};
+
+void hd_attach_xdg_outputs(HiDpiClient *c) {
+    if (!c->out_mgr) return;
+    for (int i = 0; i < c->out_count; i++) {
+        if (c->outs[i].wl_out && !c->outs[i].xdg_out) {
+            c->outs[i].xdg_out =
+                zxdg_output_manager_v1_get_xdg_output(c->out_mgr, c->outs[i].wl_out);
+            zxdg_output_v1_add_listener(c->outs[i].xdg_out, &hd_xout_listener, &c->outs[i]);
+        }
+    }
+}
+
+void hd_reg_global(void *d, struct wl_registry *reg, uint32_t name, const char *iface,
+                   uint32_t ver) {
+    auto *c = static_cast<HiDpiClient *>(d);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        c->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, ver < 4u ? ver : 4u));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        c->shm = static_cast<struct wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, 1u));
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        c->wm_base = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(reg, name, &xdg_wm_base_interface, ver < 6u ? ver : 6u));
+        xdg_wm_base_add_listener(c->wm_base, &xt_wm_listener, c);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        c->deco_mgr = static_cast<struct zxdg_decoration_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1u));
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+        c->out_mgr = static_cast<struct zxdg_output_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, ver < 3u ? ver : 3u));
+        hd_attach_xdg_outputs(c);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+        c->viewporter = static_cast<struct wp_viewporter *>(
+            wl_registry_bind(reg, name, &wp_viewporter_interface, 1u));
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+        c->frac_mgr = static_cast<struct wp_fractional_scale_manager_v1 *>(
+            wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1u));
+    } else if (strcmp(iface, wl_output_interface.name) == 0 && c->out_count < 4) {
+        HiDpiOutInfo *oi = &c->outs[c->out_count++];
+        memset(oi, 0, sizeof(*oi));
+        oi->wl_out = static_cast<struct wl_output *>(
+            wl_registry_bind(reg, name, &wl_output_interface, ver < 4u ? ver : 4u));
+        wl_output_add_listener(oi->wl_out, &hd_out_listener, oi);
+        hd_attach_xdg_outputs(c);
+    }
+}
+void hd_reg_remove(void *d, struct wl_registry *reg, uint32_t name) {
+    (void)d;
+    (void)reg;
+    (void)name;
+}
+const struct wl_registry_listener hd_reg_listener = {hd_reg_global, hd_reg_remove};
+
+void hd_xdg_surf_cfg(void *d, struct xdg_surface *xs, uint32_t serial) {
+    auto *c = static_cast<HiDpiClient *>(d);
+    xdg_surface_ack_configure(xs, serial);
+    c->configured++;
+}
+const struct xdg_surface_listener hd_xdg_surf_listener = {hd_xdg_surf_cfg};
+
+void hd_xdg_tl_cfg(void *d, struct xdg_toplevel *tl, int32_t w, int32_t h,
+                   struct wl_array *states) {
+    (void)tl;
+    (void)states;
+    auto *c = static_cast<HiDpiClient *>(d);
+    c->cfg_w = w;
+    c->cfg_h = h;
+}
+const struct xdg_toplevel_listener *get_hd_tl_listener() {
+    static struct xdg_toplevel_listener l;
+    static bool ready = false;
+    if (!ready) {
+        memset(&l, 0, sizeof(l));
+        l.configure = hd_xdg_tl_cfg;
+        l.close = mm_xdg_tl_close;
+        l.configure_bounds = mm_xdg_tl_bounds;
+        l.wm_capabilities = mm_xdg_tl_caps;
+        ready = true;
+    }
+    return &l;
+}
+
+void hd_commit_split_buf(HiDpiClient *c, int32_t bw, int32_t bh, uint32_t left_col,
+                         uint32_t right_col) {
+    if (c->buf) wl_buffer_destroy(c->buf);
+    if (c->pool) wl_shm_pool_destroy(c->pool);
+    if (c->shm_map && c->shm_map != MAP_FAILED) munmap(c->shm_map, c->shm_size);
+    if (c->shm_fd >= 0) close(c->shm_fd);
+    c->shm_size = static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u;
+    c->shm_fd = memfd_create("hd-win", MFD_CLOEXEC);
+    assert(c->shm_fd >= 0 && ftruncate(c->shm_fd, static_cast<off_t>(c->shm_size)) == 0);
+    c->shm_map = mmap(nullptr, c->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, c->shm_fd, 0);
+    assert(c->shm_map != MAP_FAILED);
+    auto *px = static_cast<uint32_t *>(c->shm_map);
+    for (int32_t y = 0; y < bh; y++) {
+        for (int32_t x = 0; x < bw; x++) {
+            px[y * bw + x] = (x < bw / 2) ? left_col : right_col;
+        }
+    }
+    c->pool = wl_shm_create_pool(c->shm, c->shm_fd, static_cast<int32_t>(c->shm_size));
+    c->buf = wl_shm_pool_create_buffer(c->pool, 0, bw, bh, bw * 4, WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(c->surface, c->buf, 0, 0);
+    wl_surface_damage_buffer(c->surface, 0, 0, bw, bh);
+    wl_surface_commit(c->surface);
+}
+
+void test_hidpi_scale_parser() {
+    uint32_t s = 0;
+    assert(comp::parse_scale_120("1", &s) && s == comp::SCALE_100);
+    assert(comp::parse_scale_120("1.0", &s) && s == comp::SCALE_100);
+    assert(comp::parse_scale_120("100%", &s) && s == comp::SCALE_100);
+    assert(comp::parse_scale_120("1.25", &s) && s == comp::SCALE_125);
+    assert(comp::parse_scale_120("125%", &s) && s == comp::SCALE_125);
+    assert(comp::parse_scale_120("1.5", &s) && s == comp::SCALE_150);
+    assert(comp::parse_scale_120("150%", &s) && s == comp::SCALE_150);
+    assert(comp::parse_scale_120("2", &s) && s == comp::SCALE_200);
+    assert(comp::parse_scale_120("2.0", &s) && s == comp::SCALE_200);
+    assert(comp::parse_scale_120("200%", &s) && s == comp::SCALE_200);
+
+    comp::OutputModeSpec sp{};
+    assert(comp::parse_output_scale_spec("HDMI-A-1:150%", &sp));
+    assert(strcmp(sp.name, "HDMI-A-1") == 0 && sp.scale_120 == comp::SCALE_150);
+    assert(comp::parse_output_scale_spec("1.25", &sp));
+    assert(sp.name[0] == '\0' && sp.scale_120 == comp::SCALE_125);
+
+    assert(!comp::parse_scale_120("0.5", &s));
+    assert(!comp::parse_scale_120("50%", &s));
+    assert(!comp::parse_scale_120("500%", &s));
+    assert(!comp::parse_scale_120("abc", &s));
+    assert(!comp::parse_scale_120("", &s));
+}
+
+void test_hidpi_per_monitor_scaling_fractional_and_viewporter() {
+    char tmp_dir[] = "/tmp/winlinux-comp-hd-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    /* Four monitors simultaneously at 100%, 125%, 150%, and 200% scale factors. */
+    comp::HeadlessOutput out100;
+    comp::HeadlessOutput out125;
+    comp::HeadlessOutput out150;
+    comp::HeadlessOutput out200;
+    assert(out100.init(640, 480, 60, "MON-100"));  /* logical 640x480 @ 100% */
+    assert(out125.init(1000, 600, 60, "MON-125")); /* logical 800x480 @ 125% */
+    assert(out150.init(1200, 720, 60, "MON-150")); /* logical 800x480 @ 150% */
+    assert(out200.init(1280, 960, 60, "MON-200")); /* logical 640x480 @ 200% */
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-hd";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(out100.output(), cfg, 0, 0, comp::SCALE_100));
+    uint32_t id125 = compositor.add_output(out125.output(), 640, 0, comp::SCALE_125);
+    uint32_t id150 = compositor.add_output(out150.output(), 1440, 0, comp::SCALE_150);
+    uint32_t id200 = compositor.add_output(out200.output(), 2240, 0, comp::SCALE_200);
+    assert(id125 != 0 && id150 != 0 && id200 != 0);
+    assert(compositor.output_count() == 4);
+
+    assert(compositor.output_layout(0).width == 640 && compositor.output_layout(0).height == 480 &&
+           compositor.output_layout(0).scale_120 == comp::SCALE_100);
+    assert(compositor.output_layout(1).width == 800 && compositor.output_layout(1).height == 480 &&
+           compositor.output_layout(1).scale_120 == comp::SCALE_125);
+    assert(compositor.output_layout(2).width == 800 && compositor.output_layout(2).height == 480 &&
+           compositor.output_layout(2).scale_120 == comp::SCALE_150);
+    assert(compositor.output_layout(3).width == 640 && compositor.output_layout(3).height == 480 &&
+           compositor.output_layout(3).scale_120 == comp::SCALE_200);
+    assert(compositor.step(0) == 0);
+
+    int p2c[2];
+    int c2p[2];
+    assert(pipe(p2c) == 0 && pipe(c2p) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        struct wl_display *dpy = wl_display_connect("wayland-hd");
+        if (!dpy) _exit(10);
+
+        HiDpiClient c{};
+        c.shm_fd = -1;
+        c.shm_map = MAP_FAILED;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &hd_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+
+        if (!c.compositor || !c.shm || !c.wm_base || !c.deco_mgr || !c.out_mgr || !c.viewporter ||
+            !c.frac_mgr || c.out_count != 4) {
+            _exit(11);
+        }
+        /* Verify physical wl_output.mode, integer wl_output.scale, and logical zxdg_output size. */
+        if (c.outs[0].mode_w != 640 || c.outs[0].int_scale != 1 || c.outs[0].log_w != 640 ||
+            c.outs[0].log_h != 480)
+            _exit(12);
+        if (c.outs[1].mode_w != 1000 || c.outs[1].int_scale != 2 || c.outs[1].log_w != 800 ||
+            c.outs[1].log_h != 480)
+            _exit(13);
+        if (c.outs[2].mode_w != 1200 || c.outs[2].int_scale != 2 || c.outs[2].log_w != 800 ||
+            c.outs[2].log_h != 480)
+            _exit(14);
+        if (c.outs[3].mode_w != 1280 || c.outs[3].int_scale != 2 || c.outs[3].log_w != 640 ||
+            c.outs[3].log_h != 480)
+            _exit(15);
+
+        c.surface = wl_compositor_create_surface(c.compositor);
+        c.xdg_surface = xdg_wm_base_get_xdg_surface(c.wm_base, c.surface);
+        xdg_surface_add_listener(c.xdg_surface, &hd_xdg_surf_listener, &c);
+        c.toplevel = xdg_surface_get_toplevel(c.xdg_surface);
+        xdg_toplevel_add_listener(c.toplevel, get_hd_tl_listener(), &c);
+        xdg_toplevel_set_title(c.toplevel, "HiDPI");
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.toplevel);
+        c.viewport = wp_viewporter_get_viewport(c.viewporter, c.surface);
+        c.frac_scale =
+            wp_fractional_scale_manager_v1_get_fractional_scale(c.frac_mgr, c.surface);
+        wp_fractional_scale_v1_add_listener(c.frac_scale, &hd_frac_listener, &c);
+        wl_surface_commit(c.surface);
+        wl_display_roundtrip(dpy);
+        if (c.preferred_scale_120 != comp::SCALE_100) _exit(16);
+
+        /* Commit 1x buffer (160x100) on MON-100. */
+        wp_viewport_set_destination(c.viewport, 160, 100);
+        hd_commit_split_buf(&c, 160, 100, 0xffe03030u, 0xff30c040u);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '1')) _exit(17);
+
+        /* Step A: moved to MON-125 -> preferred_scale == 150 -> commit native 200x125 buffer. */
+        if (read_token(p2c[0]) != 'A') _exit(18);
+        wl_display_roundtrip(dpy);
+        if (c.preferred_scale_120 != comp::SCALE_125) _exit(19);
+        wp_viewport_set_destination(c.viewport, 160, 100);
+        hd_commit_split_buf(&c, 200, 125, 0xffe03030u, 0xff30c040u);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '2')) _exit(20);
+
+        /* Step B: moved to MON-150 -> preferred_scale == 180 -> commit native 240x150 buffer. */
+        if (read_token(p2c[0]) != 'B') _exit(21);
+        wl_display_roundtrip(dpy);
+        if (c.preferred_scale_120 != comp::SCALE_150) _exit(22);
+        wp_viewport_set_destination(c.viewport, 160, 100);
+        hd_commit_split_buf(&c, 240, 150, 0xffe03030u, 0xff30c040u);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '3')) _exit(23);
+
+        /* Step C: moved to MON-200 -> preferred_scale == 240 -> unset viewport, use buffer_scale=2. */
+        if (read_token(p2c[0]) != 'C') _exit(24);
+        wl_display_roundtrip(dpy);
+        if (c.preferred_scale_120 != comp::SCALE_200) _exit(25);
+        wp_viewport_set_destination(c.viewport, -1, -1);
+        wl_surface_set_buffer_scale(c.surface, 2);
+        hd_commit_split_buf(&c, 320, 200, 0xffe03030u, 0xff30c040u);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '4')) _exit(26);
+
+        /* Step D: maximize on MON-200 -> receives logical 640x(480-32), not physical 1280x960. */
+        if (read_token(p2c[0]) != 'D') _exit(27);
+        wl_display_roundtrip(dpy);
+        if (c.cfg_w != 640 || c.cfg_h != 480 - comp::SSD_TITLEBAR_HEIGHT) _exit(28);
+        if (!send_token(c2p[1], '5')) _exit(29);
+
+        /* Step E: live scale change on MON-200 from 200% -> 150% updates preferred_scale & xdg_out. */
+        if (read_token(p2c[0]) != 'E') _exit(30);
+        wl_display_roundtrip(dpy);
+        if (c.preferred_scale_120 != comp::SCALE_150 || c.outs[3].log_w != 853 ||
+            c.outs[3].log_h != 640) {
+            _exit(31);
+        }
+        if (!send_token(c2p[1], '6')) _exit(32);
+
+        if (c.buf) wl_buffer_destroy(c.buf);
+        if (c.pool) wl_shm_pool_destroy(c.pool);
+        if (c.shm_map && c.shm_map != MAP_FAILED) munmap(c.shm_map, c.shm_size);
+        if (c.shm_fd >= 0) close(c.shm_fd);
+        wp_fractional_scale_v1_destroy(c.frac_scale);
+        wp_viewport_destroy(c.viewport);
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        xdg_toplevel_destroy(c.toplevel);
+        xdg_surface_destroy(c.xdg_surface);
+        wl_surface_destroy(c.surface);
+        for (int i = 0; i < c.out_count; i++) {
+            if (c.outs[i].xdg_out) zxdg_output_v1_destroy(c.outs[i].xdg_out);
+            if (c.outs[i].wl_out) wl_output_release(c.outs[i].wl_out);
+        }
+        wp_fractional_scale_manager_v1_destroy(c.frac_mgr);
+        wp_viewporter_destroy(c.viewporter);
+        zxdg_output_manager_v1_destroy(c.out_mgr);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(p2c[0]);
+    close(c2p[1]);
+
+    assert(pump_until_token(compositor, c2p[0]) == '1');
+    uint32_t sid = compositor.mapped_surface_id_at(0);
+    assert(sid != 0);
+    gfx::Rect g = compositor.surface_geometry_by_id(sid);
+    assert(g.w == 160 && g.h == 100);
+
+    /* Step A: move onto MON-125 at logical (700, 100) -> local (60, 100) -> phys (75, 125), 200x125. */
+    assert(compositor.move_surface_by_id(sid, 700, 100));
+    assert(send_token(p2c[1], 'A'));
+    assert(pump_until_token(compositor, c2p[0]) == '2');
+    assert(compositor.step(0) == 0);
+    g = compositor.surface_geometry_by_id(sid);
+    assert(g.w == 160 && g.h == 100); /* logical size preserved at 125% */
+    /* Native 1:1 split at physical x = 75 + 100 = 175: pixel 174 is red, 175 is green! */
+    assert(pixel_at(out125, 174, 150) == 0xffe03030u);
+    assert(pixel_at(out125, 175, 150) == 0xff30c040u);
+    /* SSD titlebar scaled 1.25x: 32 * 1.25 = 40 physical px above y=125 -> [85..125). */
+    assert(pixel_at(out125, 80, 90) == gfx::Color::rgb(32, 38, 52).to_argb());
+
+    /* Step B: move onto MON-150 at logical (1500, 100) -> local (60, 100) -> phys (90, 150), 240x150. */
+    assert(compositor.move_surface_by_id(sid, 1500, 100));
+    assert(send_token(p2c[1], 'B'));
+    assert(pump_until_token(compositor, c2p[0]) == '3');
+    assert(compositor.step(0) == 0);
+    /* Native 1:1 split at physical x = 90 + 120 = 210: pixel 209 is red, 210 is green! */
+    assert(pixel_at(out150, 209, 200) == 0xffe03030u);
+    assert(pixel_at(out150, 210, 200) == 0xff30c040u);
+    /* SSD titlebar scaled 1.5x: 32 * 1.5 = 48 physical px above y=150 -> [102..150). */
+    assert(pixel_at(out150, 96, 108) == gfx::Color::rgb(32, 38, 52).to_argb());
+
+    /* Step C: move onto MON-200 at logical (2300, 100) -> local (60, 100) -> phys (120, 200), 320x200. */
+    assert(compositor.move_surface_by_id(sid, 2300, 100));
+    assert(send_token(p2c[1], 'C'));
+    assert(pump_until_token(compositor, c2p[0]) == '4');
+    assert(compositor.step(0) == 0);
+    g = compositor.surface_geometry_by_id(sid);
+    assert(g.w == 160 && g.h == 100); /* wl_surface.set_buffer_scale(2) -> logical 160x100 */
+    assert(pixel_at(out200, 120 + 159, 250) == 0xffe03030u);
+    assert(pixel_at(out200, 120 + 160, 250) == 0xff30c040u);
+    /* SSD titlebar scaled 2.0x: 32 * 2 = 64 physical px above y=200 -> [136..200), border 2px at 134..135. */
+    assert(pixel_at(out200, 130, 134) == gfx::Color::rgb(96, 165, 250).to_argb());
+    assert(pixel_at(out200, 130, 145) == gfx::Color::rgb(32, 38, 52).to_argb());
+
+    /* Step D: maximize on MON-200 -> logical 640x448. */
+    assert(compositor.maximize_surface_by_id(sid));
+    assert(send_token(p2c[1], 'D'));
+    assert(pump_until_token(compositor, c2p[0]) == '5');
+
+    /* Step E: live scale change on MON-200 from 200% -> 150%. */
+    assert(compositor.set_output_scale(id200, comp::SCALE_150));
+    assert(compositor.step(0) == 0);
+    assert(send_token(p2c[1], 'E'));
+    assert(pump_until_token(compositor, c2p[0]) == '6');
+
+    close(p2c[1]);
+    close(c2p[0]);
+    assert(pump_until_exit(compositor, pid) == 0);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_region_algebra();
     test_xkb_keymap_generation();
     test_output_mode_spec_parser();
+    test_hidpi_scale_parser();
     test_compositor_lifecycle_clients_and_input();
     test_shm_buffers_alpha_damage_and_resize();
     test_shm_errors_and_sigbus_resilience();
@@ -3061,6 +3546,7 @@ int main() {
     test_input_routing_focus_click_and_repeat();
     test_xdg_wm_move_resize_maximize_minimize_close_and_decorations();
     test_multi_monitor_arrangement_modes_and_routing();
+    test_hidpi_per_monitor_scaling_fractional_and_viewporter();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

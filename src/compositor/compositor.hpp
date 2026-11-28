@@ -14,6 +14,10 @@
 namespace comp {
 
 constexpr size_t MAX_OUTPUTS = 8;
+constexpr uint32_t SCALE_100 = 120u;
+constexpr uint32_t SCALE_125 = 150u;
+constexpr uint32_t SCALE_150 = 180u;
+constexpr uint32_t SCALE_200 = 240u;
 
 struct CompositorConfig {
     const char *socket_name;     /* NULL -> auto ("wayland-0") */
@@ -33,6 +37,9 @@ struct OutputLayoutInfo {
     int32_t y;
     int32_t width;
     int32_t height;
+    int32_t phys_width;
+    int32_t phys_height;
+    uint32_t scale_120;
     uint32_t refresh_hz;
     char name[32];
 };
@@ -65,13 +72,15 @@ class Compositor {
     Compositor(const Compositor &) = delete;
     Compositor &operator=(const Compositor &) = delete;
 
-    bool init(Output output, const CompositorConfig &cfg, int32_t init_x = 0, int32_t init_y = 0);
+    bool init(Output output, const CompositorConfig &cfg, int32_t init_x = 0, int32_t init_y = 0,
+              uint32_t scale_120 = SCALE_100);
     void destroy();
 
     /* Dynamic multi-monitor management (returns output id > 0 on add_output success). */
-    uint32_t add_output(Output output, int32_t x, int32_t y);
+    uint32_t add_output(Output output, int32_t x, int32_t y, uint32_t scale_120 = SCALE_100);
     bool remove_output(uint32_t output_id);
     bool set_output_position(uint32_t output_id, int32_t x, int32_t y);
+    bool set_output_scale(uint32_t output_id, uint32_t scale_120);
     size_t output_count() const { return output_count_; }
     OutputLayoutInfo output_layout(size_t index) const;
     uint32_t output_id_at_point(int32_t x, int32_t y) const;
@@ -174,6 +183,9 @@ class Compositor {
         int32_t y;
         int32_t width;
         int32_t height;
+        int32_t phys_width;
+        int32_t phys_height;
+        uint32_t scale_120;
         uint32_t refresh_hz;
         uint32_t mm_width;
         uint32_t mm_height;
@@ -263,6 +275,8 @@ class Compositor {
     struct XdgSurfaceRecord;
     struct XdgToplevelRecord;
     struct XdgDecorationRecord;
+    struct ViewportRecord;
+    struct FractionalScaleRecord;
 
     struct SurfaceRecord {
         Compositor *comp;
@@ -271,6 +285,9 @@ class Compositor {
         uint32_t id;
 
         XdgSurfaceRecord *xdg_surface;
+        ViewportRecord *viewport;
+        FractionalScaleRecord *fractional_scale;
+        uint32_t last_preferred_scale_120;
 
         bool pending_buffer_attached;
         struct wl_resource *pending_buffer;
@@ -284,15 +301,34 @@ class Compositor {
         Region pending_opaque_region;
         bool pending_has_input_region;
         Region pending_input_region;
+        bool pending_vp_has_src;
+        wl_fixed_t pending_vp_src_x;
+        wl_fixed_t pending_vp_src_y;
+        wl_fixed_t pending_vp_src_w;
+        wl_fixed_t pending_vp_src_h;
+        bool pending_vp_has_dst;
+        int32_t pending_vp_dst_w;
+        int32_t pending_vp_dst_h;
         struct wl_list pending_frame_callbacks;
 
         SurfaceTexture texture;
         gfx::CursorSprite *cursor_sprite;
+        int32_t buf_width;
+        int32_t buf_height;
+        gfx::Rect src_rect;
         int32_t width;
         int32_t height;
         BufferFormat format;
         int32_t scale;
         int32_t transform;
+        bool vp_has_src;
+        wl_fixed_t vp_src_x;
+        wl_fixed_t vp_src_y;
+        wl_fixed_t vp_src_w;
+        wl_fixed_t vp_src_h;
+        bool vp_has_dst;
+        int32_t vp_dst_w;
+        int32_t vp_dst_h;
         int32_t x;
         int32_t y;
         bool placed;
@@ -304,6 +340,18 @@ class Compositor {
         Region input_region;
         Region render_clip;
         struct wl_list committed_frame_callbacks;
+    };
+
+    struct ViewportRecord {
+        Compositor *comp;
+        SurfaceRecord *surface;
+        struct wl_resource *resource;
+    };
+
+    struct FractionalScaleRecord {
+        Compositor *comp;
+        SurfaceRecord *surface;
+        struct wl_resource *resource;
     };
 
     struct XdgSurfaceRecord {
@@ -354,6 +402,9 @@ class Compositor {
         int32_t resize_anchor_bottom;
         SurfaceTexture titlebar_tex;
         int32_t titlebar_w;
+        int32_t titlebar_phys_w;
+        int32_t titlebar_phys_h;
+        uint32_t titlebar_scale_120;
         bool titlebar_dirty;
         DecoButton hovered_btn;
     };
@@ -415,6 +466,9 @@ class Compositor {
     void update_desktop_bounds();
     void update_surface_outputs(SurfaceRecord *surf);
     void update_all_surface_outputs();
+    uint32_t preferred_scale_for_surface(const SurfaceRecord *surf) const;
+    void notify_surface_preferred_scale(SurfaceRecord *surf);
+    bool apply_surface_geometry(SurfaceRecord *surf, int32_t buf_w, int32_t buf_h);
 
     bool is_surface_visible(const SurfaceRecord *surf) const;
     bool has_ssd(const SurfaceRecord *surf) const;
@@ -446,7 +500,7 @@ class Compositor {
     void set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
                                  OutputSlot *target_output = nullptr);
     void set_toplevel_minimized(SurfaceRecord *surf, bool minimized);
-    void ensure_titlebar_texture(SurfaceRecord *surf);
+    void ensure_titlebar_texture(SurfaceRecord *surf, uint32_t scale_120);
     void update_deco_hover(SurfaceRecord *surf, WindowHit hit);
     void clear_deco_hover();
     void begin_interactive_move(SurfaceRecord *surf, uint32_t button);
@@ -508,6 +562,9 @@ class Compositor {
                                         uint32_t id);
     static void bind_xdg_output_manager(struct wl_client *client, void *data, uint32_t version,
                                         uint32_t id);
+    static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id);
+    static void bind_fractional_scale_manager(struct wl_client *client, void *data,
+                                              uint32_t version, uint32_t id);
     static void on_resource_node_destroy(struct wl_resource *resource);
     static void on_output_resource_destroy(struct wl_resource *resource);
     static void on_xdg_output_destroy(struct wl_resource *resource);
@@ -623,6 +680,24 @@ class Compositor {
                                               struct wl_resource *output);
     static void xdg_output_destroy(struct wl_client *client, struct wl_resource *resource);
 
+    static void viewporter_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void viewporter_get_viewport(struct wl_client *client, struct wl_resource *resource,
+                                        uint32_t id, struct wl_resource *surface);
+    static void viewport_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void viewport_set_source(struct wl_client *client, struct wl_resource *resource,
+                                    wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
+                                    wl_fixed_t height);
+    static void viewport_set_destination(struct wl_client *client, struct wl_resource *resource,
+                                         int32_t width, int32_t height);
+    static void on_viewport_destroy(struct wl_resource *resource);
+
+    static void frac_scale_mgr_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void frac_scale_mgr_get_fractional_scale(struct wl_client *client,
+                                                    struct wl_resource *resource, uint32_t id,
+                                                    struct wl_resource *surface);
+    static void frac_scale_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void on_frac_scale_destroy(struct wl_resource *resource);
+
     OutputSlot outputs_[MAX_OUTPUTS];
     size_t output_count_;
     uint32_t next_output_id_;
@@ -642,6 +717,8 @@ class Compositor {
     struct wl_global *xdg_wm_base_global_;
     struct wl_global *decoration_manager_global_;
     struct wl_global *xdg_output_manager_global_;
+    struct wl_global *viewporter_global_;
+    struct wl_global *fractional_scale_manager_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
     struct wl_list seat_resources_;

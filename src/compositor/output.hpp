@@ -45,6 +45,8 @@ struct OutputBackend {
     void (*destroy_texture)(void *ctx, SurfaceTexture tex);
     void (*blit_texture)(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                          const gfx::Rect *clip);
+    void (*blit_texture_scaled)(void *ctx, SurfaceTexture tex, gfx::Rect src_rect,
+                                gfx::Rect dst_rect, const gfx::Rect *clip);
     void (*draw_cursor)(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     bool (*present)(void *ctx, const gfx::Rect *damage, size_t damage_count,
                     bool *out_flip_pending);
@@ -98,6 +100,18 @@ class Output {
                       const gfx::Rect *clip = nullptr) {
         if (valid() && ops_->blit_texture && tex) {
             ops_->blit_texture(ctx_, tex, dst_x, dst_y, clip);
+        }
+    }
+
+    void blit_texture_scaled(SurfaceTexture tex, gfx::Rect src_rect, gfx::Rect dst_rect,
+                             const gfx::Rect *clip = nullptr) {
+        if (!valid() || !tex || src_rect.empty() || dst_rect.empty()) {
+            return;
+        }
+        if (ops_->blit_texture_scaled) {
+            ops_->blit_texture_scaled(ctx_, tex, src_rect, dst_rect, clip);
+        } else if (ops_->blit_texture) {
+            ops_->blit_texture(ctx_, tex, dst_rect.x, dst_rect.y, clip);
         }
     }
 
@@ -168,6 +182,9 @@ void soft_texture_destroy(SoftTexture *tex);
 void soft_texture_blit(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
                        uint32_t dst_stride_bytes, const SoftTexture *tex, int32_t dst_x,
                        int32_t dst_y, const gfx::Rect *clip);
+void soft_texture_blit_scaled(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
+                              uint32_t dst_stride_bytes, const SoftTexture *tex, gfx::Rect src_rect,
+                              gfx::Rect dst_rect, const gfx::Rect *clip);
 
 /* Double-buffered in-memory software output for host unit tests (no DRM device required). */
 class HeadlessOutput {
@@ -204,6 +221,8 @@ class HeadlessOutput {
     static void s_destroy_texture(void *ctx, SurfaceTexture tex);
     static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                                const gfx::Rect *clip);
+    static void s_blit_texture_scaled(void *ctx, SurfaceTexture tex, gfx::Rect src_rect,
+                                      gfx::Rect dst_rect, const gfx::Rect *clip);
     static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);

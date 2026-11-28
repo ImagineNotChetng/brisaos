@@ -1,5 +1,6 @@
 #include "decoration.hpp"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +27,14 @@ constexpr uint32_t EDGE_TOP = 1u;
 constexpr uint32_t EDGE_BOTTOM = 2u;
 constexpr uint32_t EDGE_LEFT = 4u;
 constexpr uint32_t EDGE_RIGHT = 8u;
+
+inline int32_t scale_px(int32_t v, uint32_t scale_120) {
+    int64_t n = static_cast<int64_t>(v) * static_cast<int64_t>(scale_120);
+    if (n >= 0) {
+        return static_cast<int32_t>((n + 60) / 120);
+    }
+    return -static_cast<int32_t>((-n + 60) / 120);
+}
 
 } // namespace
 
@@ -146,7 +155,13 @@ WindowHit ssd_hit_test(int32_t px, int32_t py, int32_t content_x, int32_t conten
     return WindowHit::None;
 }
 
-DecorationRenderer::DecorationRenderer() : font_loaded_(false) {}
+DecorationRenderer::DecorationRenderer() : next_evict_(0) {
+    memset(font_path_, 0, sizeof(font_path_));
+    for (size_t i = 0; i < MAX_FONT_CACHE; i++) {
+        fonts_[i].px_size = 0;
+        fonts_[i].loaded = false;
+    }
+}
 
 DecorationRenderer::~DecorationRenderer() {
     destroy();
@@ -161,25 +176,67 @@ void DecorationRenderer::init() {
         "build/fonts/Inter-Regular.ttf",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
-        if (font_.load_file(candidates[i], 13)) {
-            font_loaded_ = true;
+        if (fonts_[0].font.load_file(candidates[i], 13)) {
+            fonts_[0].px_size = 13;
+            fonts_[0].loaded = true;
+            snprintf(font_path_, sizeof(font_path_), "%s", candidates[i]);
             return;
         }
     }
 }
 
 void DecorationRenderer::destroy() {
-    font_.reset();
-    font_loaded_ = false;
+    for (size_t i = 0; i < MAX_FONT_CACHE; i++) {
+        fonts_[i].font.reset();
+        fonts_[i].px_size = 0;
+        fonts_[i].loaded = false;
+    }
+    font_path_[0] = '\0';
+    next_evict_ = 0;
+}
+
+const gfx::Font *DecorationRenderer::font_for_size(uint32_t px_size) {
+    if (font_path_[0] == '\0' || px_size == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < MAX_FONT_CACHE; i++) {
+        if (fonts_[i].loaded && fonts_[i].px_size == px_size) {
+            return &fonts_[i].font;
+        }
+    }
+    size_t slot = MAX_FONT_CACHE;
+    for (size_t i = 0; i < MAX_FONT_CACHE; i++) {
+        if (!fonts_[i].loaded) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == MAX_FONT_CACHE) {
+        slot = next_evict_ % MAX_FONT_CACHE;
+        next_evict_++;
+    }
+    fonts_[slot].font.reset();
+    fonts_[slot].loaded = false;
+    if (fonts_[slot].font.load_file(font_path_, static_cast<int32_t>(px_size))) {
+        fonts_[slot].px_size = px_size;
+        fonts_[slot].loaded = true;
+        return &fonts_[slot].font;
+    }
+    return fonts_[0].loaded ? &fonts_[0].font : nullptr;
 }
 
 SurfaceTexture DecorationRenderer::render_titlebar(Output &out, SurfaceTexture existing,
-                                                   int32_t width, const char *title, bool active,
-                                                   bool maximized, DecoButton hovered) const {
-    if (width <= 0 || width > MAX_SURFACE_DIM) {
+                                                   int32_t logical_width, const char *title,
+                                                   bool active, bool maximized, DecoButton hovered,
+                                                   uint32_t scale_120) {
+    if (scale_120 < 120u) {
+        scale_120 = 120u;
+    }
+    int32_t width = scale_px(logical_width, scale_120);
+    int32_t h = scale_px(SSD_TITLEBAR_HEIGHT, scale_120);
+    if (width <= 0 || h <= 0 || width > MAX_SURFACE_DIM || h > MAX_SURFACE_DIM) {
         return nullptr;
     }
-    const int32_t h = SSD_TITLEBAR_HEIGHT;
     size_t count = static_cast<size_t>(width) * static_cast<size_t>(h);
     auto *pixels = static_cast<uint32_t *>(malloc(count * sizeof(uint32_t)));
     if (!pixels) {
@@ -192,63 +249,82 @@ SurfaceTexture DecorationRenderer::render_titlebar(Output &out, SurfaceTexture e
     gfx::Color text_col = active ? TITLE_TEXT_ACTIVE : TITLE_TEXT_INACTIVE;
     gfx::Color icon_col = active ? BTN_ICON_ACTIVE : BTN_ICON_INACTIVE;
 
+    int32_t sep_h = scale_px(1, scale_120);
+    if (sep_h < 1) sep_h = 1;
+    int32_t btn_w = scale_px(SSD_BUTTON_WIDTH, scale_120);
+    int32_t stroke = scale_px(1, scale_120);
+    if (stroke < 1) stroke = 1;
+    int32_t half_icon = scale_px(5, scale_120);
+    if (half_icon < 3) half_icon = 3;
+
     canvas.clear(bg);
     /* Crisp bottom hairline separating titlebar from client surface. */
-    canvas.fill_rect(gfx::Rect{0, h - 1, width, 1}, sep);
+    canvas.fill_rect(gfx::Rect{0, h - sep_h, width, sep_h}, sep);
 
     /* Right-aligned Minimize / Maximize / Close buttons (Windows 11 style). */
     int32_t buttons_left = width;
-    if (width >= SSD_BUTTON_WIDTH) {
-        int32_t bx = width - SSD_BUTTON_WIDTH;
+    if (width >= btn_w) {
+        int32_t bx = width - btn_w;
         buttons_left = bx;
         if (hovered == DecoButton::Close) {
-            canvas.fill_rect(gfx::Rect{bx, 0, SSD_BUTTON_WIDTH, h - 1}, BTN_CLOSE_HOVER_BG);
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, BTN_CLOSE_HOVER_BG);
         }
         gfx::Color ccol = (hovered == DecoButton::Close) ? BTN_ICON_WHITE : icon_col;
-        int32_t cx = bx + SSD_BUTTON_WIDTH / 2;
-        int32_t cy = (h - 1) / 2;
-        canvas.draw_line_aa(cx - 5, cy - 5, cx + 5, cy + 5, ccol);
-        canvas.draw_line_aa(cx - 5, cy + 5, cx + 5, cy - 5, ccol);
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
+        for (int32_t s = 0; s < stroke; s++) {
+            canvas.draw_line_aa(cx - half_icon + s, cy - half_icon, cx + half_icon + s,
+                                cy + half_icon, ccol);
+            canvas.draw_line_aa(cx - half_icon + s, cy + half_icon, cx + half_icon + s,
+                                cy - half_icon, ccol);
+        }
     }
 
-    if (width >= SSD_BUTTON_WIDTH * 2) {
-        int32_t bx = width - SSD_BUTTON_WIDTH * 2;
+    if (width >= btn_w * 2) {
+        int32_t bx = width - btn_w * 2;
         buttons_left = bx;
         if (hovered == DecoButton::Maximize) {
-            canvas.fill_rect(gfx::Rect{bx, 0, SSD_BUTTON_WIDTH, h - 1}, BTN_HOVER_BG);
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, BTN_HOVER_BG);
         }
-        int32_t cx = bx + SSD_BUTTON_WIDTH / 2;
-        int32_t cy = (h - 1) / 2;
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
         if (maximized) {
-            /* Overlapping restore squares. */
-            canvas.stroke_rect(gfx::Rect{cx - 3, cy - 5, 8, 8}, 1, icon_col);
-            canvas.fill_rect(gfx::Rect{cx - 5, cy - 3, 8, 8},
+            int32_t sq = scale_px(8, scale_120);
+            int32_t off3 = scale_px(3, scale_120);
+            canvas.stroke_rect(gfx::Rect{cx - off3, cy - half_icon, sq, sq}, stroke, icon_col);
+            canvas.fill_rect(gfx::Rect{cx - half_icon, cy - off3, sq, sq},
                              hovered == DecoButton::Maximize ? BTN_HOVER_BG : bg);
-            canvas.stroke_rect(gfx::Rect{cx - 5, cy - 3, 8, 8}, 1, icon_col);
+            canvas.stroke_rect(gfx::Rect{cx - half_icon, cy - off3, sq, sq}, stroke, icon_col);
         } else {
-            canvas.stroke_rect(gfx::Rect{cx - 5, cy - 5, 10, 10}, 1, icon_col);
+            canvas.stroke_rect(gfx::Rect{cx - half_icon, cy - half_icon, half_icon * 2,
+                                         half_icon * 2},
+                               stroke, icon_col);
         }
     }
 
-    if (width >= SSD_BUTTON_WIDTH * 3) {
-        int32_t bx = width - SSD_BUTTON_WIDTH * 3;
+    if (width >= btn_w * 3) {
+        int32_t bx = width - btn_w * 3;
         buttons_left = bx;
         if (hovered == DecoButton::Minimize) {
-            canvas.fill_rect(gfx::Rect{bx, 0, SSD_BUTTON_WIDTH, h - 1}, BTN_HOVER_BG);
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, BTN_HOVER_BG);
         }
-        int32_t cx = bx + SSD_BUTTON_WIDTH / 2;
-        int32_t cy = (h - 1) / 2;
-        canvas.fill_rect(gfx::Rect{cx - 5, cy, 10, 1}, icon_col);
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
+        canvas.fill_rect(gfx::Rect{cx - half_icon, cy, half_icon * 2, stroke}, icon_col);
     }
 
-    /* Draw left-aligned title text clipped away from the window control buttons. */
-    if (font_loaded_ && title && title[0] != '\0' && buttons_left > 20) {
-        canvas.set_clip(gfx::Rect{12, 0, buttons_left - 18, h - 1});
-        int32_t ty = (h - 1 - font_.line_height()) / 2;
+    /* Draw left-aligned title text rendered natively at the HiDPI font size. */
+    uint32_t font_px = static_cast<uint32_t>(scale_px(13, scale_120));
+    const gfx::Font *f = font_for_size(font_px);
+    int32_t pad_left = scale_px(12, scale_120);
+    int32_t pad_gap = scale_px(18, scale_120);
+    if (f && title && title[0] != '\0' && buttons_left > pad_gap + 2) {
+        canvas.set_clip(gfx::Rect{pad_left, 0, buttons_left - pad_gap, h - sep_h});
+        int32_t ty = (h - sep_h - f->line_height()) / 2;
         if (ty < 2) {
             ty = 2;
         }
-        font_.draw_text(canvas, 12, ty, title, text_col);
+        f->draw_text(canvas, pad_left, ty, title, text_col);
         canvas.reset_clip();
     }
 
@@ -261,25 +337,29 @@ SurfaceTexture DecorationRenderer::render_titlebar(Output &out, SurfaceTexture e
 
 void DecorationRenderer::draw_border(Output &out, int32_t content_x, int32_t content_y,
                                      int32_t content_w, int32_t content_h, bool active,
-                                     const gfx::Rect &clip_rect) {
-    gfx::Rect outer = ssd_outer_rect(content_x, content_y, content_w, content_h);
-    if (outer.empty() || clip_rect.empty()) {
+                                     const gfx::Rect &clip_rect, int32_t border_px,
+                                     int32_t titlebar_h) {
+    if (content_w <= 0 || content_h <= 0 || clip_rect.empty() || border_px <= 0) {
         return;
     }
+    gfx::Rect outer{
+        content_x - border_px,
+        content_y - titlebar_h - border_px,
+        content_w + border_px * 2,
+        content_h + titlebar_h + border_px * 2,
+    };
     gfx::Color col = active ? BORDER_ACTIVE : BORDER_INACTIVE;
 
-    gfx::Rect top = gfx::Rect{outer.x, outer.y, outer.w, SSD_BORDER_WIDTH}.intersect(clip_rect);
+    gfx::Rect top = gfx::Rect{outer.x, outer.y, outer.w, border_px}.intersect(clip_rect);
     gfx::Rect bottom =
-        gfx::Rect{outer.x, static_cast<int32_t>(outer.bottom()) - SSD_BORDER_WIDTH, outer.w,
-                  SSD_BORDER_WIDTH}
+        gfx::Rect{outer.x, static_cast<int32_t>(outer.bottom()) - border_px, outer.w, border_px}
             .intersect(clip_rect);
     gfx::Rect left =
-        gfx::Rect{outer.x, outer.y + SSD_BORDER_WIDTH, SSD_BORDER_WIDTH,
-                  outer.h - 2 * SSD_BORDER_WIDTH}
+        gfx::Rect{outer.x, outer.y + border_px, border_px, outer.h - 2 * border_px}
             .intersect(clip_rect);
     gfx::Rect right =
-        gfx::Rect{static_cast<int32_t>(outer.right()) - SSD_BORDER_WIDTH,
-                  outer.y + SSD_BORDER_WIDTH, SSD_BORDER_WIDTH, outer.h - 2 * SSD_BORDER_WIDTH}
+        gfx::Rect{static_cast<int32_t>(outer.right()) - border_px, outer.y + border_px, border_px,
+                  outer.h - 2 * border_px}
             .intersect(clip_rect);
 
     if (!top.empty()) out.fill_rect(top, col);
