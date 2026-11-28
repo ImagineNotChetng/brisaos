@@ -4,6 +4,7 @@
 #include "cursor.hpp"
 #include "input.h"
 #include "output.hpp"
+#include "region.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -29,6 +30,11 @@ struct CompositorStats {
     size_t active_regions;
     uint64_t committed_buffers;
     uint64_t flip_count;
+    uint64_t total_frames_rendered;
+    uint64_t total_damaged_pixels;
+    uint64_t last_frame_damaged_pixels;
+    uint64_t last_frame_backdrop_pixels;
+    uint64_t last_frame_drawn_surfaces;
 };
 
 /* Ensures $XDG_RUNTIME_DIR exists (defaulting to /run/user/0 with mode 0700). */
@@ -59,6 +65,13 @@ class Compositor {
 
     /* Updates bounds and broadcasts wl_output mode changes after a resize/hotplug. */
     void notify_output_changed();
+
+    /* Stacking order and placement helpers (bottom-to-top z-index: 0 = bottom). */
+    size_t mapped_surface_count() const { return mapped_surfaces_; }
+    uint32_t mapped_surface_id_at(size_t z_index) const;
+    bool raise_surface_by_id(uint32_t surface_id);
+    bool lower_surface_by_id(uint32_t surface_id);
+    bool move_surface_by_id(uint32_t surface_id, int32_t x, int32_t y);
 
     const char *socket_name() const { return socket_name_; }
     const char *runtime_dir() const { return runtime_dir_; }
@@ -146,6 +159,7 @@ class Compositor {
         Compositor *comp;
         struct wl_resource *resource;
         struct wl_list link;
+        uint32_t id;
 
         bool pending_buffer_attached;
         struct wl_resource *pending_buffer;
@@ -156,6 +170,9 @@ class Compositor {
         DamageBox pending_buffer_damage;
         int32_t pending_scale;
         int32_t pending_transform;
+        Region pending_opaque_region;
+        bool pending_has_input_region;
+        Region pending_input_region;
         struct wl_list pending_frame_callbacks;
 
         SurfaceTexture texture;
@@ -168,12 +185,28 @@ class Compositor {
         int32_t y;
         bool placed;
         bool mapped;
+        Region opaque_region;
+        bool has_input_region;
+        Region input_region;
+        Region render_clip;
         struct wl_list committed_frame_callbacks;
     };
 
     struct RegionRecord {
         Compositor *comp;
+        Region region;
     };
+
+    gfx::Rect output_rect() const;
+    gfx::Rect surface_rect(const SurfaceRecord *surf) const;
+    gfx::Rect cursor_screen_rect() const;
+    void add_damage_rect(const gfx::Rect &r);
+    void damage_all();
+
+    SurfaceRecord *find_surface_by_id(uint32_t id) const;
+    void raise_surface(SurfaceRecord *surf);
+    void lower_surface(SurfaceRecord *surf);
+    void move_surface(SurfaceRecord *surf, int32_t x, int32_t y);
 
     bool render_frame();
     void finish_frame();
@@ -185,7 +218,7 @@ class Compositor {
     void detach_pending_buffer(SurfaceRecord *surf);
     void unmap_surface(SurfaceRecord *surf);
     bool import_surface_buffer(SurfaceRecord *surf, struct wl_resource *buf_res, int32_t dx,
-                               int32_t dy);
+                               int32_t dy, bool opaque_changed);
 
     static int on_drm_readable(int fd, uint32_t mask, void *data);
     static int on_drm_hotplug(int fd, uint32_t mask, void *data);
@@ -203,6 +236,12 @@ class Compositor {
     static void on_surface_resource_destroy(struct wl_resource *resource);
     static void on_region_resource_destroy(struct wl_resource *resource);
     static void on_frame_callback_destroy(struct wl_resource *resource);
+
+    static void region_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void region_add(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                           int32_t y, int32_t width, int32_t height);
+    static void region_subtract(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                int32_t y, int32_t width, int32_t height);
 
     static void surface_destroy(struct wl_client *client, struct wl_resource *resource);
     static void surface_attach(struct wl_client *client, struct wl_resource *resource,
@@ -255,6 +294,12 @@ class Compositor {
     char runtime_dir_[256];
     char socket_name_[64];
 
+    Region pending_damage_;
+    Region prev_damage_;
+    uint8_t full_repaint_remaining_;
+    gfx::Rect last_sw_cursor_rect_;
+    bool cursor_dirty_;
+
     bool initialized_;
     bool running_;
     bool dirty_;
@@ -268,6 +313,12 @@ class Compositor {
     size_t mapped_surfaces_;
     size_t active_regions_;
     uint64_t committed_buffers_;
+    uint64_t total_frames_rendered_;
+    uint64_t total_damaged_pixels_;
+    uint64_t last_frame_damaged_pixels_;
+    uint64_t last_frame_backdrop_pixels_;
+    uint64_t last_frame_drawn_surfaces_;
+    uint32_t next_surface_id_;
     int32_t next_surface_slot_;
 };
 

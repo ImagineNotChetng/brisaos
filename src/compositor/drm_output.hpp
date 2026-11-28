@@ -35,7 +35,7 @@ class DrmOutput {
     static void s_destroy_texture(void *ctx, SurfaceTexture tex);
     static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                                const gfx::Rect *clip);
-    static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor);
+    static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);
     static bool s_handle_page_flip(void *ctx);

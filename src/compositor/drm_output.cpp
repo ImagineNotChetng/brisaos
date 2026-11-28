@@ -147,7 +147,7 @@ void DrmOutput::s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int
                       static_cast<const SoftTexture *>(tex), dst_x, dst_y, clip);
 }
 
-void DrmOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor) {
+void DrmOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip) {
     auto *self = static_cast<DrmOutput *>(ctx);
     if (!self->in_frame_) {
         return;
@@ -155,6 +155,9 @@ void DrmOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor) {
     struct drm_fb *back = drm_swapchain_back(&self->sc_);
     gfx::Canvas canvas(reinterpret_cast<uint32_t *>(back->map), static_cast<int32_t>(back->width),
                        static_cast<int32_t>(back->height), back->pitch);
+    if (clip) {
+        canvas.set_clip(*clip);
+    }
     cursor.draw_software(canvas);
 }
 

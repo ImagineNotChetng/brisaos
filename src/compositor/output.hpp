@@ -45,7 +45,7 @@ struct OutputBackend {
     void (*destroy_texture)(void *ctx, SurfaceTexture tex);
     void (*blit_texture)(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                          const gfx::Rect *clip);
-    void (*draw_cursor)(void *ctx, const gfx::Cursor &cursor);
+    void (*draw_cursor)(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     bool (*present)(void *ctx, const gfx::Rect *damage, size_t damage_count,
                     bool *out_flip_pending);
     bool (*handle_page_flip)(void *ctx);
@@ -101,9 +101,9 @@ class Output {
         }
     }
 
-    void draw_cursor(const gfx::Cursor &cursor) {
+    void draw_cursor(const gfx::Cursor &cursor, const gfx::Rect *clip = nullptr) {
         if (valid() && ops_->draw_cursor) {
-            ops_->draw_cursor(ctx_, cursor);
+            ops_->draw_cursor(ctx_, cursor, clip);
         }
     }
 
@@ -189,6 +189,10 @@ class HeadlessOutput {
     int32_t width() const { return width_; }
     int32_t height() const { return height_; }
     uint64_t flip_count() const { return flip_count_; }
+    uint64_t last_filled_pixels() const { return last_filled_pixels_; }
+    uint64_t last_blitted_pixels() const { return last_blitted_pixels_; }
+    uint64_t last_damage_area() const { return last_damage_area_; }
+    size_t last_damage_count() const { return last_damage_count_; }
 
   private:
     static bool s_begin_frame(void *ctx);
@@ -200,7 +204,7 @@ class HeadlessOutput {
     static void s_destroy_texture(void *ctx, SurfaceTexture tex);
     static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
                                const gfx::Rect *clip);
-    static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor);
+    static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor, const gfx::Rect *clip);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);
     static bool s_handle_page_flip(void *ctx);
@@ -217,6 +221,12 @@ class HeadlessOutput {
     int32_t height_;
     uint32_t refresh_hz_;
     uint64_t flip_count_;
+    uint64_t frame_filled_pixels_;
+    uint64_t frame_blitted_pixels_;
+    uint64_t last_filled_pixels_;
+    uint64_t last_blitted_pixels_;
+    uint64_t last_damage_area_;
+    size_t last_damage_count_;
     bool in_frame_;
     char name_[32];
 };

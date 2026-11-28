@@ -71,47 +71,9 @@ gfx::Rect rect_union(const gfx::Rect &a, const gfx::Rect &b) {
     };
 }
 
-void region_destroy(struct wl_client *client, struct wl_resource *resource) {
-    (void)client;
-    wl_resource_destroy(resource);
-}
-
-void region_add(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y,
-                int32_t width, int32_t height) {
-    (void)client;
-    (void)resource;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-}
-
-void region_subtract(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y,
-                     int32_t width, int32_t height) {
-    (void)client;
-    (void)resource;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-}
-
 void output_release(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
     wl_resource_destroy(resource);
-}
-
-const struct wl_region_interface *get_region_impl() {
-    static struct wl_region_interface impl;
-    static bool ready = false;
-    if (!ready) {
-        memset(&impl, 0, sizeof(impl));
-        impl.destroy = region_destroy;
-        impl.add = region_add;
-        impl.subtract = region_subtract;
-        ready = true;
-    }
-    return &impl;
 }
 
 const struct wl_output_interface *get_output_impl() {
@@ -178,6 +140,9 @@ Compositor::Compositor()
       sigint_source_(nullptr),
       sigterm_source_(nullptr),
       timer_source_(nullptr),
+      full_repaint_remaining_(0),
+      last_sw_cursor_rect_{0, 0, 0, 0},
+      cursor_dirty_(false),
       initialized_(false),
       running_(false),
       dirty_(false),
@@ -190,6 +155,12 @@ Compositor::Compositor()
       mapped_surfaces_(0),
       active_regions_(0),
       committed_buffers_(0),
+      total_frames_rendered_(0),
+      total_damaged_pixels_(0),
+      last_frame_damaged_pixels_(0),
+      last_frame_backdrop_pixels_(0),
+      last_frame_drawn_surfaces_(0),
+      next_surface_id_(1),
       next_surface_slot_(0) {
     memset(&input_, 0, sizeof(input_));
     input_.hotplug_fd = -1;
@@ -342,9 +313,145 @@ bool Compositor::init(Output output, const CompositorConfig &cfg) {
 
     initialized_ = true;
     running_ = true;
-    dirty_ = true;
     flip_pending_ = false;
     exit_rc_ = 0;
+    last_sw_cursor_rect_ = cursor_screen_rect();
+    cursor_dirty_ = false;
+    damage_all();
+    return true;
+}
+
+gfx::Rect Compositor::output_rect() const {
+    if (!output_.valid()) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    OutputInfo info = output_.info();
+    return gfx::Rect{0, 0, info.width, info.height};
+}
+
+gfx::Rect Compositor::surface_rect(const SurfaceRecord *surf) const {
+    if (!surf || !surf->mapped || surf->width <= 0 || surf->height <= 0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{surf->x, surf->y, surf->width, surf->height};
+}
+
+gfx::Rect Compositor::cursor_screen_rect() const {
+    if (!cursor_.visible() || cursor_.using_hardware() || !cursor_.sprite().valid()) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    const gfx::CursorSprite &sp = cursor_.sprite();
+    return gfx::Rect{cursor_.x() - sp.hot_x, cursor_.y() - sp.hot_y, sp.width, sp.height};
+}
+
+void Compositor::add_damage_rect(const gfx::Rect &r) {
+    gfx::Rect clipped = r.intersect(output_rect());
+    if (clipped.empty()) {
+        return;
+    }
+    pending_damage_.add(clipped);
+    dirty_ = true;
+}
+
+void Compositor::damage_all() {
+    gfx::Rect full = output_rect();
+    full_repaint_remaining_ = 2;
+    prev_damage_.clear();
+    pending_damage_.clear();
+    if (!full.empty()) {
+        pending_damage_.add(full);
+        dirty_ = true;
+    }
+}
+
+Compositor::SurfaceRecord *Compositor::find_surface_by_id(uint32_t id) const {
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if (surf->id == id) {
+            return surf;
+        }
+    }
+    return nullptr;
+}
+
+uint32_t Compositor::mapped_surface_id_at(size_t z_index) const {
+    size_t idx = 0;
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if (!surf->mapped) {
+            continue;
+        }
+        if (idx == z_index) {
+            return surf->id;
+        }
+        idx++;
+    }
+    return 0;
+}
+
+void Compositor::raise_surface(SurfaceRecord *surf) {
+    if (!surf || surfaces_.prev == &surf->link) {
+        return;
+    }
+    wl_list_remove(&surf->link);
+    wl_list_insert(surfaces_.prev, &surf->link);
+    if (surf->mapped) {
+        add_damage_rect(surface_rect(surf));
+    }
+}
+
+void Compositor::lower_surface(SurfaceRecord *surf) {
+    if (!surf || surfaces_.next == &surf->link) {
+        return;
+    }
+    wl_list_remove(&surf->link);
+    wl_list_insert(&surfaces_, &surf->link);
+    if (surf->mapped) {
+        add_damage_rect(surface_rect(surf));
+    }
+}
+
+void Compositor::move_surface(SurfaceRecord *surf, int32_t x, int32_t y) {
+    if (!surf) {
+        return;
+    }
+    if (surf->placed && surf->x == x && surf->y == y) {
+        return;
+    }
+    gfx::Rect old_rect = surface_rect(surf);
+    surf->x = x;
+    surf->y = y;
+    surf->placed = true;
+    if (surf->mapped) {
+        add_damage_rect(old_rect);
+        add_damage_rect(surface_rect(surf));
+    }
+}
+
+bool Compositor::raise_surface_by_id(uint32_t surface_id) {
+    SurfaceRecord *surf = find_surface_by_id(surface_id);
+    if (!surf) {
+        return false;
+    }
+    raise_surface(surf);
+    return true;
+}
+
+bool Compositor::lower_surface_by_id(uint32_t surface_id) {
+    SurfaceRecord *surf = find_surface_by_id(surface_id);
+    if (!surf) {
+        return false;
+    }
+    lower_surface(surf);
+    return true;
+}
+
+bool Compositor::move_surface_by_id(uint32_t surface_id, int32_t x, int32_t y) {
+    SurfaceRecord *surf = find_surface_by_id(surface_id);
+    if (!surf) {
+        return false;
+    }
+    move_surface(surf, x, y);
     return true;
 }
 
@@ -450,10 +557,21 @@ void Compositor::destroy() {
     initialized_ = false;
     dirty_ = false;
     flip_pending_ = false;
+    pending_damage_.clear();
+    prev_damage_.clear();
+    full_repaint_remaining_ = 0;
+    last_sw_cursor_rect_ = gfx::Rect{0, 0, 0, 0};
+    cursor_dirty_ = false;
     active_clients_ = 0;
     active_surfaces_ = 0;
     mapped_surfaces_ = 0;
     active_regions_ = 0;
+    total_frames_rendered_ = 0;
+    total_damaged_pixels_ = 0;
+    last_frame_damaged_pixels_ = 0;
+    last_frame_backdrop_pixels_ = 0;
+    last_frame_drawn_surfaces_ = 0;
+    next_surface_id_ = 1;
     next_surface_slot_ = 0;
     wl_list_init(&surfaces_);
     wl_list_init(&inflight_frame_callbacks_);
@@ -477,9 +595,10 @@ void Compositor::finish_frame() {
 
     if (verbose_) {
         OutputInfo after = output_.info();
-        printf("[FRAME] flips=%llu pos=%d,%d clients=%zu surfaces=%zu\n",
+        printf("[FRAME] flips=%llu pos=%d,%d clients=%zu surfaces=%zu dmg=%llu\n",
                static_cast<unsigned long long>(after.flip_count), cursor_.x(), cursor_.y(),
-               active_clients_, mapped_surfaces_);
+               active_clients_, mapped_surfaces_,
+               static_cast<unsigned long long>(last_frame_damaged_pixels_));
         fflush(stdout);
     }
 }
@@ -488,23 +607,106 @@ bool Compositor::render_frame() {
     if (!initialized_ || flip_pending_) {
         return false;
     }
+
+    gfx::Rect full_rect = output_rect();
+    if (full_rect.empty()) {
+        return false;
+    }
+
+    /* Fold coalesced software cursor movement into scene damage once per frame. */
+    if (cursor_dirty_) {
+        gfx::Rect cur = cursor_screen_rect();
+        if (!last_sw_cursor_rect_.empty()) {
+            pending_damage_.add(last_sw_cursor_rect_.intersect(full_rect));
+        }
+        if (!cur.empty()) {
+            pending_damage_.add(cur.intersect(full_rect));
+        }
+        last_sw_cursor_rect_ = cur;
+        cursor_dirty_ = false;
+    }
+
+    Region scene_damage = pending_damage_;
+    scene_damage.intersect_rect(full_rect);
+
+    /* Double-buffered swapchain (buffer age = 2): back buffer needs prev_damage U scene_damage. */
+    Region repaint;
+    if (full_repaint_remaining_ > 0) {
+        repaint.add(full_rect);
+    } else {
+        repaint = scene_damage;
+        repaint.union_with(prev_damage_);
+        repaint.intersect_rect(full_rect);
+    }
+
     if (!output_.begin_frame()) {
         return false;
     }
 
-    OutputInfo info = output_.info();
-    output_.clear(BACKDROP_COLOR);
+    uint64_t backdrop_px = 0;
+    uint64_t drawn_surfaces = 0;
 
-    SurfaceRecord *surf = nullptr;
-    wl_list_for_each(surf, &surfaces_, link) {
-        if (surf->mapped && surf->texture) {
-            output_.blit_texture(surf->texture, surf->x, surf->y, nullptr);
+    if (!repaint.empty()) {
+        /* Top-to-bottom visibility pass: compute per-surface clipped damage and cull occluded areas. */
+        Region visible = repaint;
+        SurfaceRecord *surf = nullptr;
+        wl_list_for_each_reverse(surf, &surfaces_, link) {
+            surf->render_clip.clear();
+            if (!surf->mapped || !surf->texture || visible.empty()) {
+                continue;
+            }
+            gfx::Rect srect = surface_rect(surf);
+            if (srect.empty()) {
+                continue;
+            }
+            surf->render_clip = visible;
+            surf->render_clip.intersect_rect(srect);
+            if (surf->render_clip.empty()) {
+                continue;
+            }
+            if (surf->format == BufferFormat::Xrgb8888) {
+                visible.subtract(srect, true);
+            } else if (!surf->opaque_region.empty()) {
+                Region op = surf->opaque_region;
+                op.intersect_rect(gfx::Rect{0, 0, srect.w, srect.h});
+                op.translate(srect.x, srect.y);
+                visible.subtract_region(op, true);
+            }
+        }
+
+        /* Paint only visible (unoccluded) damaged backdrop regions. */
+        backdrop_px = visible.area();
+        for (size_t i = 0; i < visible.count(); i++) {
+            output_.fill_rect(visible.rects()[i], BACKDROP_COLOR);
+        }
+
+        /* Composite visible surface slices bottom-to-top with alpha blending. */
+        wl_list_for_each(surf, &surfaces_, link) {
+            if (!surf->mapped || !surf->texture || surf->render_clip.empty()) {
+                continue;
+            }
+            drawn_surfaces++;
+            for (size_t i = 0; i < surf->render_clip.count(); i++) {
+                output_.blit_texture(surf->texture, surf->x, surf->y, &surf->render_clip.rects()[i]);
+            }
+        }
+
+        /* Draw software cursor clipped strictly to repainted rects to avoid shadow double-blending. */
+        if (!cursor_.using_hardware()) {
+            gfx::Rect crect = cursor_screen_rect();
+            if (!crect.empty()) {
+                for (size_t i = 0; i < repaint.count(); i++) {
+                    gfx::Rect cclip = repaint.rects()[i].intersect(crect);
+                    if (!cclip.empty()) {
+                        output_.draw_cursor(cursor_, &cclip);
+                    }
+                }
+            }
         }
     }
 
-    output_.draw_cursor(cursor_);
-
     /* Snapshot callbacks committed before this frame so they fire when this flip completes. */
+    SurfaceRecord *surf = nullptr;
     wl_list_for_each(surf, &surfaces_, link) {
         if (!wl_list_empty(&surf->committed_frame_callbacks)) {
             wl_list_insert_list(inflight_frame_callbacks_.prev, &surf->committed_frame_callbacks);
@@ -512,12 +714,25 @@ bool Compositor::render_frame() {
         }
     }
 
-    gfx::Rect full_damage{0, 0, info.width, info.height};
     bool pending = false;
-    if (!output_.present(&full_damage, 1, &pending)) {
+    if (!output_.present(repaint.rects(), repaint.count(), &pending)) {
         printf("[ERR] compositor: output present failed: %s\n", strerror(errno));
         return false;
     }
+
+    if (full_repaint_remaining_ > 0) {
+        full_repaint_remaining_--;
+    }
+    prev_damage_ = scene_damage;
+    pending_damage_.clear();
+
+    uint64_t dmg_px = repaint.area();
+    total_frames_rendered_++;
+    last_frame_damaged_pixels_ = dmg_px;
+    total_damaged_pixels_ += dmg_px;
+    last_frame_backdrop_pixels_ = backdrop_px;
+    last_frame_drawn_surfaces_ = drawn_surfaces;
+
     dirty_ = false;
     flip_pending_ = pending;
 
@@ -575,6 +790,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         int32_t oy = cursor_.y();
         cursor_.move_by(ev.dx, ev.dy);
         if ((cursor_.x() != ox || cursor_.y() != oy) && !cursor_.using_hardware()) {
+            cursor_dirty_ = true;
             dirty_ = true;
         }
         break;
@@ -584,6 +800,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         int32_t oy = cursor_.y();
         cursor_.move_to(ev.x, ev.y);
         if ((cursor_.x() != ox || cursor_.y() != oy) && !cursor_.using_hardware()) {
+            cursor_dirty_ = true;
             dirty_ = true;
         }
         break;
@@ -640,7 +857,9 @@ void Compositor::notify_output_changed() {
     gfx_input_set_screen_size(&input_, info.width, info.height);
     cursor_.set_bounds(info.width, info.height);
     flip_pending_ = false;
-    dirty_ = true;
+    last_sw_cursor_rect_ = cursor_screen_rect();
+    cursor_dirty_ = false;
+    damage_all();
 
     OutputClientNode *node = nullptr;
     wl_list_for_each(node, &output_clients_, link) {
@@ -657,6 +876,11 @@ CompositorStats Compositor::stats() const {
     s.active_regions = active_regions_;
     s.committed_buffers = committed_buffers_;
     s.flip_count = output_.valid() ? output_.info().flip_count : 0;
+    s.total_frames_rendered = total_frames_rendered_;
+    s.total_damaged_pixels = total_damaged_pixels_;
+    s.last_frame_damaged_pixels = last_frame_damaged_pixels_;
+    s.last_frame_backdrop_pixels = last_frame_backdrop_pixels_;
+    s.last_frame_drawn_surfaces = last_frame_drawn_surfaces_;
     return s;
 }
 
@@ -774,6 +998,7 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
     if (!surf) {
         return;
     }
+    gfx::Rect old_rect = surface_rect(surf);
     if (surf->texture) {
         output_.destroy_texture(surf->texture);
         surf->texture = nullptr;
@@ -785,12 +1010,12 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         if (mapped_surfaces_ > 0) {
             mapped_surfaces_--;
         }
-        dirty_ = true;
+        add_damage_rect(old_rect);
     }
 }
 
 bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *buf_res, int32_t dx,
-                                       int32_t dy) {
+                                       int32_t dy, bool opaque_changed) {
     struct wl_client *client = wl_resource_get_client(surf->resource);
     struct wl_shm_buffer *shm = wl_shm_buffer_get(buf_res);
     if (!shm) {
@@ -831,6 +1056,9 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
                                "buffer size %dx%d not divisible by scale %d", w, h, surf->scale);
         return false;
     }
+
+    bool was_mapped = surf->mapped;
+    gfx::Rect old_rect = surface_rect(surf);
 
     bool same_layout =
         (surf->texture != nullptr && surf->width == w && surf->height == h && surf->format == fmt);
@@ -891,8 +1119,19 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         mapped_surfaces_++;
     }
     committed_buffers_++;
-    if (!skip_upload || dx != 0 || dy != 0) {
-        dirty_ = true;
+
+    gfx::Rect new_rect = surface_rect(surf);
+    bool moved_or_resized = (!was_mapped || old_rect.x != new_rect.x || old_rect.y != new_rect.y ||
+                             old_rect.w != new_rect.w || old_rect.h != new_rect.h);
+    if (moved_or_resized || !same_layout || !has_explicit_damage || opaque_changed) {
+        if (was_mapped) {
+            add_damage_rect(old_rect);
+        }
+        add_damage_rect(new_rect);
+    } else if (!skip_upload) {
+        add_damage_rect(
+            gfx::Rect{surf->x + damage_rect.x, surf->y + damage_rect.y, damage_rect.w,
+                      damage_rect.h});
     }
 
     if (verbose_) {
@@ -918,6 +1157,33 @@ void Compositor::on_frame_callback_destroy(struct wl_resource *resource) {
         wl_list_remove(&node->link);
         free(node);
     }
+}
+
+void Compositor::region_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::region_add(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                            int32_t y, int32_t width, int32_t height) {
+    (void)client;
+    auto *rec = static_cast<RegionRecord *>(wl_resource_get_user_data(resource));
+    if (!rec || width <= 0 || height <= 0) {
+        return;
+    }
+    rec->region.add_box(x, y, static_cast<int64_t>(x) + width, static_cast<int64_t>(y) + height);
+}
+
+void Compositor::region_subtract(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                 int32_t y, int32_t width, int32_t height) {
+    (void)client;
+    auto *rec = static_cast<RegionRecord *>(wl_resource_get_user_data(resource));
+    if (!rec || width <= 0 || height <= 0) {
+        return;
+    }
+    gfx::Rect sub =
+        Region::clamp_safe(x, y, static_cast<int64_t>(x) + width, static_cast<int64_t>(y) + height);
+    rec->region.subtract(sub, false);
 }
 
 void Compositor::surface_destroy(struct wl_client *client, struct wl_resource *resource) {
@@ -978,15 +1244,37 @@ void Compositor::surface_frame(struct wl_client *client, struct wl_resource *res
 void Compositor::surface_set_opaque_region(struct wl_client *client, struct wl_resource *resource,
                                            struct wl_resource *region) {
     (void)client;
-    (void)resource;
-    (void)region;
+    auto *surf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(resource));
+    if (!surf) {
+        return;
+    }
+    if (!region) {
+        surf->pending_opaque_region.clear();
+        return;
+    }
+    auto *rec = static_cast<RegionRecord *>(wl_resource_get_user_data(region));
+    if (rec) {
+        surf->pending_opaque_region = rec->region;
+    }
 }
 
 void Compositor::surface_set_input_region(struct wl_client *client, struct wl_resource *resource,
                                           struct wl_resource *region) {
     (void)client;
-    (void)resource;
-    (void)region;
+    auto *surf = static_cast<SurfaceRecord *>(wl_resource_get_user_data(resource));
+    if (!surf) {
+        return;
+    }
+    if (!region) {
+        surf->pending_has_input_region = false;
+        surf->pending_input_region.clear();
+        return;
+    }
+    auto *rec = static_cast<RegionRecord *>(wl_resource_get_user_data(region));
+    if (rec) {
+        surf->pending_has_input_region = true;
+        surf->pending_input_region = rec->region;
+    }
 }
 
 void Compositor::surface_commit(struct wl_client *client, struct wl_resource *resource) {
@@ -998,6 +1286,11 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
     Compositor *self = surf->comp;
     surf->scale = surf->pending_scale;
     surf->transform = surf->pending_transform;
+
+    bool opaque_changed = !surf->opaque_region.equals(surf->pending_opaque_region);
+    surf->opaque_region = surf->pending_opaque_region;
+    surf->has_input_region = surf->pending_has_input_region;
+    surf->input_region = surf->pending_input_region;
 
     if (!wl_list_empty(&surf->pending_frame_callbacks)) {
         wl_list_insert_list(surf->committed_frame_callbacks.prev, &surf->pending_frame_callbacks);
@@ -1016,11 +1309,32 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
         if (!buf_res) {
             self->unmap_surface(surf);
         } else {
-            self->import_surface_buffer(surf, buf_res, dx, dy);
+            self->import_surface_buffer(surf, buf_res, dx, dy, opaque_changed);
         }
-    } else if (surf->mapped &&
-               (surf->pending_surface_damage.active || surf->pending_buffer_damage.active)) {
-        self->dirty_ = true;
+    } else if (surf->mapped) {
+        if (opaque_changed) {
+            self->add_damage_rect(self->surface_rect(surf));
+        } else if (surf->pending_surface_damage.active || surf->pending_buffer_damage.active) {
+            gfx::Rect s_dmg{0, 0, 0, 0};
+            if (surf->pending_surface_damage.active) {
+                int64_t sc = static_cast<int64_t>(surf->scale);
+                s_dmg = clamp_box(surf->pending_surface_damage.x0 * sc,
+                                  surf->pending_surface_damage.y0 * sc,
+                                  surf->pending_surface_damage.x1 * sc,
+                                  surf->pending_surface_damage.y1 * sc, surf->width, surf->height);
+            }
+            gfx::Rect b_dmg{0, 0, 0, 0};
+            if (surf->pending_buffer_damage.active) {
+                b_dmg = clamp_box(surf->pending_buffer_damage.x0, surf->pending_buffer_damage.y0,
+                                  surf->pending_buffer_damage.x1, surf->pending_buffer_damage.y1,
+                                  surf->width, surf->height);
+            }
+            gfx::Rect combined = rect_union(s_dmg, b_dmg);
+            if (!combined.empty()) {
+                self->add_damage_rect(
+                    gfx::Rect{surf->x + combined.x, surf->y + combined.y, combined.w, combined.h});
+            }
+        }
     }
 
     surf->pending_surface_damage.reset();
@@ -1125,6 +1439,7 @@ void Compositor::compositor_create_surface(struct wl_client *client, struct wl_r
     }
     surf->comp = self;
     surf->resource = surf_res;
+    surf->id = self->next_surface_id_++;
     surf->pending_scale = 1;
     surf->pending_transform = WL_OUTPUT_TRANSFORM_NORMAL;
     surf->scale = 1;
@@ -1173,8 +1488,17 @@ void Compositor::compositor_create_region(struct wl_client *client, struct wl_re
     }
     rec->comp = self;
     self->active_regions_++;
-    wl_resource_set_implementation(reg, get_region_impl(), rec,
-                                   &Compositor::on_region_resource_destroy);
+
+    static struct wl_region_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::region_destroy;
+        impl.add = &Compositor::region_add;
+        impl.subtract = &Compositor::region_subtract;
+        ready = true;
+    }
+    wl_resource_set_implementation(reg, &impl, rec, &Compositor::on_region_resource_destroy);
 }
 
 void Compositor::bind_compositor(struct wl_client *client, void *data, uint32_t version,

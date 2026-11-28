@@ -4,6 +4,7 @@
 
 #include "compositor.hpp"
 #include "output.hpp"
+#include "region.hpp"
 
 #include <assert.h>
 #include <errno.h>
@@ -1008,12 +1009,400 @@ void test_custom_socket_name() {
     rmdir(tmp_dir);
 }
 
+void test_region_algebra() {
+    comp::Region r;
+    assert(r.empty() && r.area() == 0);
+
+    /* Overlapping adds stay pairwise disjoint with exact union area. */
+    r.add(gfx::Rect{10, 10, 40, 40});
+    r.add(gfx::Rect{30, 30, 40, 40});
+    assert(r.area() == 40u * 40u + 40u * 40u - 20u * 20u);
+    for (size_t i = 0; i < r.count(); i++) {
+        for (size_t j = i + 1; j < r.count(); j++) {
+            assert(r.rects()[i].intersect(r.rects()[j]).empty());
+        }
+    }
+    assert(r.contains(15, 15));
+    assert(r.contains(40, 40));
+    assert(r.contains(65, 65));
+    assert(!r.contains(15, 65));
+
+    /* Subtracting a center hole splits into 4 disjoint strips with exact area. */
+    comp::Region box(gfx::Rect{0, 0, 100, 100});
+    box.subtract(gfx::Rect{20, 30, 40, 30}, false);
+    assert(box.count() == 4);
+    assert(box.area() == 100u * 100u - 40u * 30u);
+    assert(!box.contains(35, 45));
+    assert(box.contains(10, 45));
+    assert(box.contains(70, 45));
+    assert(box.contains(35, 10));
+    assert(box.contains(35, 70));
+
+    /* Edge coalescing merges adjacent matching strips. */
+    comp::Region adj(gfx::Rect{0, 0, 50, 20});
+    adj.add(gfx::Rect{50, 0, 30, 20});
+    assert(adj.count() == 1);
+    assert(adj.extents().x == 0 && adj.extents().w == 80 && adj.extents().h == 20);
+
+    /* INT32_MAX coordinates clamp safely without integer overflow. */
+    comp::Region huge;
+    huge.add_box(-50, -50, static_cast<int64_t>(INT_MAX), static_cast<int64_t>(INT_MAX));
+    huge.intersect_rect(gfx::Rect{0, 0, 640, 480});
+    assert(huge.area() == 640u * 480u);
+
+    /* Overflow fallback: conservative keeps coverage, non-conservative never invents coverage. */
+    comp::Region many;
+    for (int i = 0; i < 80; i++) {
+        many.add(gfx::Rect{i * 4, (i % 5) * 4, 2, 2});
+    }
+    assert(many.count() <= comp::Region::MAX_RECTS);
+    assert(many.contains(0, 0));
+    assert(many.contains(79 * 4, (79 % 5) * 4));
+}
+
+void test_composition_stacking_alpha_damage_and_idle() {
+    char tmp_dir[] = "/tmp/winlinux-comp-dmg-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "DMG-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+
+    /* Initial frame paints full screen once; subsequent idle steps render 0 frames. */
+    assert(compositor.step(0) == 0);
+    assert(headless.flip_count() == 1);
+    assert(compositor.stats().last_frame_damaged_pixels == 640u * 480u);
+    for (int i = 0; i < 5; i++) {
+        assert(compositor.step(2) == 0);
+    }
+    assert(headless.flip_count() == 1);
+
+    /* Move cursor away from window area (to 560, 400) so cursor and window damage stay separate. */
+    struct gfx_input_event mv{};
+    mv.type = GFX_INPUT_POINTER_ABS;
+    mv.x = 560;
+    mv.y = 400;
+    compositor.feed_input_event(mv);
+    assert(compositor.step(0) == 0);
+    assert(headless.flip_count() == 2); /* Both double-buffered swapchain buffers initialized. */
+    uint32_t cursor_shadow_ref = pixel_at(headless, 560, 415);
+    uint32_t cursor_body_ref = pixel_at(headless, 563, 407);
+    assert(cursor_body_ref == gfx::Color::rgb(255, 255, 255).to_argb());
+
+    int c2p[2] = {-1, -1};
+    int p2c[2] = {-1, -1};
+    assert(pipe(c2p) == 0 && pipe(p2c) == 0);
+
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(90);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!probe.compositor || !probe.shm) {
+            _exit(91);
+        }
+
+        /* surfA: 200x160 opaque XRGB8888 (0x204080) placed at default slot 0 -> (64, 64). */
+        const int32_t wa = 200, ha = 160;
+        const size_t bytes_a = static_cast<size_t>(wa) * static_cast<size_t>(ha) * 4u;
+        int fda = create_shm_fd(bytes_a);
+        auto *mapa = static_cast<uint32_t *>(
+            mmap(nullptr, bytes_a, PROT_READ | PROT_WRITE, MAP_SHARED, fda, 0));
+        fill_u32(mapa, static_cast<size_t>(wa) * static_cast<size_t>(ha), 0x00204080u);
+        struct wl_shm_pool *poola = wl_shm_create_pool(probe.shm, fda, static_cast<int32_t>(bytes_a));
+        struct wl_buffer *bufa =
+            wl_shm_pool_create_buffer(poola, 0, wa, ha, wa * 4, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surfa = wl_compositor_create_surface(probe.compositor);
+        wl_surface_attach(surfa, bufa, 0, 0);
+        wl_surface_damage_buffer(surfa, 0, 0, wa, ha);
+        wl_surface_commit(surfa);
+
+        /* surfB: 200x160 ARGB8888 at slot 1 -> (112, 100); left half opaque blue (with
+         * set_opaque_region), right half 50% premultiplied red.
+         */
+        const int32_t wb = 200, hb = 160;
+        const size_t bytes_b = static_cast<size_t>(wb) * static_cast<size_t>(hb) * 4u;
+        int fdb = create_shm_fd(bytes_b);
+        auto *mapb = static_cast<uint32_t *>(
+            mmap(nullptr, bytes_b, PROT_READ | PROT_WRITE, MAP_SHARED, fdb, 0));
+        for (int32_t y = 0; y < hb; y++) {
+            for (int32_t x = 0; x < wb; x++) {
+                mapb[static_cast<size_t>(y) * static_cast<size_t>(wb) + static_cast<size_t>(x)] =
+                    (x < 100) ? 0xff1050c0u : 0x80800000u;
+            }
+        }
+        struct wl_shm_pool *poolb = wl_shm_create_pool(probe.shm, fdb, static_cast<int32_t>(bytes_b));
+        struct wl_buffer *bufb =
+            wl_shm_pool_create_buffer(poolb, 0, wb, hb, wb * 4, WL_SHM_FORMAT_ARGB8888);
+        struct wl_surface *surfb = wl_compositor_create_surface(probe.compositor);
+        struct wl_region *opb = wl_compositor_create_region(probe.compositor);
+        wl_region_add(opb, 0, 0, 100, hb);
+        wl_surface_set_opaque_region(surfb, opb);
+        wl_region_destroy(opb); /* Must persist in surface state after wl_region destruction. */
+        wl_surface_attach(surfb, bufb, 0, 0);
+        wl_surface_damage_buffer(surfb, 0, 0, wb, hb);
+        wl_surface_commit(surfb);
+
+        /* surfC: 120x100 opaque XRGB8888 (0x30a040) at slot 2 -> (160, 136). */
+        const int32_t wc = 120, hc = 100;
+        const size_t bytes_c = static_cast<size_t>(wc) * static_cast<size_t>(hc) * 4u;
+        int fdc = create_shm_fd(bytes_c);
+        auto *mapc = static_cast<uint32_t *>(
+            mmap(nullptr, bytes_c, PROT_READ | PROT_WRITE, MAP_SHARED, fdc, 0));
+        fill_u32(mapc, static_cast<size_t>(wc) * static_cast<size_t>(hc), 0x0030a040u);
+        struct wl_shm_pool *poolc = wl_shm_create_pool(probe.shm, fdc, static_cast<int32_t>(bytes_c));
+        struct wl_buffer *bufc =
+            wl_shm_pool_create_buffer(poolc, 0, wc, hc, wc * 4, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surfc = wl_compositor_create_surface(probe.compositor);
+        wl_surface_attach(surfc, bufc, 0, 0);
+        wl_surface_damage_buffer(surfc, 0, 0, wc, hc);
+        struct wl_callback *cb = wl_surface_frame(surfc);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surfc);
+        if (!wait_frame_cb(dpy, probe, 1)) {
+            _exit(92);
+        }
+        if (!send_token(c2p[1], '1') || !wait_token(p2c[0], '1')) {
+            _exit(93);
+        }
+
+        /* Two consecutive 20x20 partial updates inside opaque surfC (so prev_damage is also 20x20). */
+        for (int32_t y = 10; y < 30; y++) {
+            for (int32_t x = 10; x < 30; x++) {
+                mapc[static_cast<size_t>(y) * static_cast<size_t>(wc) + static_cast<size_t>(x)] =
+                    0x00e0c010u;
+            }
+        }
+        wl_surface_attach(surfc, bufc, 0, 0);
+        wl_surface_damage_buffer(surfc, 10, 10, 20, 20);
+        cb = wl_surface_frame(surfc);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surfc);
+        if (!wait_frame_cb(dpy, probe, 2)) {
+            _exit(94);
+        }
+
+        for (int32_t y = 40; y < 60; y++) {
+            for (int32_t x = 40; x < 60; x++) {
+                mapc[static_cast<size_t>(y) * static_cast<size_t>(wc) + static_cast<size_t>(x)] =
+                    0x009020d0u;
+            }
+        }
+        wl_surface_attach(surfc, bufc, 0, 0);
+        wl_surface_damage_buffer(surfc, 40, 40, 20, 20);
+        cb = wl_surface_frame(surfc);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surfc);
+        if (!wait_frame_cb(dpy, probe, 3)) {
+            _exit(95);
+        }
+        if (!send_token(c2p[1], '2') || !wait_token(p2c[0], '2')) {
+            _exit(96);
+        }
+
+        /* Two consecutive 16x16 updates inside surfB's declared opaque region (x=[8..24), y=[8..24)),
+         * overlapping surfA but uncovered by surfC -> surfA and backdrop must be culled.
+         */
+        for (int32_t y = 8; y < 24; y++) {
+            for (int32_t x = 8; x < 24; x++) {
+                mapb[static_cast<size_t>(y) * static_cast<size_t>(wb) + static_cast<size_t>(x)] =
+                    0xff22aaccU;
+            }
+        }
+        wl_surface_attach(surfb, bufb, 0, 0);
+        wl_surface_damage_buffer(surfb, 8, 8, 16, 16);
+        cb = wl_surface_frame(surfb);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surfb);
+        if (!wait_frame_cb(dpy, probe, 4)) {
+            _exit(97);
+        }
+        for (int32_t y = 8; y < 24; y++) {
+            for (int32_t x = 24; x < 40; x++) {
+                mapb[static_cast<size_t>(y) * static_cast<size_t>(wb) + static_cast<size_t>(x)] =
+                    0xff44cc88u;
+            }
+        }
+        wl_surface_attach(surfb, bufb, 0, 0);
+        wl_surface_damage_buffer(surfb, 24, 8, 16, 16);
+        cb = wl_surface_frame(surfb);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surfb);
+        if (!wait_frame_cb(dpy, probe, 5)) {
+            _exit(98);
+        }
+        if (!send_token(c2p[1], '3') || !wait_token(p2c[0], '3')) {
+            _exit(99);
+        }
+
+        /* Wait while parent tests stacking order (raise/lower), move, and cursor partial damage. */
+        if (!send_token(c2p[1], '4') || !wait_token(p2c[0], '4')) {
+            _exit(100);
+        }
+
+        munmap(mapc, bytes_c);
+        close(fdc);
+        munmap(mapb, bytes_b);
+        close(fdb);
+        munmap(mapa, bytes_a);
+        close(fda);
+        wl_buffer_destroy(bufc);
+        wl_shm_pool_destroy(poolc);
+        wl_surface_destroy(surfc);
+        wl_buffer_destroy(bufb);
+        wl_shm_pool_destroy(poolb);
+        wl_surface_destroy(surfb);
+        wl_buffer_destroy(bufa);
+        wl_shm_pool_destroy(poola);
+        wl_surface_destroy(surfa);
+        wl_shm_destroy(probe.shm);
+        wl_compositor_destroy(probe.compositor);
+        wl_registry_destroy(reg);
+        wl_display_roundtrip(dpy);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+
+    close(c2p[1]);
+    close(p2c[0]);
+
+    const uint32_t backdrop = gfx::Color::rgb(18, 28, 46).to_argb();
+
+    /* Step 1: 3 overlapping surfaces rendered bottom-to-top (surfA < surfB < surfC). */
+    assert(pump_until_token(compositor, c2p[0]) == '1');
+    assert(compositor.mapped_surface_count() == 3);
+    uint32_t id_a = compositor.mapped_surface_id_at(0);
+    uint32_t id_b = compositor.mapped_surface_id_at(1);
+    uint32_t id_c = compositor.mapped_surface_id_at(2);
+    assert(id_a != 0 && id_b != 0 && id_c != 0);
+    assert(pixel_at(headless, 70, 70) == 0xff204080u); /* surfA exposed */
+    assert(pixel_at(headless, 120, 110) == 0xff1050c0u); /* surfB opaque left over surfA */
+    /* surfB 50% red (0x80800000) over surfA (32,64,128) at (220,110) -> (144,32,64). */
+    assert(pixel_at(headless, 220, 110) == gfx::Color::rgb(144, 32, 64).to_argb());
+    /* surfB 50% red over backdrop (18,28,46) at (290,110) -> (137,14,23). */
+    assert(pixel_at(headless, 290, 110) == gfx::Color::rgb(137, 14, 23).to_argb());
+    assert(pixel_at(headless, 180, 160) == 0xff30a040u); /* surfC on top of both */
+    assert(send_token(p2c[1], '1'));
+
+    /* Step 2: consecutive 20x20 partial damage inside opaque surfC -> 800 px repainted, 0 backdrop,
+     * 1 surface drawn (surfA and surfB culled), and untouched cursor shadow not double-blended.
+     */
+    assert(pump_until_token(compositor, c2p[0]) == '2');
+    comp::CompositorStats st = compositor.stats();
+    assert(st.last_frame_damaged_pixels == 800u);
+    assert(st.last_frame_backdrop_pixels == 0u);
+    assert(st.last_frame_drawn_surfaces == 1u);
+    assert(headless.last_filled_pixels() == 0u);
+    assert(headless.last_blitted_pixels() == 800u);
+    assert(pixel_at(headless, 160 + 15, 136 + 15) == 0xffe0c010u);
+    assert(pixel_at(headless, 160 + 45, 136 + 45) == 0xff9020d0u);
+    assert(pixel_at(headless, 160 + 5, 136 + 5) == 0xff30a040u);
+    /* Cursor shadow pixel must match reference identically (no double-blending on partial frames). */
+    assert(pixel_at(headless, 560, 415) == cursor_shadow_ref);
+    assert(pixel_at(headless, 563, 407) == cursor_body_ref);
+    assert(send_token(p2c[1], '2'));
+
+    /* Step 3: consecutive 16x16 updates inside surfB's ARGB8888 opaque_region -> 512 px repainted,
+     * 0 backdrop, 1 surface drawn (surfA underneath culled).
+     */
+    assert(pump_until_token(compositor, c2p[0]) == '3');
+    st = compositor.stats();
+    assert(st.last_frame_damaged_pixels == 512u);
+    assert(st.last_frame_backdrop_pixels == 0u);
+    assert(st.last_frame_drawn_surfaces == 1u);
+    assert(headless.last_filled_pixels() == 0u);
+    assert(pixel_at(headless, 112 + 12, 100 + 12) == 0xff22aaccu);
+    assert(pixel_at(headless, 112 + 30, 100 + 12) == 0xff44cc88u);
+    assert(send_token(p2c[1], '3'));
+
+    /* Step 4: test stacking raise/lower, move, coalesced software cursor damage, and idle 0 frames. */
+    assert(pump_until_token(compositor, c2p[0]) == '4');
+
+    /* Raise surfA above surfB and surfC: overlap at (180,160) now shows surfA, damaged < full. */
+    assert(compositor.raise_surface_by_id(id_a));
+    assert(compositor.step(0) == 0);
+    assert(compositor.mapped_surface_id_at(2) == id_a);
+    assert(pixel_at(headless, 180, 160) == 0xff204080u);
+    assert(pixel_at(headless, 120, 110) == 0xff204080u);
+    assert(compositor.stats().last_frame_damaged_pixels < 640u * 480u);
+
+    /* Lower surfA back to bottom: surfC is visible at (180,160) and surfB at (120,110) again. */
+    assert(compositor.lower_surface_by_id(id_a));
+    assert(compositor.step(0) == 0);
+    assert(compositor.mapped_surface_id_at(0) == id_a);
+    assert(pixel_at(headless, 180, 160) == 0xffe0c010u);
+    assert(pixel_at(headless, 165, 141) == 0xff30a040u);
+    assert(pixel_at(headless, 112 + 30, 100 + 12) == 0xff44cc88u);
+
+    /* Move surfC away to (380, 260): old area reveals surfB, new area displays surfC. */
+    assert(compositor.move_surface_by_id(id_c, 380, 260));
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(headless, 180, 160) == 0xff1050c0u);
+    assert(pixel_at(headless, 380 + 45, 260 + 45) == 0xff9020d0u);
+
+    /* Coalesced cursor movement: 3 moves before step(0), then 1 more tiny move -> tiny damage. */
+    for (int k = 1; k <= 3; k++) {
+        mv.type = GFX_INPUT_POINTER_ABS;
+        mv.x = 500 - k * 10;
+        mv.y = 350;
+        compositor.feed_input_event(mv);
+    }
+    assert(compositor.step(0) == 0);
+    mv.type = GFX_INPUT_POINTER_ABS;
+    mv.x = 420;
+    mv.y = 350;
+    compositor.feed_input_event(mv);
+    assert(compositor.step(0) == 0);
+    assert(compositor.stats().last_frame_damaged_pixels <= 24u * 24u * 4u);
+    assert(pixel_at(headless, 563, 407) == backdrop);
+    assert(pixel_at(headless, 423, 357) == gfx::Color::rgb(255, 255, 255).to_argb());
+
+    /* Idle check with 3 mapped surfaces: 0 frames rendered across repeated event-loop waits. */
+    uint64_t flips_idle = headless.flip_count();
+    for (int i = 0; i < 5; i++) {
+        assert(compositor.step(2) == 0);
+    }
+    assert(headless.flip_count() == flips_idle);
+
+    assert(send_token(p2c[1], '4'));
+    close(c2p[0]);
+    close(p2c[1]);
+    assert(pump_until_exit(compositor, child) == 0);
+    assert(compositor.stats().mapped_surfaces == 0);
+    assert(pixel_at(headless, 70, 70) == backdrop);
+    assert(pixel_at(headless, 380 + 45, 260 + 45) == backdrop);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
+    test_region_algebra();
     test_compositor_lifecycle_clients_and_input();
     test_shm_buffers_alpha_damage_and_resize();
     test_shm_errors_and_sigbus_resilience();
+    test_composition_stacking_alpha_damage_and_idle();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

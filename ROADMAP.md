@@ -214,7 +214,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
   *Done when:* decision recorded with trade-offs.
 - [x] **8.2** Compositor core (C++): owns DRM/KMS and input, accepts client connections over a Unix socket.
 - [x] **8.3** Shared-memory buffers from clients; later GPU buffers (dmabuf).
-- [ ] **8.4** Composition: draw windows in stacking order with alpha; damage tracking so only changed regions are redrawn.
+- [x] **8.4** Composition: draw windows in stacking order with alpha; damage tracking so only changed regions are redrawn.
   *Done when:* an idle desktop uses ~0% CPU (measure with `top`).
 - [ ] **8.5** Input routing: pointer focus, keyboard focus, click-to-focus, key repeat.
 - [ ] **8.6** Window management: move, resize, minimize, maximize, close, z-order; server-side or client-side decorations (decide).
