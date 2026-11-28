@@ -344,14 +344,15 @@ for pt in ((80, 80), (150, 140), (270, 140)):
 print("[PASS] compositor cleared client SHM surfaces after disconnect")
 EOF
 
-# 5b. Launch an xdg-shell toplevel with default SSD titlebar, verify titlebar pixels, drag move, and Close button.
-printf 'test_wl_client --xdg --title WinLinux --label x1 --log-input --size 220x120 --color 3060a0 --hold &\n' >&"$QIN"
-wait_for "fmt=xrgb released=1 frame_cb=1" "$STEP_TIMEOUT"
+# 5b. Launch an xdg-shell toplevel with default SSD titlebar + xdg_popup, verify pixels and Close button.
+printf 'test_wl_client --xdg --popup --title WinLinux --label x1 --log-input --size 220x120 --color 3060a0 --hold &\n' >&"$QIN"
+wait_for "[XDG:x1] popup cfg=10,30,100x60" "$STEP_TIMEOUT"
+wait_for "fmt=xrgb released=1 frame_cb=2" "$STEP_TIMEOUT"
 X1_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 [ -n "$X1_PID" ] || fail "could not extract xdg client PID"
 screendump "$DUMP"
 
-python3 - "$DUMP" <<'EOF' || fail "xdg SSD titlebar screendump verification failed"
+python3 - "$DUMP" <<'EOF' || fail "xdg SSD titlebar + popup screendump verification failed"
 import sys
 
 with open(sys.argv[1], "rb") as f:
@@ -378,6 +379,7 @@ def get_px(x, y):
     return (px[off], px[off + 1], px[off + 2])
 
 # Window placed at (64,64), SSD titlebar spans [64..284) x [32..64), active bg=(32,38,52), border=(96,165,250).
+# Popup placed at parent+(10,30) = (74,94) size 100x60 in yellow (0xe8,0xc8,0x20) stacked above toplevel.
 if get_px(64, 31) != (96, 165, 250):
     raise SystemExit(f"active SSD border mismatch at (64,31): {get_px(64, 31)}")
 if get_px(70, 48) != (32, 38, 52):
@@ -385,9 +387,11 @@ if get_px(70, 48) != (32, 38, 52):
 title_lit = any(get_px(x, y) != (32, 38, 52) for y in range(38, 58) for x in range(76, 145))
 if not title_lit:
     raise SystemExit("SSD titlebar title text was not rendered")
-if get_px(100, 100) != (0x30, 0x60, 0xa0):
-    raise SystemExit(f"xdg content pixel mismatch at (100,100): {get_px(100, 100)}")
-print("[PASS] xdg-shell SSD titlebar, title text, active border, and client content verified via screendump")
+if get_px(100, 120) != (0xe8, 0xc8, 0x20):
+    raise SystemExit(f"xdg_popup pixel mismatch at (100,120): {get_px(100, 120)}")
+if get_px(220, 120) != (0x30, 0x60, 0xa0):
+    raise SystemExit(f"xdg content pixel mismatch at (220,120): {get_px(220, 120)}")
+print("[PASS] xdg-shell SSD titlebar, title text, active border, xdg_popup, and client content verified via screendump")
 EOF
 
 # Move cursor from (260,200) to SSD Close button at (264,48): dx=+4, dy=-152 -> two steps.
