@@ -1,18 +1,36 @@
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+
+static volatile sig_atomic_t stop_requested = 0;
+
+static void on_stop_signal(int sig) {
+    (void)sig;
+    stop_requested = 1;
+}
 
 struct client_state {
     struct wl_compositor *compositor;
     struct wl_output *output;
+    struct wl_shm *shm;
+    int has_argb8888;
+    int has_xrgb8888;
     int32_t width;
     int32_t height;
     int32_t refresh_mhz;
     int32_t scale;
     int done_count;
     int frame_cb_fired;
+    int buffer_released;
     char make[64];
     char model[64];
     char name[64];
@@ -76,6 +94,20 @@ static const struct wl_output_listener output_listener = {
     .description = on_description,
 };
 
+static void on_shm_format(void *data, struct wl_shm *shm, uint32_t format) {
+    (void)shm;
+    struct client_state *st = (struct client_state *)data;
+    if (format == WL_SHM_FORMAT_ARGB8888) {
+        st->has_argb8888 = 1;
+    } else if (format == WL_SHM_FORMAT_XRGB8888) {
+        st->has_xrgb8888 = 1;
+    }
+}
+
+static const struct wl_shm_listener shm_listener = {
+    .format = on_shm_format,
+};
+
 static void on_frame_done(void *data, struct wl_callback *cb, uint32_t time_ms) {
     (void)time_ms;
     struct client_state *st = (struct client_state *)data;
@@ -87,17 +119,31 @@ static const struct wl_callback_listener frame_listener = {
     .done = on_frame_done,
 };
 
+static void on_buffer_release(void *data, struct wl_buffer *buf) {
+    (void)buf;
+    struct client_state *st = (struct client_state *)data;
+    st->buffer_released++;
+}
+
+static const struct wl_buffer_listener buffer_listener = {
+    .release = on_buffer_release,
+};
+
 static void on_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
                       uint32_t version) {
     struct client_state *st = (struct client_state *)data;
     if (strcmp(iface, wl_compositor_interface.name) == 0) {
         uint32_t v = version < 4u ? version : 4u;
-        st->compositor = (struct wl_compositor *)wl_registry_bind(reg, name,
-                                                                  &wl_compositor_interface, v);
+        st->compositor =
+            (struct wl_compositor *)wl_registry_bind(reg, name, &wl_compositor_interface, v);
     } else if (strcmp(iface, wl_output_interface.name) == 0) {
         uint32_t v = version < 4u ? version : 4u;
         st->output = (struct wl_output *)wl_registry_bind(reg, name, &wl_output_interface, v);
         wl_output_add_listener(st->output, &output_listener, st);
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        uint32_t v = version < 1u ? version : 1u;
+        st->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, v);
+        wl_shm_add_listener(st->shm, &shm_listener, st);
     }
 }
 
@@ -112,112 +158,272 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = on_global_remove,
 };
 
+static int parse_hex_u32(const char *s, uint32_t max_val, uint32_t *out) {
+    char *end = NULL;
+    unsigned long v = strtoul(s, &end, 16);
+    if (!end || *end != '\0' || v > max_val) {
+        return -1;
+    }
+    *out = (uint32_t)v;
+    return 0;
+}
+
+static int parse_size_arg(const char *s, int32_t *out_w, int32_t *out_h) {
+    char *sep = NULL;
+    long w = strtol(s, &sep, 10);
+    if (!sep || (*sep != 'x' && *sep != 'X') || w <= 0 || w > 4096) {
+        return -1;
+    }
+    char *end = NULL;
+    long h = strtol(sep + 1, &end, 10);
+    if (!end || *end != '\0' || h <= 0 || h > 4096) {
+        return -1;
+    }
+    *out_w = (int32_t)w;
+    *out_h = (int32_t)h;
+    return 0;
+}
+
+static uint32_t div255_round(uint32_t x) {
+    return (x + 128u + ((x + 128u) >> 8)) >> 8;
+}
+
 int main(int argc, char **argv) {
     const char *socket_name = NULL;
     int crash_mode = 0;
+    int hold_mode = 0;
+    int force_argb = 0;
+    int32_t buf_w = 160;
+    int32_t buf_h = 120;
+    uint32_t rgb = 0x208040u;
+    uint32_t alpha = 0xffu;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             socket_name = argv[++i];
         } else if (strcmp(argv[i], "--crash") == 0) {
             crash_mode = 1;
+        } else if (strcmp(argv[i], "--hold") == 0) {
+            hold_mode = 1;
+        } else if (strcmp(argv[i], "--argb") == 0) {
+            force_argb = 1;
+        } else if (strcmp(argv[i], "--color") == 0 && i + 1 < argc) {
+            if (parse_hex_u32(argv[++i], 0xffffffu, &rgb) < 0) {
+                printf("[ERR] wl_client: invalid color '%s'\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--alpha") == 0 && i + 1 < argc) {
+            if (parse_hex_u32(argv[++i], 0xffu, &alpha) < 0) {
+                printf("[ERR] wl_client: invalid alpha '%s'\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
+            if (parse_size_arg(argv[++i], &buf_w, &buf_h) < 0) {
+                printf("[ERR] wl_client: invalid size '%s'\n", argv[i]);
+                return 1;
+            }
         } else {
-            printf("Usage: test_wl_client [-s SOCKET] [--crash]\n");
+            printf("Usage: test_wl_client [-s SOCKET] [--size WxH] [--color RRGGBB] [--alpha AA] "
+                   "[--argb] [--hold] [--crash]\n");
             return 1;
         }
     }
 
-    struct wl_display *dpy = wl_display_connect(socket_name);
+    int rc = 1;
+    struct wl_display *dpy = NULL;
+    struct wl_registry *reg = NULL;
+    struct wl_surface *surf = NULL;
+    struct wl_region *rgn = NULL;
+    struct wl_shm_pool *pool = NULL;
+    struct wl_buffer *buf = NULL;
+    int shm_fd = -1;
+    void *shm_map = MAP_FAILED;
+    size_t shm_size = 0;
+
+    struct client_state st;
+    memset(&st, 0, sizeof(st));
+
+    dpy = wl_display_connect(socket_name);
     if (!dpy) {
         printf("[ERR] wl_client: wl_display_connect failed\n");
         return 1;
     }
 
-    struct client_state st;
-    memset(&st, 0, sizeof(st));
-
-    struct wl_registry *reg = wl_display_get_registry(dpy);
+    reg = wl_display_get_registry(dpy);
     wl_registry_add_listener(reg, &registry_listener, &st);
     if (wl_display_roundtrip(dpy) < 0) {
         printf("[ERR] wl_client: initial roundtrip failed\n");
-        wl_registry_destroy(reg);
-        wl_display_disconnect(dpy);
-        return 1;
+        goto cleanup;
     }
 
-    if (!st.compositor || !st.output) {
-        printf("[ERR] wl_client: missing wl_compositor or wl_output global\n");
-        if (st.output) {
-            wl_output_release(st.output);
-        }
-        if (st.compositor) {
-            wl_compositor_destroy(st.compositor);
-        }
-        wl_registry_destroy(reg);
-        wl_display_disconnect(dpy);
-        return 1;
+    if (!st.compositor || !st.output || !st.shm) {
+        printf("[ERR] wl_client: missing wl_compositor, wl_output, or wl_shm global\n");
+        goto cleanup;
     }
 
     if (wl_display_roundtrip(dpy) < 0) {
-        printf("[ERR] wl_client: output roundtrip failed\n");
-        wl_output_release(st.output);
-        wl_compositor_destroy(st.compositor);
-        wl_registry_destroy(reg);
-        wl_display_disconnect(dpy);
-        return 1;
+        printf("[ERR] wl_client: globals roundtrip failed\n");
+        goto cleanup;
     }
 
-    struct wl_surface *surf = wl_compositor_create_surface(st.compositor);
-    struct wl_region *rgn = wl_compositor_create_region(st.compositor);
+    if (!st.has_argb8888 || !st.has_xrgb8888) {
+        printf("[ERR] wl_client: missing expected wl_shm formats (argb=%d xrgb=%d)\n",
+               st.has_argb8888, st.has_xrgb8888);
+        goto cleanup;
+    }
+
+    surf = wl_compositor_create_surface(st.compositor);
+    rgn = wl_compositor_create_region(st.compositor);
     if (!surf || !rgn) {
         printf("[ERR] wl_client: failed to create surface/region\n");
-        if (rgn) {
-            wl_region_destroy(rgn);
-        }
-        if (surf) {
-            wl_surface_destroy(surf);
-        }
-        wl_output_release(st.output);
-        wl_compositor_destroy(st.compositor);
-        wl_registry_destroy(reg);
-        wl_display_disconnect(dpy);
-        return 1;
+        goto cleanup;
     }
 
+    int32_t stride = buf_w * 4;
+    shm_size = (size_t)stride * (size_t)buf_h;
+    shm_fd = memfd_create("winlinux-wl-client", MFD_CLOEXEC);
+    if (shm_fd < 0 || ftruncate(shm_fd, (off_t)shm_size) < 0) {
+        printf("[ERR] wl_client: memfd_create/ftruncate failed: %s\n", strerror(errno));
+        goto cleanup;
+    }
+    shm_map = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+    if (shm_map == MAP_FAILED) {
+        printf("[ERR] wl_client: mmap failed: %s\n", strerror(errno));
+        goto cleanup;
+    }
+
+    int use_argb = (force_argb || alpha < 0xffu);
+    uint32_t r = (rgb >> 16) & 0xffu;
+    uint32_t g = (rgb >> 8) & 0xffu;
+    uint32_t b = rgb & 0xffu;
+    uint32_t pixel = 0;
+    if (use_argb) {
+        uint32_t pr = div255_round(r * alpha);
+        uint32_t pg = div255_round(g * alpha);
+        uint32_t pb = div255_round(b * alpha);
+        pixel = (alpha << 24) | (pr << 16) | (pg << 8) | pb;
+    } else {
+        /* Set a non-0xFF top byte in XRGB8888 to prove the compositor ignores the X channel. */
+        pixel = (0x5au << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    uint32_t *px = (uint32_t *)shm_map;
+    size_t count = (size_t)buf_w * (size_t)buf_h;
+    for (size_t i = 0; i < count; i++) {
+        px[i] = pixel;
+    }
+
+    pool = wl_shm_create_pool(st.shm, shm_fd, (int32_t)shm_size);
+    if (!pool) {
+        printf("[ERR] wl_client: wl_shm_create_pool failed\n");
+        goto cleanup;
+    }
+    buf = wl_shm_pool_create_buffer(pool, 0, buf_w, buf_h, stride,
+                                    use_argb ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+    if (!buf) {
+        printf("[ERR] wl_client: wl_shm_pool_create_buffer failed\n");
+        goto cleanup;
+    }
+    wl_buffer_add_listener(buf, &buffer_listener, &st);
+
+    wl_region_add(rgn, 0, 0, buf_w, buf_h);
+    if (!use_argb) {
+        wl_surface_set_opaque_region(surf, rgn);
+    }
+    wl_surface_attach(surf, buf, 0, 0);
+    wl_surface_damage_buffer(surf, 0, 0, buf_w, buf_h);
+
     if (crash_mode) {
+        wl_surface_commit(surf);
         wl_display_flush(dpy);
         printf("[OK] wl_client: abrupt disconnect simulated\n");
         fflush(stdout);
         _exit(0);
     }
 
-    wl_region_add(rgn, 0, 0, 64, 64);
-    wl_surface_set_opaque_region(surf, rgn);
     struct wl_callback *cb = wl_surface_frame(surf);
+    if (!cb) {
+        printf("[ERR] wl_client: wl_surface_frame failed\n");
+        goto cleanup;
+    }
     wl_callback_add_listener(cb, &frame_listener, &st);
     wl_surface_commit(surf);
-    if (wl_display_roundtrip(dpy) < 0) {
-        printf("[ERR] wl_client: commit roundtrip failed\n");
-        wl_region_destroy(rgn);
-        wl_surface_destroy(surf);
-        wl_output_release(st.output);
-        wl_compositor_destroy(st.compositor);
-        wl_registry_destroy(reg);
-        wl_display_disconnect(dpy);
-        return 1;
+
+    while (st.frame_cb_fired < 1 || st.buffer_released < 1) {
+        if (wl_display_dispatch(dpy) < 0) {
+            printf("[ERR] wl_client: dispatch failed while waiting for frame/release\n");
+            goto cleanup;
+        }
     }
 
-    printf("[OK] wl_client: connected make=%s output=%s mode=%dx%d@%d scale=%d done=%d frame_cb=%d\n",
-           st.make, st.name, st.width, st.height, st.refresh_mhz, st.scale, st.done_count,
+    printf("[OK] wl_client: connected pid=%d make=%s output=%s mode=%dx%d@%d scale=%d done=%d "
+           "shm=argb,xrgb buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
+           (int)getpid(), st.make, st.name, st.width, st.height, st.refresh_mhz, st.scale,
+           st.done_count, buf_w, buf_h, use_argb ? "argb" : "xrgb", st.buffer_released,
            st.frame_cb_fired);
     fflush(stdout);
 
-    wl_region_destroy(rgn);
-    wl_surface_destroy(surf);
-    wl_output_release(st.output);
-    wl_compositor_destroy(st.compositor);
-    wl_registry_destroy(reg);
-    wl_display_roundtrip(dpy);
-    wl_display_disconnect(dpy);
-    return 0;
+    if (hold_mode) {
+        signal(SIGINT, on_stop_signal);
+        signal(SIGTERM, on_stop_signal);
+        int dfd = wl_display_get_fd(dpy);
+        while (!stop_requested) {
+            if (wl_display_flush(dpy) < 0 && errno != EAGAIN) {
+                break;
+            }
+            struct pollfd pfd;
+            pfd.fd = dfd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            int pr = poll(&pfd, 1, 200);
+            if (pr < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if (pr > 0 && wl_display_dispatch(dpy) < 0) {
+                break;
+            }
+        }
+    }
+
+    rc = 0;
+
+cleanup:
+    if (buf) {
+        wl_buffer_destroy(buf);
+    }
+    if (pool) {
+        wl_shm_pool_destroy(pool);
+    }
+    if (shm_map != MAP_FAILED) {
+        munmap(shm_map, shm_size);
+    }
+    if (shm_fd >= 0) {
+        close(shm_fd);
+    }
+    if (rgn) {
+        wl_region_destroy(rgn);
+    }
+    if (surf) {
+        wl_surface_destroy(surf);
+    }
+    if (st.shm) {
+        wl_shm_destroy(st.shm);
+    }
+    if (st.output) {
+        wl_output_release(st.output);
+    }
+    if (st.compositor) {
+        wl_compositor_destroy(st.compositor);
+    }
+    if (reg) {
+        wl_registry_destroy(reg);
+    }
+    if (dpy) {
+        wl_display_roundtrip(dpy);
+        wl_display_disconnect(dpy);
+    }
+    return rc;
 }

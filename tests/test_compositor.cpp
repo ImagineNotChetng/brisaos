@@ -1,12 +1,18 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "compositor.hpp"
 #include "output.hpp"
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -17,14 +23,19 @@ namespace {
 struct ClientProbeState {
     struct wl_compositor *compositor;
     struct wl_output *output;
+    struct wl_shm *shm;
     uint32_t compositor_ver;
     uint32_t output_ver;
+    uint32_t shm_ver;
+    bool has_argb8888;
+    bool has_xrgb8888;
     int32_t width;
     int32_t height;
     int32_t refresh_mhz;
     int32_t scale;
     int done_count;
     int frame_cb_fired;
+    uint32_t last_frame_time;
     char make[64];
     char model[64];
     char name[64];
@@ -88,15 +99,39 @@ const struct wl_output_listener output_listener = {
     on_output_description,
 };
 
+void on_shm_format(void *data, struct wl_shm *shm, uint32_t format) {
+    (void)shm;
+    auto *st = static_cast<ClientProbeState *>(data);
+    if (format == WL_SHM_FORMAT_ARGB8888) {
+        st->has_argb8888 = true;
+    } else if (format == WL_SHM_FORMAT_XRGB8888) {
+        st->has_xrgb8888 = true;
+    }
+}
+
+const struct wl_shm_listener shm_listener = {
+    on_shm_format,
+};
+
 void on_frame_done(void *data, struct wl_callback *cb, uint32_t time_ms) {
-    (void)time_ms;
     auto *st = static_cast<ClientProbeState *>(data);
     st->frame_cb_fired++;
+    st->last_frame_time = time_ms;
     wl_callback_destroy(cb);
 }
 
 const struct wl_callback_listener frame_listener = {
     on_frame_done,
+};
+
+void on_buffer_release(void *data, struct wl_buffer *buf) {
+    (void)buf;
+    auto *count = static_cast<int *>(data);
+    (*count)++;
+}
+
+const struct wl_buffer_listener buffer_listener = {
+    on_buffer_release,
 };
 
 void on_registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
@@ -113,6 +148,11 @@ void on_registry_global(void *data, struct wl_registry *reg, uint32_t name, cons
         st->output =
             static_cast<struct wl_output *>(wl_registry_bind(reg, name, &wl_output_interface, v));
         wl_output_add_listener(st->output, &output_listener, st);
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        uint32_t v = version < 1u ? version : 1u;
+        st->shm_ver = version;
+        st->shm = static_cast<struct wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, v));
+        wl_shm_add_listener(st->shm, &shm_listener, st);
     }
 }
 
@@ -134,7 +174,6 @@ int pump_until_exit(comp::Compositor &comp, pid_t pid) {
         int status = 0;
         pid_t r = waitpid(pid, &status, WNOHANG);
         if (r == pid) {
-            /* Pump a few quick iterations so disconnect events are processed too. */
             for (int k = 0; k < 5; k++) {
                 comp.step(2);
             }
@@ -142,6 +181,62 @@ int pump_until_exit(comp::Compositor &comp, pid_t pid) {
         }
     }
     return -1;
+}
+
+/* Pumps the compositor until one token byte arrives on pipe_fd; returns token or 0 on timeout. */
+char pump_until_token(comp::Compositor &comp, int pipe_fd) {
+    for (int i = 0; i < 400; i++) {
+        comp.step(5);
+        struct timeval tv{0, 0};
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(pipe_fd, &rfds);
+        if (select(pipe_fd + 1, &rfds, nullptr, nullptr, &tv) > 0) {
+            char tok = 0;
+            if (read(pipe_fd, &tok, 1) == 1) {
+                comp.step(0);
+                return tok;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
+bool send_token(int fd, char tok) {
+    return write(fd, &tok, 1) == 1;
+}
+
+bool wait_token(int fd, char expected) {
+    char c = 0;
+    return read(fd, &c, 1) == 1 && c == expected;
+}
+
+int create_shm_fd(size_t size) {
+    int fd = memfd_create("winlinux-test-shm", MFD_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    if (ftruncate(fd, static_cast<off_t>(size)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+void fill_u32(uint32_t *dst, size_t count, uint32_t val) {
+    for (size_t i = 0; i < count; i++) {
+        dst[i] = val;
+    }
+}
+
+bool wait_frame_cb(struct wl_display *dpy, ClientProbeState &probe, int target) {
+    while (probe.frame_cb_fired < target) {
+        if (wl_display_dispatch(dpy) < 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 uint32_t pixel_at(const comp::HeadlessOutput &out, int32_t x, int32_t y) {
@@ -183,7 +278,7 @@ void test_compositor_lifecycle_clients_and_input() {
     assert(pixel_at(headless, 10, 10) == gfx::Color::rgb(18, 28, 46).to_argb());
     assert(pixel_at(headless, 323, 247) == gfx::Color::rgb(255, 255, 255).to_argb());
 
-    /* 2. Real Wayland client connects over Unix socket, binds globals, creates surface/region. */
+    /* 2. Real Wayland client binds wl_compositor, wl_output, wl_shm; frame cb is double-buffered. */
     pid_t child = fork();
     assert(child >= 0);
     if (child == 0) {
@@ -197,15 +292,17 @@ void test_compositor_lifecycle_clients_and_input() {
         if (wl_display_roundtrip(dpy) < 0) {
             _exit(11);
         }
-        if (!probe.compositor || !probe.output || probe.compositor_ver < 4 || probe.output_ver < 4) {
+        if (!probe.compositor || !probe.output || !probe.shm || probe.compositor_ver < 4 ||
+            probe.output_ver < 4 || probe.shm_ver < 1) {
             _exit(12);
         }
         if (wl_display_roundtrip(dpy) < 0) {
             _exit(13);
         }
-        if (strcmp(probe.make, "WinLinux") != 0 || strcmp(probe.model, "TEST-1") != 0 ||
-            strcmp(probe.name, "TEST-1") != 0 || probe.width != 640 || probe.height != 480 ||
-            probe.refresh_mhz != 60000 || probe.scale != 1 || probe.done_count < 1) {
+        if (!probe.has_argb8888 || !probe.has_xrgb8888 || strcmp(probe.make, "WinLinux") != 0 ||
+            strcmp(probe.model, "TEST-1") != 0 || strcmp(probe.name, "TEST-1") != 0 ||
+            probe.width != 640 || probe.height != 480 || probe.refresh_mhz != 60000 ||
+            probe.scale != 1 || probe.done_count < 1) {
             _exit(14);
         }
 
@@ -216,15 +313,21 @@ void test_compositor_lifecycle_clients_and_input() {
         }
         wl_region_add(rgn, 0, 0, 100, 50);
         wl_surface_set_opaque_region(surf, rgn);
+
+        /* Frame callback must NOT fire before wl_surface.commit(). */
         struct wl_callback *cb = wl_surface_frame(surf);
         wl_callback_add_listener(cb, &frame_listener, &probe);
-        wl_surface_commit(surf);
-        if (wl_display_roundtrip(dpy) < 0 || probe.frame_cb_fired != 1) {
+        if (wl_display_roundtrip(dpy) < 0 || probe.frame_cb_fired != 0) {
             _exit(16);
+        }
+        wl_surface_commit(surf);
+        if (!wait_frame_cb(dpy, probe, 1) || probe.frame_cb_fired != 1) {
+            _exit(17);
         }
 
         wl_region_destroy(rgn);
         wl_surface_destroy(surf);
+        wl_shm_destroy(probe.shm);
         wl_output_release(probe.output);
         wl_compositor_destroy(probe.compositor);
         wl_registry_destroy(reg);
@@ -238,6 +341,7 @@ void test_compositor_lifecycle_clients_and_input() {
     assert(stats.total_clients == 1);
     assert(stats.active_clients == 0);
     assert(stats.active_surfaces == 0);
+    assert(stats.mapped_surfaces == 0);
     assert(stats.active_regions == 0);
 
     /* 3. Concurrent crashing client + healthy client: compositor survives and cleans up resources. */
@@ -257,7 +361,6 @@ void test_compositor_lifecycle_clients_and_input() {
             (void)surf;
             wl_display_flush(dpy);
         }
-        /* Exit abruptly without releasing Wayland objects or calling wl_display_disconnect. */
         _exit(0);
     }
     pid_t healthy = fork();
@@ -301,8 +404,7 @@ void test_compositor_lifecycle_clients_and_input() {
             _exit(31);
         }
         int prev_done = probe.done_count;
-        char tok = 'R';
-        if (write(ready_pipe[1], &tok, 1) != 1) {
+        if (!send_token(ready_pipe[1], 'R')) {
             _exit(32);
         }
         close(ready_pipe[1]);
@@ -313,6 +415,9 @@ void test_compositor_lifecycle_clients_and_input() {
             }
         }
         int ok = (probe.width == 1024 && probe.height == 768 && probe.refresh_mhz == 75000);
+        if (probe.shm) {
+            wl_shm_destroy(probe.shm);
+        }
         wl_output_release(probe.output);
         if (probe.compositor) {
             wl_compositor_destroy(probe.compositor);
@@ -323,21 +428,8 @@ void test_compositor_lifecycle_clients_and_input() {
     }
     close(ready_pipe[1]);
 
-    /* Pump compositor until child signals it bound wl_output, then trigger resize. */
-    char tok = 0;
-    for (int i = 0; i < 200; i++) {
-        compositor.step(5);
-        struct timeval tv{0, 0};
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(ready_pipe[0], &rfds);
-        if (select(ready_pipe[0] + 1, &rfds, nullptr, nullptr, &tv) > 0) {
-            assert(read(ready_pipe[0], &tok, 1) == 1);
-            break;
-        }
-    }
+    assert(pump_until_token(compositor, ready_pipe[0]) == 'R');
     close(ready_pipe[0]);
-    assert(tok == 'R');
 
     assert(headless.resize(1024, 768, 75));
     compositor.notify_output_changed();
@@ -377,6 +469,505 @@ void test_compositor_lifecycle_clients_and_input() {
     /* 6. Clean destroy unlinks Wayland Unix socket. */
     compositor.destroy();
     assert(stat(sock_path, &st) < 0 && errno == ENOENT);
+    rmdir(tmp_dir);
+}
+
+void test_shm_buffers_alpha_damage_and_resize() {
+    char tmp_dir[] = "/tmp/winlinux-comp-shm-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "SHM-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    int c2p[2] = {-1, -1};
+    int p2c[2] = {-1, -1};
+    assert(pipe(c2p) == 0 && pipe(p2c) == 0);
+
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(50);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!probe.compositor || !probe.shm || !probe.has_argb8888 || !probe.has_xrgb8888) {
+            _exit(51);
+        }
+
+        struct wl_surface *surf1 = wl_compositor_create_surface(probe.compositor);
+        if (!surf1) {
+            _exit(52);
+        }
+
+        /* Step A: double-buffered attach + pending replacement + XRGB8888 X-byte normalization. */
+        const int32_t w1 = 120;
+        const int32_t h1 = 80;
+        const int32_t stride1 = w1 * 4;
+        const size_t buf1_bytes = static_cast<size_t>(stride1) * static_cast<size_t>(h1);
+        int fd1 = create_shm_fd(buf1_bytes * 2u);
+        if (fd1 < 0) {
+            _exit(53);
+        }
+        auto *map1 = static_cast<uint32_t *>(
+            mmap(nullptr, buf1_bytes * 2u, PROT_READ | PROT_WRITE, MAP_SHARED, fd1, 0));
+        if (map1 == MAP_FAILED) {
+            _exit(54);
+        }
+        fill_u32(map1, static_cast<size_t>(w1) * static_cast<size_t>(h1), 0x421166ccu);
+        fill_u32(map1 + static_cast<size_t>(w1) * static_cast<size_t>(h1),
+                 static_cast<size_t>(w1) * static_cast<size_t>(h1), 0x33aa5522u);
+
+        struct wl_shm_pool *pool1 =
+            wl_shm_create_pool(probe.shm, fd1, static_cast<int32_t>(buf1_bytes * 2u));
+        struct wl_buffer *b1 = wl_shm_pool_create_buffer(pool1, 0, w1, h1, stride1,
+                                                         WL_SHM_FORMAT_XRGB8888);
+        struct wl_buffer *b2 = wl_shm_pool_create_buffer(
+            pool1, static_cast<int32_t>(buf1_bytes), w1, h1, stride1, WL_SHM_FORMAT_XRGB8888);
+        int rel1 = 0;
+        int rel2 = 0;
+        wl_buffer_add_listener(b1, &buffer_listener, &rel1);
+        wl_buffer_add_listener(b2, &buffer_listener, &rel2);
+
+        /* Attach b1 WITHOUT commit -> must not render or release yet. */
+        wl_surface_attach(surf1, b1, 0, 0);
+        if (wl_display_roundtrip(dpy) < 0 || rel1 != 0) {
+            _exit(55);
+        }
+        if (!send_token(c2p[1], 'A') || !wait_token(p2c[0], 'a')) {
+            _exit(56);
+        }
+
+        /* Replace pending b1 with b2, request frame callback, and commit. */
+        wl_surface_attach(surf1, b2, 0, 0);
+        wl_surface_damage_buffer(surf1, 0, 0, w1, h1);
+        struct wl_callback *cb = wl_surface_frame(surf1);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf1);
+        if (!wait_frame_cb(dpy, probe, 1) || rel1 != 0 || rel2 != 1) {
+            _exit(57);
+        }
+        /* Destroy both buffers and the pool immediately; committed surface content must persist. */
+        wl_buffer_destroy(b1);
+        wl_buffer_destroy(b2);
+        wl_shm_pool_destroy(pool1);
+        munmap(map1, buf1_bytes * 2u);
+        close(fd1);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], 'B') || !wait_token(p2c[0], 'b')) {
+            _exit(58);
+        }
+
+        /* Step C: partial damage_buffer update, then INT32_MAX full surface damage. */
+        int fd2 = create_shm_fd(buf1_bytes);
+        if (fd2 < 0) {
+            _exit(59);
+        }
+        auto *map2 = static_cast<uint32_t *>(
+            mmap(nullptr, buf1_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd2, 0));
+        if (map2 == MAP_FAILED) {
+            _exit(60);
+        }
+        fill_u32(map2, static_cast<size_t>(w1) * static_cast<size_t>(h1), 0x002244eeu);
+        struct wl_shm_pool *pool2 =
+            wl_shm_create_pool(probe.shm, fd2, static_cast<int32_t>(buf1_bytes));
+        struct wl_buffer *b3 =
+            wl_shm_pool_create_buffer(pool2, 0, w1, h1, stride1, WL_SHM_FORMAT_XRGB8888);
+        int rel3 = 0;
+        wl_buffer_add_listener(b3, &buffer_listener, &rel3);
+
+        wl_surface_attach(surf1, b3, 0, 0);
+        wl_surface_damage_buffer(surf1, 10, 10, 20, 20);
+        cb = wl_surface_frame(surf1);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf1);
+        if (!wait_frame_cb(dpy, probe, 2) || rel3 != 1) {
+            _exit(61);
+        }
+        if (!send_token(c2p[1], 'C') || !wait_token(p2c[0], 'c')) {
+            _exit(62);
+        }
+
+        /* Re-attach same buffer with INT32_MAX damage (GTK/Qt pattern) -> updates entire surface. */
+        wl_surface_attach(surf1, b3, 0, 0);
+        wl_surface_damage(surf1, -50, -50, INT_MAX, INT_MAX);
+        cb = wl_surface_frame(surf1);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf1);
+        if (!wait_frame_cb(dpy, probe, 3) || rel3 != 2) {
+            _exit(63);
+        }
+        if (!send_token(c2p[1], 'D') || !wait_token(p2c[0], 'd')) {
+            _exit(64);
+        }
+
+        /* Step E: wl_shm_pool.resize() to a larger buffer + attach(dx=10, dy=6) offset. */
+        const int32_t w2 = 160;
+        const int32_t h2 = 100;
+        const int32_t stride2 = w2 * 4;
+        const size_t buf2_bytes = static_cast<size_t>(stride2) * static_cast<size_t>(h2);
+        munmap(map2, buf1_bytes);
+        if (ftruncate(fd2, static_cast<off_t>(buf2_bytes)) < 0) {
+            _exit(65);
+        }
+        map2 = static_cast<uint32_t *>(
+            mmap(nullptr, buf2_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd2, 0));
+        if (map2 == MAP_FAILED) {
+            _exit(66);
+        }
+        fill_u32(map2, static_cast<size_t>(w2) * static_cast<size_t>(h2), 0x00108040u);
+        wl_shm_pool_resize(pool2, static_cast<int32_t>(buf2_bytes));
+        wl_buffer_destroy(b3);
+        struct wl_buffer *b4 =
+            wl_shm_pool_create_buffer(pool2, 0, w2, h2, stride2, WL_SHM_FORMAT_XRGB8888);
+        int rel4 = 0;
+        wl_buffer_add_listener(b4, &buffer_listener, &rel4);
+
+        wl_surface_attach(surf1, b4, 10, 6);
+        wl_surface_damage_buffer(surf1, 0, 0, w2, h2);
+        cb = wl_surface_frame(surf1);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf1);
+        if (!wait_frame_cb(dpy, probe, 4) || rel4 != 1) {
+            _exit(67);
+        }
+
+        /* Step F: second surface with premultiplied ARGB8888 overlapping surf1 and backdrop. */
+        struct wl_surface *surf2 = wl_compositor_create_surface(probe.compositor);
+        const int32_t aw = 140;
+        const int32_t ah = 100;
+        const int32_t astride = aw * 4;
+        const size_t abytes = static_cast<size_t>(astride) * static_cast<size_t>(ah);
+        int fda = create_shm_fd(abytes);
+        if (!surf2 || fda < 0) {
+            _exit(68);
+        }
+        auto *mapa = static_cast<uint32_t *>(
+            mmap(nullptr, abytes, PROT_READ | PROT_WRITE, MAP_SHARED, fda, 0));
+        if (mapa == MAP_FAILED) {
+            _exit(69);
+        }
+        for (int32_t y = 0; y < ah; y++) {
+            for (int32_t x = 0; x < aw; x++) {
+                uint32_t px = 0x00000000u; /* transparent left half */
+                if (x >= 120 && y >= 80) {
+                    px = 0xff00cc44u; /* opaque green patch */
+                } else if (x >= 70) {
+                    px = 0x80800000u; /* 50% premultiplied red */
+                }
+                mapa[static_cast<size_t>(y) * static_cast<size_t>(aw) + static_cast<size_t>(x)] = px;
+            }
+        }
+        struct wl_shm_pool *poola =
+            wl_shm_create_pool(probe.shm, fda, static_cast<int32_t>(abytes));
+        struct wl_buffer *ba =
+            wl_shm_pool_create_buffer(poola, 0, aw, ah, astride, WL_SHM_FORMAT_ARGB8888);
+        int rela = 0;
+        wl_buffer_add_listener(ba, &buffer_listener, &rela);
+        wl_surface_attach(surf2, ba, 0, 0);
+        wl_surface_damage_buffer(surf2, 0, 0, aw, ah);
+        cb = wl_surface_frame(surf2);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf2);
+        if (!wait_frame_cb(dpy, probe, 5) || rela != 1) {
+            _exit(70);
+        }
+        if (!send_token(c2p[1], 'E') || !wait_token(p2c[0], 'e')) {
+            _exit(71);
+        }
+
+        /* Step G: unmap surf2 via attach(NULL), and destroy pending buffer on surf1 before commit. */
+        wl_surface_attach(surf2, nullptr, 0, 0);
+        wl_surface_commit(surf2);
+
+        wl_surface_attach(surf1, b4, 0, 0);
+        wl_buffer_destroy(b4); /* destroyed while pending: commit must not crash and must unmap */
+        wl_surface_commit(surf1);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], 'F') || !wait_token(p2c[0], 'f')) {
+            _exit(72);
+        }
+
+        /* Step H: re-commit surf2 and exit abruptly to verify disconnect cleanup restores screen. */
+        wl_surface_attach(surf2, ba, 0, 0);
+        wl_surface_damage_buffer(surf2, 0, 0, aw, ah);
+        cb = wl_surface_frame(surf2);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf2);
+        if (!wait_frame_cb(dpy, probe, 6)) {
+            _exit(73);
+        }
+        if (!send_token(c2p[1], 'G') || !wait_token(p2c[0], 'g')) {
+            _exit(74);
+        }
+
+        munmap(mapa, abytes);
+        close(fda);
+        munmap(map2, buf2_bytes);
+        close(fd2);
+        _exit(0);
+    }
+
+    close(c2p[1]);
+    close(p2c[0]);
+
+    const uint32_t backdrop = gfx::Color::rgb(18, 28, 46).to_argb();
+
+    /* Check A: attach without commit has not mapped or painted anything. */
+    assert(pump_until_token(compositor, c2p[0]) == 'A');
+    assert(compositor.stats().mapped_surfaces == 0);
+    assert(pixel_at(headless, 64, 64) == backdrop);
+    assert(send_token(p2c[1], 'a'));
+
+    /* Check B: committed b2 (0x33aa5522 -> opaque 0xffaa5522) persists after pool/buffer destroy. */
+    assert(pump_until_token(compositor, c2p[0]) == 'B');
+    assert(compositor.stats().mapped_surfaces == 1);
+    assert(compositor.stats().committed_buffers == 1);
+    assert(pixel_at(headless, 10, 10) == backdrop);
+    assert(pixel_at(headless, 64, 64) == 0xffaa5522u);
+    assert(pixel_at(headless, 183, 143) == 0xffaa5522u);
+    assert(pixel_at(headless, 184, 144) == backdrop);
+    /* Force a full redraw via cursor move to confirm compositor-owned texture stays intact. */
+    struct gfx_input_event mv{};
+    mv.type = GFX_INPUT_POINTER_ABS;
+    mv.x = 500;
+    mv.y = 400;
+    compositor.feed_input_event(mv);
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(headless, 64, 64) == 0xffaa5522u);
+    assert(send_token(p2c[1], 'b'));
+
+    /* Check C: partial damage updated only [10..30) x [10..30) in surface coords. */
+    assert(pump_until_token(compositor, c2p[0]) == 'C');
+    assert(pixel_at(headless, 64 + 15, 64 + 15) == 0xff2244eeu);
+    assert(pixel_at(headless, 64 + 2, 64 + 2) == 0xffaa5522u);
+    assert(send_token(p2c[1], 'c'));
+
+    /* Check D: INT32_MAX damage updated the full surface cleanly. */
+    assert(pump_until_token(compositor, c2p[0]) == 'D');
+    assert(pixel_at(headless, 64 + 2, 64 + 2) == 0xff2244eeu);
+    assert(send_token(p2c[1], 'd'));
+
+    /* Check E: resized surf1 at (74, 70) 160x100 + premultiplied ARGB8888 surf2 at (112, 100) 140x100. */
+    assert(pump_until_token(compositor, c2p[0]) == 'E');
+    assert(compositor.stats().mapped_surfaces == 2);
+    assert(pixel_at(headless, 65, 65) == backdrop);
+    assert(pixel_at(headless, 74, 70) == 0xff108040u);
+    /* Transparent half of surf2 over surf1 shows surf1 untouched. */
+    assert(pixel_at(headless, 120, 110) == 0xff108040u);
+    /* 50% premultiplied red (0x80800000) over surf1 (16, 128, 64) -> (136, 64, 32). */
+    assert(pixel_at(headless, 190, 110) == gfx::Color::rgb(136, 64, 32).to_argb());
+    /* 50% premultiplied red (0x80800000) over backdrop (18, 28, 46) -> (137, 14, 23). */
+    assert(pixel_at(headless, 240, 110) == gfx::Color::rgb(137, 14, 23).to_argb());
+    /* Opaque green patch in surf2 bottom-right. */
+    assert(pixel_at(headless, 240, 190) == 0xff00cc44u);
+    assert(send_token(p2c[1], 'e'));
+
+    /* Check F: unmap via NULL attach + destroyed pending buffer cleanly clear screen. */
+    assert(pump_until_token(compositor, c2p[0]) == 'F');
+    assert(compositor.stats().mapped_surfaces == 0);
+    assert(pixel_at(headless, 120, 110) == backdrop);
+    assert(pixel_at(headless, 240, 190) == backdrop);
+    assert(send_token(p2c[1], 'f'));
+
+    /* Check G: surf2 visible again, then client exits abruptly -> screen restored to backdrop. */
+    assert(pump_until_token(compositor, c2p[0]) == 'G');
+    assert(compositor.stats().mapped_surfaces == 1);
+    assert(pixel_at(headless, 240, 190) == 0xff00cc44u);
+    assert(send_token(p2c[1], 'g'));
+
+    close(c2p[0]);
+    close(p2c[1]);
+    assert(pump_until_exit(compositor, child) == 0);
+    assert(compositor.stats().active_clients == 0);
+    assert(compositor.stats().mapped_surfaces == 0);
+    assert(pixel_at(headless, 240, 190) == backdrop);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
+void test_shm_errors_and_sigbus_resilience() {
+    char tmp_dir[] = "/tmp/winlinux-comp-err-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(320, 240, 60, "ERR-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    /* 1. Invalid stride (< width * 4 for XRGB8888): client disconnected with EPROTO. */
+    pid_t bad_stride = fork();
+    assert(bad_stride >= 0);
+    if (bad_stride == 0) {
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(80);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        if (!probe.compositor || !probe.shm) {
+            _exit(81);
+        }
+        int fd = create_shm_fd(4096);
+        struct wl_shm_pool *pool = wl_shm_create_pool(probe.shm, fd, 4096);
+        /* Passes libwayland's stride >= width check, must be rejected by compositor (< width*4). */
+        struct wl_buffer *buf =
+            wl_shm_pool_create_buffer(pool, 0, 32, 32, 32, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surf = wl_compositor_create_surface(probe.compositor);
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_commit(surf);
+        int rc = wl_display_roundtrip(dpy);
+        int err = wl_display_get_error(dpy);
+        close(fd);
+        wl_display_disconnect(dpy);
+        _exit((rc < 0 && err == EPROTO) ? 0 : 82);
+    }
+    assert(pump_until_exit(compositor, bad_stride) == 0);
+    assert(compositor.stats().active_clients == 0);
+    assert(compositor.stats().mapped_surfaces == 0);
+
+    /* 2. Invalid buffer scale (<= 0): client disconnected with EPROTO. */
+    pid_t bad_scale = fork();
+    assert(bad_scale >= 0);
+    if (bad_scale == 0) {
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(83);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        struct wl_surface *surf = wl_compositor_create_surface(probe.compositor);
+        wl_surface_set_buffer_scale(surf, 0);
+        int rc = wl_display_roundtrip(dpy);
+        int err = wl_display_get_error(dpy);
+        wl_display_disconnect(dpy);
+        _exit((rc < 0 && err == EPROTO) ? 0 : 84);
+    }
+    assert(pump_until_exit(compositor, bad_scale) == 0);
+    assert(compositor.stats().active_clients == 0);
+
+    /* 3. Truncated SHM fd causing SIGBUS during compositor upload: compositor survives! */
+    pid_t trunc_client = fork();
+    assert(trunc_client >= 0);
+    if (trunc_client == 0) {
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(85);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        int fd = create_shm_fd(4096);
+        struct wl_shm_pool *pool = wl_shm_create_pool(probe.shm, fd, 4096);
+        struct wl_buffer *buf =
+            wl_shm_pool_create_buffer(pool, 0, 32, 32, 128, WL_SHM_FORMAT_XRGB8888);
+        /* Truncate file to 0 bytes so compositor's mmap read raises SIGBUS. */
+        if (ftruncate(fd, 0) < 0) {
+            _exit(86);
+        }
+        struct wl_surface *surf = wl_compositor_create_surface(probe.compositor);
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_commit(surf);
+        int rc = wl_display_roundtrip(dpy);
+        int err = wl_display_get_error(dpy);
+        close(fd);
+        wl_display_disconnect(dpy);
+        _exit((rc < 0 && err == EPROTO) ? 0 : 87);
+    }
+    assert(pump_until_exit(compositor, trunc_client) == 0);
+    assert(compositor.stats().active_clients == 0);
+    assert(compositor.stats().mapped_surfaces == 0);
+
+    /* 4. Healthy client still renders cleanly after all protocol errors and SIGBUS recovery. */
+    int c2p[2] = {-1, -1};
+    int p2c[2] = {-1, -1};
+    assert(pipe(c2p) == 0 && pipe(p2c) == 0);
+    pid_t ok_client = fork();
+    assert(ok_client >= 0);
+    if (ok_client == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) {
+            _exit(88);
+        }
+        ClientProbeState probe{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &registry_listener, &probe);
+        wl_display_roundtrip(dpy);
+        int fd = create_shm_fd(64u * 64u * 4u);
+        auto *map = static_cast<uint32_t *>(
+            mmap(nullptr, 64u * 64u * 4u, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+        fill_u32(map, 64u * 64u, 0x0000cc88u);
+        struct wl_shm_pool *pool = wl_shm_create_pool(probe.shm, fd, 64 * 64 * 4);
+        struct wl_buffer *buf =
+            wl_shm_pool_create_buffer(pool, 0, 64, 64, 64 * 4, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surf = wl_compositor_create_surface(probe.compositor);
+        wl_surface_attach(surf, buf, 0, 0);
+        struct wl_callback *cb = wl_surface_frame(surf);
+        wl_callback_add_listener(cb, &frame_listener, &probe);
+        wl_surface_commit(surf);
+        if (!wait_frame_cb(dpy, probe, 1)) {
+            _exit(89);
+        }
+        if (!send_token(c2p[1], 'K') || !wait_token(p2c[0], 'k')) {
+            _exit(90);
+        }
+        munmap(map, 64u * 64u * 4u);
+        close(fd);
+        wl_buffer_destroy(buf);
+        wl_shm_pool_destroy(pool);
+        wl_surface_destroy(surf);
+        wl_shm_destroy(probe.shm);
+        wl_output_release(probe.output);
+        wl_compositor_destroy(probe.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(c2p[1]);
+    close(p2c[0]);
+    assert(pump_until_token(compositor, c2p[0]) == 'K');
+    assert(pixel_at(headless, 64, 64) == 0xff00cc88u);
+    assert(send_token(p2c[1], 'k'));
+    close(c2p[0]);
+    close(p2c[1]);
+    assert(pump_until_exit(compositor, ok_client) == 0);
+
+    compositor.destroy();
     rmdir(tmp_dir);
 }
 
@@ -421,6 +1012,8 @@ void test_custom_socket_name() {
 
 int main() {
     test_compositor_lifecycle_clients_and_input();
+    test_shm_buffers_alpha_damage_and_resize();
+    test_shm_errors_and_sigbus_resilience();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

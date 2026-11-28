@@ -29,6 +29,12 @@ class DrmOutput {
     static bool s_begin_frame(void *ctx);
     static void s_clear(void *ctx, gfx::Color color);
     static void s_fill_rect(void *ctx, gfx::Rect rect, gfx::Color color);
+    static SurfaceTexture s_upload_shm(void *ctx, SurfaceTexture existing, const void *pixels,
+                                       int32_t width, int32_t height, uint32_t stride_bytes,
+                                       BufferFormat format, const gfx::Rect *damage);
+    static void s_destroy_texture(void *ctx, SurfaceTexture tex);
+    static void s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
+                               const gfx::Rect *clip);
     static void s_draw_cursor(void *ctx, const gfx::Cursor &cursor);
     static bool s_present(void *ctx, const gfx::Rect *damage, size_t damage_count,
                           bool *out_flip_pending);

@@ -6,6 +6,190 @@
 
 namespace comp {
 
+namespace {
+
+constexpr uint32_t div255_round(uint32_t x) {
+    return (x + 128u + ((x + 128u) >> 8)) >> 8;
+}
+
+/* Porter-Duff source-over of premultiplied ARGB8888 src over dst (0xAARRGGBB). */
+inline uint32_t blend_premul_argb(uint32_t dst, uint32_t src) {
+    uint32_t sa = (src >> 24) & 0xffu;
+    if (sa == 0u) {
+        return dst;
+    }
+    if (sa == 255u) {
+        return src;
+    }
+    uint32_t inv_sa = 255u - sa;
+    uint32_t da = (dst >> 24) & 0xffu;
+    uint32_t dr = (dst >> 16) & 0xffu;
+    uint32_t dg = (dst >> 8) & 0xffu;
+    uint32_t db = dst & 0xffu;
+
+    uint32_t sr = (src >> 16) & 0xffu;
+    uint32_t sg = (src >> 8) & 0xffu;
+    uint32_t sb = src & 0xffu;
+
+    uint32_t out_a = sa + div255_round(da * inv_sa);
+    uint32_t out_r = sr + div255_round(dr * inv_sa);
+    uint32_t out_g = sg + div255_round(dg * inv_sa);
+    uint32_t out_b = sb + div255_round(db * inv_sa);
+    if (out_a > 255u) {
+        out_a = 255u;
+    }
+    if (out_r > 255u) {
+        out_r = 255u;
+    }
+    if (out_g > 255u) {
+        out_g = 255u;
+    }
+    if (out_b > 255u) {
+        out_b = 255u;
+    }
+    return (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
+}
+
+/* Copies copy_rect rows from an SHM pixel buffer into tex (handling unaligned stride/offset). */
+void copy_shm_rows(SoftTexture *tex, const void *src_pixels, uint32_t stride_bytes,
+                   BufferFormat format, gfx::Rect copy_rect) {
+    if (copy_rect.empty()) {
+        return;
+    }
+    const auto *src_base = static_cast<const uint8_t *>(src_pixels);
+    int32_t y_end = static_cast<int32_t>(copy_rect.bottom());
+    size_t row_bytes = static_cast<size_t>(copy_rect.w) * sizeof(uint32_t);
+
+    if (format == BufferFormat::Argb8888) {
+        for (int32_t y = copy_rect.y; y < y_end; y++) {
+            const uint8_t *src_row = src_base + static_cast<size_t>(y) * stride_bytes +
+                                     static_cast<size_t>(copy_rect.x) * sizeof(uint32_t);
+            uint32_t *dst_row = tex->pixels + static_cast<size_t>(y) * static_cast<size_t>(tex->width) +
+                                static_cast<size_t>(copy_rect.x);
+            memcpy(dst_row, src_row, row_bytes);
+        }
+        return;
+    }
+
+    /* XRGB8888: ignore top 8 bits and normalize to opaque 0xFF. */
+    for (int32_t y = copy_rect.y; y < y_end; y++) {
+        const uint8_t *src_row = src_base + static_cast<size_t>(y) * stride_bytes +
+                                 static_cast<size_t>(copy_rect.x) * sizeof(uint32_t);
+        uint32_t *dst_row = tex->pixels + static_cast<size_t>(y) * static_cast<size_t>(tex->width) +
+                            static_cast<size_t>(copy_rect.x);
+        for (int32_t dx = 0; dx < copy_rect.w; dx++) {
+            uint32_t px = 0;
+            memcpy(&px, src_row + static_cast<size_t>(dx) * sizeof(uint32_t), sizeof(px));
+            dst_row[dx] = px | 0xff000000u;
+        }
+    }
+}
+
+} // namespace
+
+SoftTexture *soft_texture_upload(SoftTexture *existing, const void *src_pixels, int32_t width,
+                                 int32_t height, uint32_t stride_bytes, BufferFormat format,
+                                 const gfx::Rect *damage) {
+    if (!src_pixels || width <= 0 || height <= 0 || width > MAX_SURFACE_DIM ||
+        height > MAX_SURFACE_DIM) {
+        return nullptr;
+    }
+    uint64_t pixel_count = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+    if (pixel_count == 0 || pixel_count > MAX_SURFACE_PIXELS) {
+        return nullptr;
+    }
+    if (static_cast<uint64_t>(stride_bytes) < static_cast<uint64_t>(width) * sizeof(uint32_t)) {
+        return nullptr;
+    }
+
+    gfx::Rect full{0, 0, width, height};
+    if (existing && existing->pixels && existing->width == width && existing->height == height) {
+        gfx::Rect copy_rect = full;
+        if (damage && existing->format == format) {
+            copy_rect = full.intersect(*damage);
+        }
+        existing->format = format;
+        copy_shm_rows(existing, src_pixels, stride_bytes, format, copy_rect);
+        return existing;
+    }
+
+    auto *tex = static_cast<SoftTexture *>(calloc(1, sizeof(SoftTexture)));
+    if (!tex) {
+        return nullptr;
+    }
+    auto *pixels = static_cast<uint32_t *>(malloc(static_cast<size_t>(pixel_count) * sizeof(uint32_t)));
+    if (!pixels) {
+        free(tex);
+        return nullptr;
+    }
+    tex->pixels = pixels;
+    tex->width = width;
+    tex->height = height;
+    tex->format = format;
+    copy_shm_rows(tex, src_pixels, stride_bytes, format, full);
+
+    soft_texture_destroy(existing);
+    return tex;
+}
+
+void soft_texture_destroy(SoftTexture *tex) {
+    if (!tex) {
+        return;
+    }
+    free(tex->pixels);
+    free(tex);
+}
+
+void soft_texture_blit(uint32_t *dst_pixels, int32_t dst_w, int32_t dst_h,
+                       uint32_t dst_stride_bytes, const SoftTexture *tex, int32_t dst_x,
+                       int32_t dst_y, const gfx::Rect *clip) {
+    if (!dst_pixels || dst_w <= 0 || dst_h <= 0 || !tex || !tex->pixels || tex->width <= 0 ||
+        tex->height <= 0) {
+        return;
+    }
+    if (static_cast<uint64_t>(dst_stride_bytes) < static_cast<uint64_t>(dst_w) * sizeof(uint32_t)) {
+        return;
+    }
+
+    gfx::Rect clip_rect{0, 0, dst_w, dst_h};
+    if (clip) {
+        clip_rect = clip_rect.intersect(*clip);
+    }
+    gfx::Rect area = gfx::Rect{dst_x, dst_y, tex->width, tex->height}.intersect(clip_rect);
+    if (area.empty()) {
+        return;
+    }
+
+    int32_t src_x0 = area.x - dst_x;
+    int32_t src_y0 = area.y - dst_y;
+    auto *dst_base = reinterpret_cast<uint8_t *>(dst_pixels);
+
+    if (tex->format == BufferFormat::Xrgb8888) {
+        size_t row_bytes = static_cast<size_t>(area.w) * sizeof(uint32_t);
+        for (int32_t dy = 0; dy < area.h; dy++) {
+            const uint32_t *src_row =
+                tex->pixels + static_cast<size_t>(src_y0 + dy) * static_cast<size_t>(tex->width) +
+                static_cast<size_t>(src_x0);
+            auto *dst_row = reinterpret_cast<uint32_t *>(
+                dst_base + static_cast<size_t>(area.y + dy) * dst_stride_bytes);
+            memcpy(dst_row + area.x, src_row, row_bytes);
+        }
+        return;
+    }
+
+    for (int32_t dy = 0; dy < area.h; dy++) {
+        const uint32_t *src_row =
+            tex->pixels + static_cast<size_t>(src_y0 + dy) * static_cast<size_t>(tex->width) +
+            static_cast<size_t>(src_x0);
+        auto *dst_row = reinterpret_cast<uint32_t *>(
+            dst_base + static_cast<size_t>(area.y + dy) * dst_stride_bytes);
+        uint32_t *dst_span = dst_row + area.x;
+        for (int32_t dx = 0; dx < area.w; dx++) {
+            dst_span[dx] = blend_premul_argb(dst_span[dx], src_row[dx]);
+        }
+    }
+}
+
 HeadlessOutput::HeadlessOutput()
     : front_(nullptr),
       back_(nullptr),
@@ -107,6 +291,30 @@ void HeadlessOutput::s_fill_rect(void *ctx, gfx::Rect rect, gfx::Color color) {
     canvas.fill_rect(rect, color);
 }
 
+SurfaceTexture HeadlessOutput::s_upload_shm(void *ctx, SurfaceTexture existing, const void *pixels,
+                                            int32_t width, int32_t height, uint32_t stride_bytes,
+                                            BufferFormat format, const gfx::Rect *damage) {
+    (void)ctx;
+    return soft_texture_upload(static_cast<SoftTexture *>(existing), pixels, width, height,
+                               stride_bytes, format, damage);
+}
+
+void HeadlessOutput::s_destroy_texture(void *ctx, SurfaceTexture tex) {
+    (void)ctx;
+    soft_texture_destroy(static_cast<SoftTexture *>(tex));
+}
+
+void HeadlessOutput::s_blit_texture(void *ctx, SurfaceTexture tex, int32_t dst_x, int32_t dst_y,
+                                    const gfx::Rect *clip) {
+    auto *self = static_cast<HeadlessOutput *>(ctx);
+    if (!self->in_frame_ || !self->back_) {
+        return;
+    }
+    uint32_t stride = static_cast<uint32_t>(self->width_) * sizeof(uint32_t);
+    soft_texture_blit(self->back_, self->width_, self->height_, stride,
+                      static_cast<const SoftTexture *>(tex), dst_x, dst_y, clip);
+}
+
 void HeadlessOutput::s_draw_cursor(void *ctx, const gfx::Cursor &cursor) {
     auto *self = static_cast<HeadlessOutput *>(ctx);
     if (!self->in_frame_ || !self->back_) {
@@ -189,6 +397,9 @@ Output HeadlessOutput::output() {
         &HeadlessOutput::s_begin_frame,
         &HeadlessOutput::s_clear,
         &HeadlessOutput::s_fill_rect,
+        &HeadlessOutput::s_upload_shm,
+        &HeadlessOutput::s_destroy_texture,
+        &HeadlessOutput::s_blit_texture,
         &HeadlessOutput::s_draw_cursor,
         &HeadlessOutput::s_present,
         &HeadlessOutput::s_handle_page_flip,
