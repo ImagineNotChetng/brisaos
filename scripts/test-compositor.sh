@@ -140,22 +140,22 @@ echo "[PASS] compositor started (pid=$COMP_PID), opened wayland-0 socket, and pr
 
 check_command "ls /run/user/0" "wayland-0"
 
-# 1. Connect real libwayland-client binary over /run/user/0/wayland-0 and verify wl_compositor, wl_output, wl_shm.
-check_command "test_wl_client" "shm=argb,xrgb buf=160x120 fmt=xrgb released=1 frame_cb=1"
+# 1. Connect real libwayland-client binary over /run/user/0/wayland-0 and verify wl_compositor, wl_output, wl_shm, wl_seat.
+check_command "test_wl_client" "shm=argb,xrgb seat=seat0"
 check_command "echo \$?" "0"
 
 # 2. Simulate an abrupt client disconnect right after SHM commit, then confirm next client works.
 check_command "test_wl_client --crash" "[OK] wl_client: abrupt disconnect simulated"
-check_command "test_wl_client" "released=1 frame_cb=1"
+check_command "test_wl_client" "repeat=25,400 buf=160x120 fmt=xrgb released=1 frame_cb=1"
 echo "[PASS] compositor handled abrupt SHM client disconnect and accepted subsequent Wayland client"
 
 # 3. Run two concurrent SHM clients (opaque XRGB8888 + 50% premultiplied ARGB8888) and verify pixels.
-printf 'test_wl_client --size 180x120 --color 208040 --hold &\n' >&"$QIN"
+printf 'test_wl_client --label c1 --log-input --size 180x120 --color 208040 --hold &\n' >&"$QIN"
 wait_for "fmt=xrgb released=1 frame_cb=1" "$STEP_TIMEOUT"
 C1_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 [ -n "$C1_PID" ] || fail "could not extract first wl_client PID"
 
-printf 'test_wl_client --size 180x120 --color ff0000 --alpha 80 --hold &\n' >&"$QIN"
+printf 'test_wl_client --label c2 --log-input --size 180x120 --color ff0000 --alpha 80 --hold &\n' >&"$QIN"
 wait_for "fmt=argb released=1 frame_cb=1" "$STEP_TIMEOUT"
 C2_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 [ -n "$C2_PID" ] || fail "could not extract second wl_client PID"
@@ -257,6 +257,50 @@ if get_px(493, 247) != white:
 
 print("[PASS] compositor screendump verified: XRGB8888 surface, premultiplied ARGB8888 blending, and cursor")
 EOF
+
+# 4d. Test real PS/2 pointer focus, click-to-focus, and keyboard routing across both Wayland clients.
+# Use log-offset checks because mon_cmds() advances BUF across multiple monitor prompts.
+wait_log_since() {
+    local offset=$1 pattern=$2 deadline=$((SECONDS + $3)) chunk rc
+    while ! tail -c +"$((offset + 1))" "$LOG" | grep -Fq "$pattern"; do
+        [[ $BUF == *"Kernel panic"* ]] && fail "kernel panic"
+        (( SECONDS >= deadline )) && fail "timed out waiting for '$pattern' in log"
+        chunk=""
+        IFS= read -r -t 1 -N 4096 chunk <&"$QOUT"
+        rc=$?
+        BUF+=$chunk
+        printf '%s' "$chunk" >> "$LOG"
+        (( rc == 1 )) && [[ -z $chunk ]] && fail "QEMU exited while waiting for '$pattern'"
+    done
+}
+
+# Cursor is at (510,250). Move in <=120px PS/2 steps to (90,82) inside c1's exposed area [64..112)x[64..100).
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_move -105 -42" "mouse_move -105 -42" "mouse_move -105 -42" "mouse_move -105 -42"
+wait_log_since "$MARK" "[INPUT:c1] ptr_enter 26,18" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_button 1" "mouse_button 0"
+wait_log_since "$MARK" "[INPUT:c2] kbd_leave" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c1] kbd_enter" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c1] ptr_button 272 0" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey a"
+wait_log_since "$MARK" "[INPUT:c1] kbd_key 30 1" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c1] kbd_key 30 0" "$STEP_TIMEOUT"
+# Now click c2's exposed bottom-right at (260,200) and verify keyboard focus transfers back to c2.
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_move 100 60" "mouse_move 70 58"
+wait_log_since "$MARK" "[INPUT:c2] ptr_enter" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_button 1" "mouse_button 0"
+wait_log_since "$MARK" "[INPUT:c1] kbd_leave" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c2] kbd_enter" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c2] ptr_button 272 0" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey b"
+wait_log_since "$MARK" "[INPUT:c2] kbd_key 48 1" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[INPUT:c2] kbd_key 48 0" "$STEP_TIMEOUT"
+echo "[PASS] real QEMU pointer enter, click-to-focus, and keyboard routing verified across two clients"
 
 # 5. Terminate both SHM clients and confirm their surfaces disappear from screen.
 printf 'kill %s %s\n' "$C1_PID" "$C2_PID" >&"$QIN"

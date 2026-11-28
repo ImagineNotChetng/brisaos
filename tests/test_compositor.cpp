@@ -5,6 +5,7 @@
 #include "compositor.hpp"
 #include "output.hpp"
 #include "region.hpp"
+#include "xkb_keymap.hpp"
 
 #include <assert.h>
 #include <errno.h>
@@ -1395,14 +1396,650 @@ void test_composition_stacking_alpha_damage_and_idle() {
     rmdir(tmp_dir);
 }
 
+void test_xkb_keymap_generation() {
+    struct gfx_keymap km;
+    gfx_keymap_init(&km);
+    assert(gfx_keymap_load_file(&km, "share/keymaps/es.map") == 0);
+
+    char buf[32768];
+    size_t len = comp::generate_xkb_keymap(&km, buf, sizeof(buf));
+    assert(len > 500 && len < sizeof(buf));
+    assert(strstr(buf, "xkb_keymap {") != nullptr);
+    assert(strstr(buf, "xkb_keycodes") != nullptr);
+    assert(strstr(buf, "xkb_types") != nullptr);
+    assert(strstr(buf, "xkb_compatibility") != nullptr);
+    assert(strstr(buf, "xkb_symbols \"winlinux_es\"") != nullptr);
+    assert(strstr(buf, "U00F1") != nullptr);      /* ñ in es.map */
+    assert(strstr(buf, "U20AC") != nullptr);      /* € in es.map */
+    assert(strstr(buf, "dead_acute") != nullptr); /* dead_acute in es.map */
+    assert(strstr(buf, "modifier_map Shift") != nullptr);
+
+    uint32_t fd_size = 0;
+    int fd = comp::create_xkb_keymap_fd(&km, &fd_size);
+    assert(fd >= 0 && fd_size == len + 1);
+    auto *mapped = static_cast<char *>(mmap(nullptr, fd_size, PROT_READ, MAP_PRIVATE, fd, 0));
+    assert(mapped != MAP_FAILED);
+    assert(mapped[fd_size - 1] == '\0');
+    assert(memcmp(mapped, buf, len) == 0);
+    munmap(mapped, fd_size);
+    close(fd);
+}
+
+struct InputClientState {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    uint32_t seat_caps;
+    char seat_name[32];
+
+    uint32_t keymap_format;
+    uint32_t keymap_size;
+    bool keymap_valid_xkb;
+    int32_t repeat_rate;
+    int32_t repeat_delay;
+    int repeat_info_count;
+
+    int ptr_enter_count;
+    int ptr_leave_count;
+    int ptr_motion_count;
+    int ptr_button_count;
+    int ptr_axis_count;
+    int ptr_frame_count;
+    uint32_t last_ptr_enter_serial;
+    int32_t last_ptr_x;
+    int32_t last_ptr_y;
+    uint32_t last_button;
+    uint32_t last_button_state;
+    int32_t last_axis_discrete;
+    int32_t last_axis_val;
+
+    int kbd_enter_count;
+    int kbd_leave_count;
+    int kbd_key_count;
+    int kbd_mods_count;
+    uint32_t last_key;
+    uint32_t last_key_state;
+    uint32_t last_mods_depressed;
+    uint32_t last_mods_locked;
+};
+
+void inp_ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s,
+                   wl_fixed_t sx, wl_fixed_t sy) {
+    (void)p;
+    (void)s;
+    auto *st = static_cast<InputClientState *>(data);
+    st->ptr_enter_count++;
+    st->last_ptr_enter_serial = serial;
+    st->last_ptr_x = wl_fixed_to_int(sx);
+    st->last_ptr_y = wl_fixed_to_int(sy);
+}
+void inp_ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)p;
+    (void)serial;
+    (void)s;
+    static_cast<InputClientState *>(data)->ptr_leave_count++;
+}
+void inp_ptr_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t sx, wl_fixed_t sy) {
+    (void)p;
+    (void)t;
+    auto *st = static_cast<InputClientState *>(data);
+    st->ptr_motion_count++;
+    st->last_ptr_x = wl_fixed_to_int(sx);
+    st->last_ptr_y = wl_fixed_to_int(sy);
+}
+void inp_ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t btn,
+                    uint32_t state) {
+    (void)p;
+    (void)serial;
+    (void)t;
+    auto *st = static_cast<InputClientState *>(data);
+    st->ptr_button_count++;
+    st->last_button = btn;
+    st->last_button_state = state;
+}
+void inp_ptr_axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t val) {
+    (void)p;
+    (void)t;
+    (void)axis;
+    auto *st = static_cast<InputClientState *>(data);
+    st->ptr_axis_count++;
+    st->last_axis_val = wl_fixed_to_int(val);
+}
+void inp_ptr_frame(void *data, struct wl_pointer *p) {
+    (void)p;
+    static_cast<InputClientState *>(data)->ptr_frame_count++;
+}
+void inp_ptr_axis_source(void *data, struct wl_pointer *p, uint32_t src) {
+    (void)data;
+    (void)p;
+    (void)src;
+}
+void inp_ptr_axis_stop(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis) {
+    (void)data;
+    (void)p;
+    (void)t;
+    (void)axis;
+}
+void inp_ptr_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete) {
+    (void)p;
+    (void)axis;
+    static_cast<InputClientState *>(data)->last_axis_discrete = discrete;
+}
+
+const struct wl_pointer_listener *get_inp_ptr_listener() {
+    static struct wl_pointer_listener l;
+    static bool ready = false;
+    if (!ready) {
+        memset(&l, 0, sizeof(l));
+        l.enter = inp_ptr_enter;
+        l.leave = inp_ptr_leave;
+        l.motion = inp_ptr_motion;
+        l.button = inp_ptr_button;
+        l.axis = inp_ptr_axis;
+        l.frame = inp_ptr_frame;
+        l.axis_source = inp_ptr_axis_source;
+        l.axis_stop = inp_ptr_axis_stop;
+        l.axis_discrete = inp_ptr_axis_discrete;
+        ready = true;
+    }
+    return &l;
+}
+
+void inp_kbd_keymap(void *data, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size) {
+    (void)k;
+    auto *st = static_cast<InputClientState *>(data);
+    st->keymap_format = fmt;
+    st->keymap_size = size;
+    if (fd >= 0 && size > 0) {
+        auto *m = static_cast<char *>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+        if (m != MAP_FAILED) {
+            st->keymap_valid_xkb =
+                (m[size - 1] == '\0' && strstr(m, "xkb_keymap {") != nullptr &&
+                 strstr(m, "xkb_symbols") != nullptr);
+            munmap(m, size);
+        }
+        close(fd);
+    }
+}
+void inp_kbd_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+                   struct wl_array *keys) {
+    (void)k;
+    (void)serial;
+    (void)s;
+    (void)keys;
+    static_cast<InputClientState *>(data)->kbd_enter_count++;
+}
+void inp_kbd_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    (void)k;
+    (void)serial;
+    (void)s;
+    static_cast<InputClientState *>(data)->kbd_leave_count++;
+}
+void inp_kbd_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key,
+                 uint32_t state) {
+    (void)k;
+    (void)serial;
+    (void)t;
+    auto *st = static_cast<InputClientState *>(data);
+    st->kbd_key_count++;
+    st->last_key = key;
+    st->last_key_state = state;
+}
+void inp_kbd_mods(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat,
+                  uint32_t lock, uint32_t grp) {
+    (void)k;
+    (void)serial;
+    (void)lat;
+    (void)grp;
+    auto *st = static_cast<InputClientState *>(data);
+    st->kbd_mods_count++;
+    st->last_mods_depressed = dep;
+    st->last_mods_locked = lock;
+}
+void inp_kbd_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {
+    (void)k;
+    auto *st = static_cast<InputClientState *>(data);
+    st->repeat_rate = rate;
+    st->repeat_delay = delay;
+    st->repeat_info_count++;
+}
+
+const struct wl_keyboard_listener inp_kbd_listener = {
+    inp_kbd_keymap, inp_kbd_enter, inp_kbd_leave, inp_kbd_key, inp_kbd_mods, inp_kbd_repeat,
+};
+
+void inp_seat_caps(void *data, struct wl_seat *seat, uint32_t caps) {
+    auto *st = static_cast<InputClientState *>(data);
+    st->seat_caps = caps;
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) != 0 && !st->pointer) {
+        st->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(st->pointer, get_inp_ptr_listener(), st);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0 && !st->keyboard) {
+        st->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(st->keyboard, &inp_kbd_listener, st);
+    }
+}
+void inp_seat_name(void *data, struct wl_seat *seat, const char *name) {
+    (void)seat;
+    auto *st = static_cast<InputClientState *>(data);
+    snprintf(st->seat_name, sizeof(st->seat_name), "%s", name ? name : "");
+}
+
+const struct wl_seat_listener inp_seat_listener = {
+    inp_seat_caps,
+    inp_seat_name,
+};
+
+void inp_reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
+                    uint32_t version) {
+    auto *st = static_cast<InputClientState *>(data);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        st->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, version < 4u ? version : 4u));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        st->shm = static_cast<struct wl_shm *>(
+            wl_registry_bind(reg, name, &wl_shm_interface, version < 1u ? version : 1u));
+    } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+        st->seat = static_cast<struct wl_seat *>(
+            wl_registry_bind(reg, name, &wl_seat_interface, version < 7u ? version : 7u));
+        wl_seat_add_listener(st->seat, &inp_seat_listener, st);
+    }
+}
+
+const struct wl_registry_listener inp_reg_listener = {
+    inp_reg_global,
+    on_registry_remove,
+};
+
+void test_input_routing_focus_click_and_repeat() {
+    char tmp_dir[] = "/tmp/winlinux-comp-inp-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "INP-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.repeat_rate = 50; /* fast repeat for deterministic test timing */
+    cfg.repeat_delay = 25;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    /* Spawn Client A (surfA 200x160 at (64,64) with click-through hole [0..40)x[0..40)). */
+    int a_c2p[2] = {-1, -1}, a_p2c[2] = {-1, -1};
+    int b_c2p[2] = {-1, -1}, b_p2c[2] = {-1, -1};
+    assert(pipe(a_c2p) == 0 && pipe(a_p2c) == 0 && pipe(b_c2p) == 0 && pipe(b_p2c) == 0);
+
+    pid_t pid_a = fork();
+    assert(pid_a >= 0);
+    if (pid_a == 0) {
+        close(a_c2p[0]);
+        close(a_p2c[1]);
+        close(b_c2p[0]);
+        close(b_c2p[1]);
+        close(b_p2c[0]);
+        close(b_p2c[1]);
+
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) _exit(10);
+        InputClientState st{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &inp_reg_listener, &st);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!st.compositor || !st.shm || !st.seat || !st.pointer || !st.keyboard ||
+            strcmp(st.seat_name, "seat0") != 0 ||
+            st.keymap_format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || !st.keymap_valid_xkb ||
+            st.repeat_rate != 50 || st.repeat_delay != 25) {
+            _exit(11);
+        }
+
+        const int32_t w = 200, h = 160;
+        const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        int fd = create_shm_fd(bytes);
+        auto *map =
+            static_cast<uint32_t *>(mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+        fill_u32(map, static_cast<size_t>(w) * static_cast<size_t>(h), 0x002266aau);
+        struct wl_shm_pool *pool = wl_shm_create_pool(st.shm, fd, static_cast<int32_t>(bytes));
+        struct wl_buffer *buf =
+            wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surf = wl_compositor_create_surface(st.compositor);
+
+        /* Input region covers whole surface EXCEPT top-left 40x40 corner. */
+        struct wl_region *inp_rgn = wl_compositor_create_region(st.compositor);
+        wl_region_add(inp_rgn, 0, 0, w, h);
+        wl_region_subtract(inp_rgn, 0, 0, 40, 40);
+        wl_surface_set_input_region(surf, inp_rgn);
+        wl_region_destroy(inp_rgn);
+
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_damage_buffer(surf, 0, 0, w, h);
+        wl_surface_commit(surf);
+        wl_display_roundtrip(dpy);
+        if (!send_token(a_c2p[1], '1') || !wait_token(a_p2c[0], '1')) _exit(12);
+
+        /* Wait until pointer enters surfA (after skipping click-through hole). */
+        while (st.ptr_enter_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(13);
+        }
+        if (st.last_ptr_x != 51 || st.last_ptr_y != 11 || st.ptr_frame_count < 1) _exit(14);
+        if (!send_token(a_c2p[1], '2') || !wait_token(a_p2c[0], '2')) _exit(15);
+
+        /* Wait for pointer leave (moved onto surfB), then re-enter + click-to-focus + KEY_C. */
+        while (st.ptr_leave_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(16);
+        }
+        if (!send_token(a_c2p[1], '3') || !wait_token(a_p2c[0], '3')) _exit(17);
+
+        /* Expect repeat_info update (30, 250), pointer re-enter, click, kbd enter, and KEY_C. */
+        while (st.kbd_key_count < 2 || st.repeat_rate != 30) {
+            if (wl_display_dispatch(dpy) < 0) _exit(18);
+        }
+        if (st.ptr_enter_count < 2 || st.ptr_button_count < 2 || st.last_button != BTN_LEFT ||
+            st.last_key != KEY_C || st.last_key_state != WL_KEYBOARD_KEY_STATE_RELEASED ||
+            st.repeat_delay != 250) {
+            _exit(19);
+        }
+        if (!send_token(a_c2p[1], '4') || !wait_token(a_p2c[0], '4')) _exit(20);
+
+        /* Implicit drag grab: press on surfA, drag to (400, 400) -> local (336, 336) without leave. */
+        int leaves_before_drag = st.ptr_leave_count;
+        while (st.last_ptr_x != 336 || st.last_ptr_y != 336) {
+            if (wl_display_dispatch(dpy) < 0) _exit(21);
+        }
+        if (st.ptr_leave_count != leaves_before_drag) _exit(22);
+        if (!send_token(a_c2p[1], '5') || !wait_token(a_p2c[0], '5')) _exit(23);
+
+        /* Button released outside surfA -> pointer leave delivered. */
+        while (st.ptr_leave_count <= leaves_before_drag) {
+            if (wl_display_dispatch(dpy) < 0) _exit(24);
+        }
+        if (!send_token(a_c2p[1], '6') || !wait_token(a_p2c[0], '6')) _exit(25);
+
+        /* Re-enter surfA and set a custom 16x16 cyan cursor, then hide cursor with NULL. */
+        int enters_before = st.ptr_enter_count;
+        while (st.ptr_enter_count <= enters_before) {
+            if (wl_display_dispatch(dpy) < 0) _exit(26);
+        }
+        int cfd = create_shm_fd(16u * 16u * 4u);
+        auto *cmap = static_cast<uint32_t *>(
+            mmap(nullptr, 16u * 16u * 4u, PROT_READ | PROT_WRITE, MAP_SHARED, cfd, 0));
+        fill_u32(cmap, 16u * 16u, 0xff00eeffu);
+        struct wl_shm_pool *cpool = wl_shm_create_pool(st.shm, cfd, 16 * 16 * 4);
+        struct wl_buffer *cbuf =
+            wl_shm_pool_create_buffer(cpool, 0, 16, 16, 16 * 4, WL_SHM_FORMAT_ARGB8888);
+        struct wl_surface *csurf = wl_compositor_create_surface(st.compositor);
+        wl_pointer_set_cursor(st.pointer, st.last_ptr_enter_serial, csurf, 0, 0);
+        wl_surface_attach(csurf, cbuf, 0, 0);
+        wl_surface_commit(csurf);
+        wl_display_roundtrip(dpy);
+        if (!send_token(a_c2p[1], '7') || !wait_token(a_p2c[0], '7')) _exit(27);
+
+        wl_pointer_set_cursor(st.pointer, st.last_ptr_enter_serial, nullptr, 0, 0);
+        wl_display_roundtrip(dpy);
+        if (!send_token(a_c2p[1], '8') || !wait_token(a_p2c[0], '8')) _exit(28);
+
+        /* Disconnect cleanly -> parent verifies keyboard focus falls back to Client B. */
+        munmap(cmap, 16u * 16u * 4u);
+        close(cfd);
+        wl_buffer_destroy(cbuf);
+        wl_shm_pool_destroy(cpool);
+        wl_surface_destroy(csurf);
+        munmap(map, bytes);
+        close(fd);
+        wl_buffer_destroy(buf);
+        wl_shm_pool_destroy(pool);
+        wl_surface_destroy(surf);
+        wl_keyboard_release(st.keyboard);
+        wl_pointer_release(st.pointer);
+        wl_seat_release(st.seat);
+        wl_shm_destroy(st.shm);
+        wl_compositor_destroy(st.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+
+    close(a_c2p[1]);
+    close(a_p2c[0]);
+    assert(pump_until_token(compositor, a_c2p[0]) == '1');
+    uint32_t id_a = compositor.mapped_surface_id_at(0);
+    assert(id_a != 0);
+    assert(compositor.keyboard_focus_surface_id() == id_a);
+
+    /* Spawn Client B (surfB 200x160 at slot 1 -> (112,100), auto-focused on map). */
+    pid_t pid_b = fork();
+    assert(pid_b >= 0);
+    if (pid_b == 0) {
+        close(b_c2p[0]);
+        close(b_p2c[1]);
+        close(a_c2p[0]);
+        close(a_p2c[1]);
+
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) _exit(30);
+        InputClientState st{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &inp_reg_listener, &st);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!st.compositor || !st.shm || !st.seat || !st.pointer || !st.keyboard) _exit(31);
+
+        const int32_t w = 200, h = 160;
+        const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        int fd = create_shm_fd(bytes);
+        auto *map =
+            static_cast<uint32_t *>(mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+        fill_u32(map, static_cast<size_t>(w) * static_cast<size_t>(h), 0x0044aa44u);
+        struct wl_shm_pool *pool = wl_shm_create_pool(st.shm, fd, static_cast<int32_t>(bytes));
+        struct wl_buffer *buf =
+            wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+        struct wl_surface *surf = wl_compositor_create_surface(st.compositor);
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_damage_buffer(surf, 0, 0, w, h);
+        wl_surface_commit(surf);
+        wl_display_roundtrip(dpy);
+        if (!send_token(b_c2p[1], '1') || !wait_token(b_p2c[0], '1')) _exit(32);
+
+        /* Receive pointer enter on surfB, scroll wheel, Shift+KEY_A (evdev repeat filtered),
+         * CapsLock, KEY_B hold+release, then kbd_leave on click-to-focus to surfA.
+         */
+        while (st.kbd_leave_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(33);
+        }
+        /* Keys sent to surfB: LShift down, KEY_A down, KEY_A up (evdev val=2 ignored!), Caps down,
+         * Caps up, LShift up, KEY_B down, KEY_B up => exactly 8 wl_keyboard.key events.
+         */
+        if (st.ptr_enter_count < 1 || st.ptr_axis_count < 1 || st.last_axis_discrete != -1 ||
+            st.last_axis_val != -15 || st.kbd_enter_count < 1 || st.kbd_key_count != 8 ||
+            st.kbd_mods_count < 3 || st.last_mods_locked != 2u || st.last_mods_depressed != 0u) {
+            _exit(34);
+        }
+        if (!send_token(b_c2p[1], '2') || !wait_token(b_p2c[0], '2')) _exit(35);
+
+        /* Wait for keyboard focus fallback after Client A disconnects. */
+        int kbd_enters = st.kbd_enter_count;
+        while (st.kbd_enter_count <= kbd_enters) {
+            if (wl_display_dispatch(dpy) < 0) _exit(36);
+        }
+        if (!send_token(b_c2p[1], '3') || !wait_token(b_p2c[0], '3')) _exit(37);
+
+        munmap(map, bytes);
+        close(fd);
+        wl_buffer_destroy(buf);
+        wl_shm_pool_destroy(pool);
+        wl_surface_destroy(surf);
+        wl_keyboard_release(st.keyboard);
+        wl_pointer_release(st.pointer);
+        wl_seat_release(st.seat);
+        wl_shm_destroy(st.shm);
+        wl_compositor_destroy(st.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+
+    close(b_c2p[1]);
+    close(b_p2c[0]);
+    assert(pump_until_token(compositor, b_c2p[0]) == '1');
+    uint32_t id_b = compositor.mapped_surface_id_at(1);
+    assert(id_b != 0 && id_b != id_a);
+    assert(compositor.keyboard_focus_surface_id() == id_b);
+    assert(send_token(a_p2c[1], '1'));
+    assert(send_token(b_p2c[1], '1'));
+
+    auto send_abs = [&](int32_t x, int32_t y) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_ABS;
+        e.x = x;
+        e.y = y;
+        compositor.feed_input_event(e);
+    };
+    auto send_btn = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_BUTTON;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+    auto send_key = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_KEY;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+
+    /* 1. Move into surfA's click-through hole (70, 70) -> no pointer focus. */
+    send_abs(70, 70);
+    assert(compositor.pointer_focus_surface_id() == 0);
+    /* Move into exposed surfA at (115, 75) -> local (51, 11) -> enters surfA. */
+    send_abs(115, 75);
+    assert(compositor.pointer_focus_surface_id() == id_a);
+    assert(pump_until_token(compositor, a_c2p[0]) == '2');
+    assert(send_token(a_p2c[1], '2'));
+
+    /* 2. Move onto overlapping surfB at (150, 140) -> leaves surfA, enters surfB; scroll + keys. */
+    send_abs(150, 140);
+    assert(compositor.pointer_focus_surface_id() == id_b);
+    assert(pump_until_token(compositor, a_c2p[0]) == '3');
+
+    struct gfx_input_event scr{};
+    scr.type = GFX_INPUT_POINTER_SCROLL;
+    scr.dy = 1; /* scroll up -> Wayland vertical -15, discrete -1 */
+    compositor.feed_input_event(scr);
+
+    send_key(KEY_LEFTSHIFT, 1);
+    send_key(KEY_A, 1);
+    send_key(KEY_A, 2); /* evdev repeat must be filtered from wl_keyboard.key */
+    send_key(KEY_A, 0);
+    send_key(KEY_CAPSLOCK, 1);
+    send_key(KEY_CAPSLOCK, 0);
+    send_key(KEY_LEFTSHIFT, 0);
+
+    /* 3. Hold KEY_B and pump event loop to verify compositor key repeat timer fires >= 2 ticks. */
+    uint64_t ticks_before = compositor.stats().key_repeat_ticks;
+    send_key(KEY_B, 1);
+    for (int i = 0; i < 15 && compositor.stats().key_repeat_ticks < ticks_before + 2; i++) {
+        compositor.step(15);
+    }
+    assert(compositor.stats().key_repeat_ticks >= ticks_before + 2);
+    send_key(KEY_B, 0);
+    uint64_t ticks_after_release = compositor.stats().key_repeat_ticks;
+    compositor.step(30);
+    assert(compositor.stats().key_repeat_ticks == ticks_after_release);
+
+    /* Update key repeat parameters dynamically. */
+    compositor.set_key_repeat(30, 250);
+    assert(compositor.repeat_rate() == 30 && compositor.repeat_delay() == 250);
+
+    /* 4. Click-to-focus on exposed surfA at (115, 75) -> raises surfA, focuses Client A, sends KEY_C. */
+    send_abs(115, 75);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(compositor.mapped_surface_id_at(1) == id_a);
+    assert(compositor.keyboard_focus_surface_id() == id_a);
+    send_key(KEY_C, 1);
+    send_key(KEY_C, 0);
+
+    assert(send_token(a_p2c[1], '3'));
+    assert(pump_until_token(compositor, b_c2p[0]) == '2');
+    assert(pump_until_token(compositor, a_c2p[0]) == '4');
+    assert(send_token(a_p2c[1], '4'));
+
+    /* 5. Implicit drag grab: press on surfA, drag outside to (400, 400) while held -> stays focused. */
+    send_btn(BTN_LEFT, 1);
+    send_abs(400, 400);
+    assert(compositor.pointer_focus_surface_id() == id_a);
+    assert(pump_until_token(compositor, a_c2p[0]) == '5');
+    assert(send_token(a_p2c[1], '5'));
+
+    /* Release button at (400, 400) -> pointer leaves surfA. */
+    send_btn(BTN_LEFT, 0);
+    assert(compositor.pointer_focus_surface_id() == 0);
+    assert(pump_until_token(compositor, a_c2p[0]) == '6');
+    assert(send_token(a_p2c[1], '6'));
+
+    /* 6. Click on empty backdrop clears keyboard focus. */
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(compositor.keyboard_focus_surface_id() == 0);
+
+    /* 7. Re-enter surfA and click -> custom cyan cursor appears, then NULL hides cursor. */
+    send_abs(115, 75);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(compositor.keyboard_focus_surface_id() == id_a);
+    assert(pump_until_token(compositor, a_c2p[0]) == '7');
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(headless, 118, 78) == 0xff00eeffu);
+    assert(send_token(a_p2c[1], '7'));
+
+    assert(pump_until_token(compositor, a_c2p[0]) == '8');
+    assert(compositor.step(0) == 0);
+    assert(!compositor.cursor().visible());
+    assert(pixel_at(headless, 118, 78) == 0xff2266aau); /* hidden cursor reveals surfA blue */
+
+    /* 8. Client A disconnects while focused -> focus falls back to surfB and default cursor restores. */
+    assert(send_token(a_p2c[1], '8'));
+    close(a_c2p[0]);
+    close(a_p2c[1]);
+    assert(pump_until_exit(compositor, pid_a) == 0);
+    assert(compositor.cursor().visible());
+    assert(compositor.keyboard_focus_surface_id() == id_b);
+    assert(send_token(b_p2c[1], '2'));
+    assert(pump_until_token(compositor, b_c2p[0]) == '3');
+    assert(send_token(b_p2c[1], '3'));
+    close(b_c2p[0]);
+    close(b_p2c[1]);
+    assert(pump_until_exit(compositor, pid_b) == 0);
+    assert(compositor.keyboard_focus_surface_id() == 0);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_region_algebra();
+    test_xkb_keymap_generation();
     test_compositor_lifecycle_clients_and_input();
     test_shm_buffers_alpha_damage_and_resize();
     test_shm_errors_and_sigbus_resilience();
     test_composition_stacking_alpha_damage_and_idle();
+    test_input_routing_focus_click_and_repeat();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

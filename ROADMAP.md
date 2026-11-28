@@ -216,7 +216,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **8.3** Shared-memory buffers from clients; later GPU buffers (dmabuf).
 - [x] **8.4** Composition: draw windows in stacking order with alpha; damage tracking so only changed regions are redrawn.
   *Done when:* an idle desktop uses ~0% CPU (measure with `top`).
-- [ ] **8.5** Input routing: pointer focus, keyboard focus, click-to-focus, key repeat.
+- [x] **8.5** Input routing: pointer focus, keyboard focus, click-to-focus, key repeat.
 - [ ] **8.6** Window management: move, resize, minimize, maximize, close, z-order; server-side or client-side decorations (decide).
 - [ ] **8.7** Multiple monitors: arrangement, per-monitor resolution and refresh rate.
 - [ ] **8.8** HiDPI: per-monitor scale factors (100%, 125%, 150%, 200%).

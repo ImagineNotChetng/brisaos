@@ -10,14 +10,15 @@ namespace {
 
 void usage() {
     printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-P auto|sw|hw] [-k KEYMAP] "
-           "[-s SOCKET] [-t SECONDS] [-v]\n");
-    printf("  -d DEV        DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
-    printf("  -m WxH[@HZ]   Select display mode (default: native/preferred)\n");
-    printf("  -P MODE       Cursor mode: auto (default), sw (software), or hw (DRM plane)\n");
-    printf("  -k KEYMAP     Keymap name or path (default: /etc/keymap)\n");
-    printf("  -s SOCKET     Wayland Unix socket name (default: auto, e.g. wayland-0)\n");
-    printf("  -t SECONDS    Exit after SECONDS (default: 0 = until SIGINT/SIGTERM)\n");
-    printf("  -v            Verbose logging of client connections and completed frames\n");
+           "[-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
+    printf("  -d DEV         DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
+    printf("  -m WxH[@HZ]    Select display mode (default: native/preferred)\n");
+    printf("  -P MODE        Cursor mode: auto (default), sw (software), or hw (DRM plane)\n");
+    printf("  -k KEYMAP      Keymap name or path (default: /etc/keymap)\n");
+    printf("  -r RATE,DELAY  Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
+    printf("  -s SOCKET      Wayland Unix socket name (default: auto, e.g. wayland-0)\n");
+    printf("  -t SECONDS     Exit after SECONDS (default: 0 = until SIGINT/SIGTERM)\n");
+    printf("  -v             Verbose logging of client connections and completed frames\n");
 }
 
 bool parse_int_arg(const char *s, int32_t min_v, int32_t max_v, int32_t *out) {
@@ -30,6 +31,22 @@ bool parse_int_arg(const char *s, int32_t min_v, int32_t max_v, int32_t *out) {
     return true;
 }
 
+bool parse_repeat_arg(const char *s, int32_t *out_rate, int32_t *out_delay) {
+    char *sep = nullptr;
+    long rate = strtol(s, &sep, 10);
+    if (!sep || *sep != ',' || rate < 0 || rate > 200) {
+        return false;
+    }
+    char *end = nullptr;
+    long delay = strtol(sep + 1, &end, 10);
+    if (!end || *end != '\0' || delay < 50 || delay > 5000) {
+        return false;
+    }
+    *out_rate = (rate == 0) ? -1 : static_cast<int32_t>(rate);
+    *out_delay = static_cast<int32_t>(delay);
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -39,6 +56,8 @@ int main(int argc, char **argv) {
     const char *socket_name = nullptr;
     gfx::CursorMode cursor_mode = gfx::CursorMode::Auto;
     int32_t duration_sec = 0;
+    int32_t repeat_rate = 0;
+    int32_t repeat_delay = 0;
     bool verbose = false;
 
     for (int i = 1; i < argc; i++) {
@@ -51,6 +70,11 @@ int main(int argc, char **argv) {
             mode_spec = argv[++i];
         } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
             keymap_name = argv[++i];
+        } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
+            if (!parse_repeat_arg(argv[++i], &repeat_rate, &repeat_delay)) {
+                printf("[ERR] compositor: invalid repeat '%s' (expected RATE,DELAY)\n", argv[i]);
+                return 1;
+            }
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             socket_name = argv[++i];
         } else if (strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
@@ -89,6 +113,8 @@ int main(int argc, char **argv) {
     cfg.keymap_name = keymap_name;
     cfg.cursor_mode = cursor_mode;
     cfg.duration_sec = duration_sec;
+    cfg.repeat_rate = repeat_rate;
+    cfg.repeat_delay = repeat_delay;
     cfg.open_evdev = true;
     cfg.verbose = verbose;
     cfg.install_signals = true;
