@@ -18,71 +18,270 @@ namespace {
 constexpr int32_t MIN_WINDOW_WIDTH = 120;
 constexpr int32_t MIN_WINDOW_HEIGHT = 80;
 
+struct PositionerState {
+    PopupPositionParams params;
+    bool has_size;
+    bool has_anchor_rect;
+    bool reactive;
+    int32_t parent_width;
+    int32_t parent_height;
+    uint32_t parent_configure_serial;
+};
+
 void positioner_destroy(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
     wl_resource_destroy(resource);
 }
+
 void positioner_set_size(struct wl_client *client, struct wl_resource *resource, int32_t w,
                          int32_t h) {
     (void)client;
-    auto *p = static_cast<struct xdg_positioner_stub *>(wl_resource_get_user_data(resource));
-    (void)p;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
     if (w <= 0 || h <= 0) {
         wl_resource_post_error(resource, XDG_POSITIONER_ERROR_INVALID_INPUT,
-                               "invalid positioner size");
+                               "invalid positioner size %dx%d", w, h);
+        return;
     }
+    p->params.width = w;
+    p->params.height = h;
+    p->has_size = true;
 }
+
 void positioner_set_anchor_rect(struct wl_client *client, struct wl_resource *resource, int32_t x,
                                 int32_t y, int32_t w, int32_t h) {
     (void)client;
-    (void)x;
-    (void)y;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
     if (w < 0 || h < 0) {
         wl_resource_post_error(resource, XDG_POSITIONER_ERROR_INVALID_INPUT,
-                               "invalid anchor rect");
+                               "invalid anchor rect %dx%d", w, h);
+        return;
     }
+    p->params.anchor_rect = gfx::Rect{x, y, w, h};
+    p->has_anchor_rect = true;
 }
+
 void positioner_set_anchor(struct wl_client *client, struct wl_resource *resource,
                            uint32_t anchor) {
     (void)client;
-    (void)resource;
-    (void)anchor;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
+    if (!xdg_positioner_anchor_is_valid(anchor, wl_resource_get_version(resource))) {
+        wl_resource_post_error(resource, XDG_POSITIONER_ERROR_INVALID_INPUT,
+                               "invalid positioner anchor %u", anchor);
+        return;
+    }
+    p->params.anchor = anchor;
 }
+
 void positioner_set_gravity(struct wl_client *client, struct wl_resource *resource,
                             uint32_t gravity) {
     (void)client;
-    (void)resource;
-    (void)gravity;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
+    if (!xdg_positioner_gravity_is_valid(gravity, wl_resource_get_version(resource))) {
+        wl_resource_post_error(resource, XDG_POSITIONER_ERROR_INVALID_INPUT,
+                               "invalid positioner gravity %u", gravity);
+        return;
+    }
+    p->params.gravity = gravity;
 }
+
 void positioner_set_constraint(struct wl_client *client, struct wl_resource *resource,
                                uint32_t adj) {
     (void)client;
-    (void)resource;
-    (void)adj;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
+    if (!xdg_positioner_constraint_adjustment_is_valid(adj, wl_resource_get_version(resource))) {
+        wl_resource_post_error(resource, XDG_POSITIONER_ERROR_INVALID_INPUT,
+                               "invalid positioner constraint adjustment 0x%x", adj);
+        return;
+    }
+    p->params.constraint_adjustment = adj;
 }
+
 void positioner_set_offset(struct wl_client *client, struct wl_resource *resource, int32_t x,
                            int32_t y) {
     (void)client;
-    (void)resource;
-    (void)x;
-    (void)y;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (!p) {
+        return;
+    }
+    p->params.offset_x = x;
+    p->params.offset_y = y;
 }
+
 void positioner_set_reactive(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
-    (void)resource;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (p) {
+        p->reactive = true;
+    }
 }
+
 void positioner_set_parent_size(struct wl_client *client, struct wl_resource *resource, int32_t w,
                                 int32_t h) {
     (void)client;
-    (void)resource;
-    (void)w;
-    (void)h;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (p) {
+        p->parent_width = w;
+        p->parent_height = h;
+    }
 }
+
 void positioner_set_parent_configure(struct wl_client *client, struct wl_resource *resource,
                                      uint32_t serial) {
     (void)client;
-    (void)resource;
-    (void)serial;
+    auto *p = static_cast<PositionerState *>(wl_resource_get_user_data(resource));
+    if (p) {
+        p->parent_configure_serial = serial;
+    }
+}
+
+/* Computes unconstrained popup X (parent-local) for a given anchor/gravity/offset. */
+int32_t calc_popup_x(const gfx::Rect &anchor_rect, int32_t w, uint32_t anchor, uint32_t gravity,
+                     int32_t offset_x) {
+    int32_t ax = anchor_rect.x + anchor_rect.w / 2;
+    if (anchor == XDG_POSITIONER_ANCHOR_LEFT || anchor == XDG_POSITIONER_ANCHOR_TOP_LEFT ||
+        anchor == XDG_POSITIONER_ANCHOR_BOTTOM_LEFT) {
+        ax = anchor_rect.x;
+    } else if (anchor == XDG_POSITIONER_ANCHOR_RIGHT || anchor == XDG_POSITIONER_ANCHOR_TOP_RIGHT ||
+               anchor == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT) {
+        ax = anchor_rect.x + anchor_rect.w;
+    }
+
+    int32_t rx = ax - w / 2;
+    if (gravity == XDG_POSITIONER_GRAVITY_LEFT || gravity == XDG_POSITIONER_GRAVITY_TOP_LEFT ||
+        gravity == XDG_POSITIONER_GRAVITY_BOTTOM_LEFT) {
+        rx = ax - w;
+    } else if (gravity == XDG_POSITIONER_GRAVITY_RIGHT ||
+               gravity == XDG_POSITIONER_GRAVITY_TOP_RIGHT ||
+               gravity == XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT) {
+        rx = ax;
+    }
+    return rx + offset_x;
+}
+
+/* Computes unconstrained popup Y (parent-local) for a given anchor/gravity/offset. */
+int32_t calc_popup_y(const gfx::Rect &anchor_rect, int32_t h, uint32_t anchor, uint32_t gravity,
+                     int32_t offset_y) {
+    int32_t ay = anchor_rect.y + anchor_rect.h / 2;
+    if (anchor == XDG_POSITIONER_ANCHOR_TOP || anchor == XDG_POSITIONER_ANCHOR_TOP_LEFT ||
+        anchor == XDG_POSITIONER_ANCHOR_TOP_RIGHT) {
+        ay = anchor_rect.y;
+    } else if (anchor == XDG_POSITIONER_ANCHOR_BOTTOM ||
+               anchor == XDG_POSITIONER_ANCHOR_BOTTOM_LEFT ||
+               anchor == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT) {
+        ay = anchor_rect.y + anchor_rect.h;
+    }
+
+    int32_t ry = ay - h / 2;
+    if (gravity == XDG_POSITIONER_GRAVITY_TOP || gravity == XDG_POSITIONER_GRAVITY_TOP_LEFT ||
+        gravity == XDG_POSITIONER_GRAVITY_TOP_RIGHT) {
+        ry = ay - h;
+    } else if (gravity == XDG_POSITIONER_GRAVITY_BOTTOM ||
+               gravity == XDG_POSITIONER_GRAVITY_BOTTOM_LEFT ||
+               gravity == XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT) {
+        ry = ay;
+    }
+    return ry + offset_y;
+}
+
+uint32_t flip_anchor_x(uint32_t a) {
+    switch (a) {
+    case XDG_POSITIONER_ANCHOR_LEFT:
+        return XDG_POSITIONER_ANCHOR_RIGHT;
+    case XDG_POSITIONER_ANCHOR_RIGHT:
+        return XDG_POSITIONER_ANCHOR_LEFT;
+    case XDG_POSITIONER_ANCHOR_TOP_LEFT:
+        return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
+    case XDG_POSITIONER_ANCHOR_TOP_RIGHT:
+        return XDG_POSITIONER_ANCHOR_TOP_LEFT;
+    case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT:
+        return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
+    case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT:
+        return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+    default:
+        return a;
+    }
+}
+
+uint32_t flip_anchor_y(uint32_t a) {
+    switch (a) {
+    case XDG_POSITIONER_ANCHOR_TOP:
+        return XDG_POSITIONER_ANCHOR_BOTTOM;
+    case XDG_POSITIONER_ANCHOR_BOTTOM:
+        return XDG_POSITIONER_ANCHOR_TOP;
+    case XDG_POSITIONER_ANCHOR_TOP_LEFT:
+        return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+    case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT:
+        return XDG_POSITIONER_ANCHOR_TOP_LEFT;
+    case XDG_POSITIONER_ANCHOR_TOP_RIGHT:
+        return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
+    case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT:
+        return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
+    default:
+        return a;
+    }
+}
+
+uint32_t flip_gravity_x(uint32_t g) {
+    switch (g) {
+    case XDG_POSITIONER_GRAVITY_LEFT:
+        return XDG_POSITIONER_GRAVITY_RIGHT;
+    case XDG_POSITIONER_GRAVITY_RIGHT:
+        return XDG_POSITIONER_GRAVITY_LEFT;
+    case XDG_POSITIONER_GRAVITY_TOP_LEFT:
+        return XDG_POSITIONER_GRAVITY_TOP_RIGHT;
+    case XDG_POSITIONER_GRAVITY_TOP_RIGHT:
+        return XDG_POSITIONER_GRAVITY_TOP_LEFT;
+    case XDG_POSITIONER_GRAVITY_BOTTOM_LEFT:
+        return XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+    case XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT:
+        return XDG_POSITIONER_GRAVITY_BOTTOM_LEFT;
+    default:
+        return g;
+    }
+}
+
+uint32_t flip_gravity_y(uint32_t g) {
+    switch (g) {
+    case XDG_POSITIONER_GRAVITY_TOP:
+        return XDG_POSITIONER_GRAVITY_BOTTOM;
+    case XDG_POSITIONER_GRAVITY_BOTTOM:
+        return XDG_POSITIONER_GRAVITY_TOP;
+    case XDG_POSITIONER_GRAVITY_TOP_LEFT:
+        return XDG_POSITIONER_GRAVITY_BOTTOM_LEFT;
+    case XDG_POSITIONER_GRAVITY_BOTTOM_LEFT:
+        return XDG_POSITIONER_GRAVITY_TOP_LEFT;
+    case XDG_POSITIONER_GRAVITY_TOP_RIGHT:
+        return XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+    case XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT:
+        return XDG_POSITIONER_GRAVITY_TOP_RIGHT;
+    default:
+        return g;
+    }
+}
+
+bool gravity_is_left(uint32_t g) {
+    return g == XDG_POSITIONER_GRAVITY_LEFT || g == XDG_POSITIONER_GRAVITY_TOP_LEFT ||
+           g == XDG_POSITIONER_GRAVITY_BOTTOM_LEFT;
+}
+
+bool gravity_is_top(uint32_t g) {
+    return g == XDG_POSITIONER_GRAVITY_TOP || g == XDG_POSITIONER_GRAVITY_TOP_LEFT ||
+           g == XDG_POSITIONER_GRAVITY_TOP_RIGHT;
 }
 
 const struct xdg_positioner_interface *get_positioner_impl() {
@@ -130,6 +329,118 @@ void append_state(struct wl_array *arr, uint32_t state) {
 }
 
 } // namespace
+
+gfx::Rect solve_popup_geometry(const PopupPositionParams &p, int32_t parent_global_x,
+                               int32_t parent_global_y, const gfx::Rect &work_area) {
+    int32_t w = p.width > 0 ? p.width : 1;
+    int32_t h = p.height > 0 ? p.height : 1;
+    int32_t rx = calc_popup_x(p.anchor_rect, w, p.anchor, p.gravity, p.offset_x);
+    int32_t ry = calc_popup_y(p.anchor_rect, h, p.anchor, p.gravity, p.offset_y);
+    int32_t gx = parent_global_x + rx;
+    int32_t gy = parent_global_y + ry;
+
+    if (work_area.empty()) {
+        return gfx::Rect{rx, ry, w, h};
+    }
+
+    int32_t wa_x0 = work_area.x;
+    int32_t wa_y0 = work_area.y;
+    int32_t wa_x1 = static_cast<int32_t>(work_area.right());
+    int32_t wa_y1 = static_cast<int32_t>(work_area.bottom());
+
+    /* Precedence 1: Flip X / Flip Y (accepted only when the flipped placement is unconstrained). */
+    uint32_t eff_gravity = p.gravity;
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X) != 0 &&
+        (gx < wa_x0 || gx + w > wa_x1)) {
+        uint32_t fa = flip_anchor_x(p.anchor);
+        uint32_t fg = flip_gravity_x(p.gravity);
+        int32_t fx = parent_global_x + calc_popup_x(p.anchor_rect, w, fa, fg, p.offset_x);
+        if (fx >= wa_x0 && fx + w <= wa_x1) {
+            gx = fx;
+            eff_gravity = fg;
+        }
+    }
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y) != 0 &&
+        (gy < wa_y0 || gy + h > wa_y1)) {
+        uint32_t fa = flip_anchor_y(p.anchor);
+        uint32_t fg = flip_gravity_y(eff_gravity);
+        int32_t fy = parent_global_y + calc_popup_y(p.anchor_rect, h, fa, fg, p.offset_y);
+        if (fy >= wa_y0 && fy + h <= wa_y1) {
+            gy = fy;
+            eff_gravity = fg;
+        }
+    }
+
+    /* Precedence 2: Slide X / Slide Y along axis toward gravity, then opposite direction. */
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X) != 0 &&
+        (gx < wa_x0 || gx + w > wa_x1)) {
+        if (gravity_is_left(eff_gravity)) {
+            if (gx + w > wa_x1) {
+                gx = wa_x1 - w;
+            }
+            if (gx < wa_x0) {
+                gx = wa_x0;
+            }
+        } else {
+            if (gx < wa_x0) {
+                gx = wa_x0;
+            }
+            if (gx + w > wa_x1) {
+                gx = wa_x1 - w;
+            }
+            if (gx < wa_x0) {
+                gx = wa_x0;
+            }
+        }
+    }
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y) != 0 &&
+        (gy < wa_y0 || gy + h > wa_y1)) {
+        if (gravity_is_top(eff_gravity)) {
+            if (gy + h > wa_y1) {
+                gy = wa_y1 - h;
+            }
+            if (gy < wa_y0) {
+                gy = wa_y0;
+            }
+        } else {
+            if (gy < wa_y0) {
+                gy = wa_y0;
+            }
+            if (gy + h > wa_y1) {
+                gy = wa_y1 - h;
+            }
+            if (gy < wa_y0) {
+                gy = wa_y0;
+            }
+        }
+    }
+
+    /* Precedence 3: Resize X / Resize Y to fit remaining constrained edges inside work_area. */
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X) != 0 &&
+        (gx < wa_x0 || gx + w > wa_x1)) {
+        int32_t nx0 = gx < wa_x0 ? wa_x0 : gx;
+        int32_t nx1 = gx + w > wa_x1 ? wa_x1 : gx + w;
+        if (nx1 <= nx0) {
+            nx0 = wa_x0;
+            nx1 = wa_x0 + 1;
+        }
+        gx = nx0;
+        w = nx1 - nx0;
+    }
+    if ((p.constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y) != 0 &&
+        (gy < wa_y0 || gy + h > wa_y1)) {
+        int32_t ny0 = gy < wa_y0 ? wa_y0 : gy;
+        int32_t ny1 = gy + h > wa_y1 ? wa_y1 : gy + h;
+        if (ny1 <= ny0) {
+            ny0 = wa_y0;
+            ny1 = wa_y0 + 1;
+        }
+        gy = ny0;
+        h = ny1 - ny0;
+    }
+
+    return gfx::Rect{gx - parent_global_x, gy - parent_global_y, w, h};
+}
 
 void Compositor::init_xdg_globals() {
     decorations_.init();
@@ -214,7 +525,254 @@ bool Compositor::is_surface_visible(const SurfaceRecord *surf) const {
         surf->xdg_surface->toplevel->minimized) {
         return false;
     }
+    if (surf->xdg_surface && surf->xdg_surface->popup && surf->xdg_surface->popup->dismissed) {
+        return false;
+    }
     return true;
+}
+
+bool Compositor::is_popup_surface(const SurfaceRecord *surf) const {
+    return surf && surf->xdg_surface && surf->xdg_surface->popup != nullptr;
+}
+
+Compositor::SurfaceRecord *Compositor::popup_root_ancestor(const SurfaceRecord *surf) const {
+    const SurfaceRecord *cur = surf;
+    int depth = 0;
+    while (cur && cur->xdg_surface && cur->xdg_surface->popup && depth < 32) {
+        XdgSurfaceRecord *p = cur->xdg_surface->popup->parent;
+        if (!p || !p->surface) {
+            break;
+        }
+        cur = p->surface;
+        depth++;
+    }
+    return const_cast<SurfaceRecord *>(cur);
+}
+
+bool Compositor::surface_is_descendant_of(const SurfaceRecord *surf,
+                                          const SurfaceRecord *ancestor) const {
+    if (!surf || !ancestor || surf == ancestor) {
+        return false;
+    }
+    const SurfaceRecord *cur = surf;
+    int depth = 0;
+    while (cur && cur->xdg_surface && cur->xdg_surface->popup && depth < 32) {
+        XdgSurfaceRecord *p = cur->xdg_surface->popup->parent;
+        if (!p || !p->surface) {
+            return false;
+        }
+        if (p->surface == ancestor) {
+            return true;
+        }
+        cur = p->surface;
+        depth++;
+    }
+    return false;
+}
+
+void Compositor::parent_window_origin(const XdgSurfaceRecord *parent, int32_t *out_x,
+                                      int32_t *out_y) const {
+    int32_t px = 0;
+    int32_t py = 0;
+    if (parent && parent->surface) {
+        px = parent->surface->x + (parent->has_geometry ? parent->geometry.x : 0);
+        py = parent->surface->y + (parent->has_geometry ? parent->geometry.y : 0);
+    }
+    *out_x = px;
+    *out_y = py;
+}
+
+void Compositor::send_popup_configure(XdgPopupRecord *popup, bool emit_repositioned,
+                                      uint32_t token) {
+    if (!popup || !popup->xdg_surface || !popup->resource) {
+        return;
+    }
+    XdgSurfaceRecord *xdg = popup->xdg_surface;
+    int32_t px = 0;
+    int32_t py = 0;
+    parent_window_origin(popup->parent, &px, &py);
+
+    SurfaceRecord *root =
+        (popup->parent && popup->parent->surface) ? popup_root_ancestor(popup->parent->surface)
+                                                  : nullptr;
+    OutputSlot *out = output_for_surface(root);
+    gfx::Rect work = out ? output_slot_rect(out) : desktop_bounds();
+    gfx::Rect solved = solve_popup_geometry(popup->pos_params, px, py, work);
+    popup->pending_rel_geom = solved;
+
+    if (emit_repositioned &&
+        wl_resource_get_version(popup->resource) >= XDG_POPUP_REPOSITIONED_SINCE_VERSION) {
+        xdg_popup_send_repositioned(popup->resource, token);
+    }
+    xdg_popup_send_configure(popup->resource, solved.x, solved.y, solved.w, solved.h);
+    uint32_t serial = wl_display_next_serial(display_);
+    xdg->last_configure_serial = serial;
+    xdg->initial_configure_sent = true;
+    xdg_surface_send_configure(xdg->resource, serial);
+}
+
+void Compositor::sync_popup_global_position(SurfaceRecord *surf) {
+    if (!surf || !surf->xdg_surface || !surf->xdg_surface->popup) {
+        return;
+    }
+    XdgSurfaceRecord *xdg = surf->xdg_surface;
+    XdgPopupRecord *popup = xdg->popup;
+    int32_t px = 0;
+    int32_t py = 0;
+    parent_window_origin(popup->parent, &px, &py);
+    int32_t gx_off = xdg->has_geometry ? xdg->geometry.x : 0;
+    int32_t gy_off = xdg->has_geometry ? xdg->geometry.y : 0;
+    surf->x = px + popup->rel_geom.x - gx_off;
+    surf->y = py + popup->rel_geom.y - gy_off;
+    surf->placed = true;
+}
+
+void Compositor::sync_child_popups_on_parent_move(SurfaceRecord *parent_surf) {
+    if (!parent_surf) {
+        return;
+    }
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if (!surf->xdg_surface || !surf->xdg_surface->popup) {
+            continue;
+        }
+        XdgPopupRecord *popup = surf->xdg_surface->popup;
+        if (!popup->parent || popup->parent->surface != parent_surf || popup->dismissed) {
+            continue;
+        }
+        gfx::Rect old_rect = window_frame_rect(surf);
+        if (popup->reactive) {
+            send_popup_configure(popup, false, 0);
+            popup->rel_geom = popup->pending_rel_geom;
+        }
+        sync_popup_global_position(surf);
+        if (is_surface_visible(surf)) {
+            add_damage_rect(old_rect);
+            add_damage_rect(window_frame_rect(surf));
+            update_surface_outputs(surf);
+        }
+        sync_child_popups_on_parent_move(surf);
+    }
+}
+
+void Compositor::restack_child_popups_above(SurfaceRecord *parent_surf) {
+    if (!parent_surf) {
+        return;
+    }
+    /* Collect direct child popups first so list iteration stays safe while moving links. */
+    SurfaceRecord *children[32];
+    size_t count = 0;
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each(surf, &surfaces_, link) {
+        if (count < 32 && surf->xdg_surface && surf->xdg_surface->popup &&
+            surf->xdg_surface->popup->parent &&
+            surf->xdg_surface->popup->parent->surface == parent_surf) {
+            children[count++] = surf;
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (surfaces_.prev != &children[i]->link) {
+            wl_list_remove(&children[i]->link);
+            wl_list_insert(surfaces_.prev, &children[i]->link);
+            if (is_surface_visible(children[i])) {
+                add_damage_rect(window_frame_rect(children[i]));
+            }
+        }
+        restack_child_popups_above(children[i]);
+    }
+}
+
+Compositor::XdgPopupRecord *Compositor::topmost_grabbed_popup() const {
+    if (wl_list_empty(&popup_grabs_)) {
+        return nullptr;
+    }
+    XdgPopupRecord *top = wl_container_of(popup_grabs_.prev, top, grab_link);
+    return top;
+}
+
+bool Compositor::is_in_grabbed_popup_tree(const SurfaceRecord *surf) const {
+    if (!surf || !surf->xdg_surface || !surf->xdg_surface->popup) {
+        return false;
+    }
+    const SurfaceRecord *cur = surf;
+    int depth = 0;
+    while (cur && cur->xdg_surface && cur->xdg_surface->popup && depth < 32) {
+        if (cur->xdg_surface->popup->grabbed) {
+            return true;
+        }
+        XdgSurfaceRecord *p = cur->xdg_surface->popup->parent;
+        cur = p ? p->surface : nullptr;
+        depth++;
+    }
+    return false;
+}
+
+void Compositor::dismiss_popup(XdgPopupRecord *popup) {
+    if (!popup || popup->dismissed) {
+        return;
+    }
+    /* Dismiss nested child popups first (strict reverse LIFO order per xdg-shell spec). */
+    if (popup->xdg_surface && popup->xdg_surface->surface) {
+        dismiss_child_popups(popup->xdg_surface->surface);
+    }
+
+    popup->dismissed = true;
+    bool was_grabbed = popup->grabbed;
+    if (popup->grabbed) {
+        wl_list_remove(&popup->grab_link);
+        wl_list_init(&popup->grab_link);
+        popup->grabbed = false;
+    }
+
+    if (popup->resource) {
+        xdg_popup_send_popup_done(popup->resource);
+    }
+    if (popup->xdg_surface && popup->xdg_surface->surface) {
+        unmap_surface(popup->xdg_surface->surface);
+    }
+
+    if (was_grabbed && wl_list_empty(&popup_grabs_) && pre_popup_keyboard_focus_ &&
+        is_surface_visible(pre_popup_keyboard_focus_)) {
+        SurfaceRecord *restore = pre_popup_keyboard_focus_;
+        pre_popup_keyboard_focus_ = nullptr;
+        set_keyboard_focus(restore);
+    }
+}
+
+void Compositor::dismiss_child_popups(SurfaceRecord *parent_surf) {
+    if (!parent_surf) {
+        return;
+    }
+    /* Dismiss top-to-bottom so nested popups always receive popup_done before their parent. */
+    XdgPopupRecord *children[32];
+    size_t count = 0;
+    SurfaceRecord *surf = nullptr;
+    wl_list_for_each_reverse(surf, &surfaces_, link) {
+        if (count < 32 && surf->xdg_surface && surf->xdg_surface->popup &&
+            !surf->xdg_surface->popup->dismissed && surf->xdg_surface->popup->parent &&
+            surf->xdg_surface->popup->parent->surface == parent_surf) {
+            children[count++] = surf->xdg_surface->popup;
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        dismiss_popup(children[i]);
+    }
+}
+
+void Compositor::dismiss_all_grabbed_popups() {
+    while (!wl_list_empty(&popup_grabs_)) {
+        XdgPopupRecord *top = topmost_grabbed_popup();
+        dismiss_popup(top);
+    }
+}
+
+bool Compositor::handle_popup_key_press(uint16_t keycode) {
+    if (keycode == KEY_ESC && !wl_list_empty(&popup_grabs_)) {
+        dismiss_all_grabbed_popups();
+        update_pointer_focus(ptr_x_, ptr_y_, 0, false);
+        return true;
+    }
+    return false;
 }
 
 bool Compositor::has_ssd(const SurfaceRecord *surf) const {
@@ -538,6 +1096,7 @@ void Compositor::set_toplevel_minimized(SurfaceRecord *surf, bool minimized) {
     }
 
     if (minimized) {
+        dismiss_child_popups(surf);
         gfx::Rect old_frame = window_frame_rect(surf);
         if (grab_.surface == surf) {
             cancel_window_grab();
@@ -722,14 +1281,28 @@ bool Compositor::handle_grab_motion(int32_t x, int32_t y) {
 }
 
 bool Compositor::handle_wm_button_press(uint32_t button, uint32_t time_ms) {
-    (void)time_ms;
     SurfaceRecord *hit_surf = nullptr;
     int32_t lx = 0;
     int32_t ly = 0;
     WindowHit hit = window_hit_at(ptr_x_, ptr_y_, &hit_surf, &lx, &ly);
 
+    /* Active popup grab: clicks inside the popup stack pass through; outside clicks dismiss it. */
+    if (!wl_list_empty(&popup_grabs_)) {
+        if (hit_surf && is_in_grabbed_popup_tree(hit_surf)) {
+            return false;
+        }
+        dismiss_all_grabbed_popups();
+        update_pointer_focus(ptr_x_, ptr_y_, time_ms, false);
+        return true;
+    }
+
     if (!hit_surf) {
         set_keyboard_focus(nullptr);
+        return false;
+    }
+
+    /* Ungrabbed popups (tooltips) do not steal keyboard focus when clicked. */
+    if (is_popup_surface(hit_surf)) {
         return false;
     }
 
@@ -828,11 +1401,11 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         return true;
     }
     if (keycode == KEY_TAB) {
-        /* Cycle bottom-most visible non-focused surface to top and activate it. */
+        /* Cycle bottom-most visible non-focused toplevel surface to top and activate it. */
         SurfaceRecord *candidate = nullptr;
         SurfaceRecord *surf = nullptr;
         wl_list_for_each(surf, &surfaces_, link) {
-            if (is_surface_visible(surf) && surf != keyboard_focus_) {
+            if (is_surface_visible(surf) && !is_popup_surface(surf) && surf != keyboard_focus_) {
                 candidate = surf;
                 break;
             }
@@ -855,6 +1428,32 @@ void Compositor::on_xdg_surface_commit_pre_buffer(SurfaceRecord *surf) {
         xdg->has_geometry = true;
         xdg->geometry = xdg->pending_geometry;
         xdg->pending_has_geometry = false;
+    }
+
+    XdgPopupRecord *popup = xdg->popup;
+    if (popup) {
+        if (popup->dismissed) {
+            return;
+        }
+        if (!xdg->initial_configure_sent && !surf->pending_buffer_attached && !surf->mapped) {
+            send_popup_configure(popup, false, 0);
+            return;
+        }
+        if (xdg->has_acked_configure) {
+            gfx::Rect old_rect = window_frame_rect(surf);
+            bool rel_changed = (popup->rel_geom.x != popup->pending_rel_geom.x ||
+                                popup->rel_geom.y != popup->pending_rel_geom.y ||
+                                popup->rel_geom.w != popup->pending_rel_geom.w ||
+                                popup->rel_geom.h != popup->pending_rel_geom.h);
+            popup->rel_geom = popup->pending_rel_geom;
+            sync_popup_global_position(surf);
+            if (rel_changed && is_surface_visible(surf)) {
+                add_damage_rect(old_rect);
+                add_damage_rect(window_frame_rect(surf));
+                update_surface_outputs(surf);
+            }
+        }
+        return;
     }
 
     XdgToplevelRecord *tl = xdg->toplevel;
@@ -916,6 +1515,7 @@ void Compositor::cleanup_surface_xdg(SurfaceRecord *surf) {
     if (!surf) {
         return;
     }
+    dismiss_child_popups(surf);
     if (grab_.surface == surf) {
         cancel_window_grab();
     }
@@ -923,6 +1523,15 @@ void Compositor::cleanup_surface_xdg(SurfaceRecord *surf) {
         hovered_surface_ = nullptr;
     }
     if (surf->xdg_surface) {
+        if (surf->xdg_surface->popup) {
+            XdgPopupRecord *popup = surf->xdg_surface->popup;
+            if (popup->grabbed) {
+                wl_list_remove(&popup->grab_link);
+                wl_list_init(&popup->grab_link);
+                popup->grabbed = false;
+            }
+            popup->dismissed = true;
+        }
         if (surf->xdg_surface->toplevel && surf->xdg_surface->toplevel->titlebar_tex) {
             OutputSlot *tex_out = first_active_output();
             if (tex_out) {
@@ -996,6 +1605,19 @@ bool Compositor::surface_has_ssd(uint32_t surface_id) const {
     return has_ssd(find_surface_by_id(surface_id));
 }
 
+bool Compositor::surface_is_popup(uint32_t surface_id) const {
+    return is_popup_surface(find_surface_by_id(surface_id));
+}
+
+size_t Compositor::active_popup_grab_count() const {
+    size_t count = 0;
+    struct wl_list *pos = nullptr;
+    for (pos = popup_grabs_.next; pos != &popup_grabs_; pos = pos->next) {
+        count++;
+    }
+    return count;
+}
+
 gfx::Rect Compositor::surface_geometry_by_id(uint32_t surface_id) const {
     SurfaceRecord *surf = find_surface_by_id(surface_id);
     if (!surf || !surf->mapped) {
@@ -1019,7 +1641,7 @@ void Compositor::xdg_wm_base_create_positioner(struct wl_client *client,
         wl_client_post_no_memory(client);
         return;
     }
-    auto *pos = static_cast<XdgPositionerRecord *>(calloc(1, sizeof(XdgPositionerRecord)));
+    auto *pos = static_cast<PositionerState *>(calloc(1, sizeof(PositionerState)));
     if (!pos) {
         wl_resource_destroy(res);
         wl_client_post_no_memory(client);
@@ -1112,8 +1734,25 @@ void Compositor::on_xdg_surface_destroy(struct wl_resource *resource) {
     if (!xdg) {
         return;
     }
+    /* Clear parent pointer on any child popups referencing this xdg_surface. */
+    if (xdg->comp) {
+        SurfaceRecord *s = nullptr;
+        wl_list_for_each(s, &xdg->comp->surfaces_, link) {
+            if (s->xdg_surface && s->xdg_surface->popup && s->xdg_surface->popup->parent == xdg) {
+                s->xdg_surface->popup->parent = nullptr;
+            }
+        }
+    }
     if (xdg->toplevel) {
         xdg->toplevel->xdg_surface = nullptr;
+    }
+    if (xdg->popup) {
+        if (xdg->popup->grabbed) {
+            wl_list_remove(&xdg->popup->grab_link);
+            wl_list_init(&xdg->popup->grab_link);
+            xdg->popup->grabbed = false;
+        }
+        xdg->popup->xdg_surface = nullptr;
     }
     if (xdg->surface) {
         if (xdg->surface->xdg_surface == xdg) {
@@ -1129,9 +1768,9 @@ void Compositor::xdg_surface_get_toplevel(struct wl_client *client, struct wl_re
     if (!xdg || !xdg->comp) {
         return;
     }
-    if (xdg->toplevel) {
+    if (xdg->toplevel || xdg->popup) {
         wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED,
-                               "xdg_surface already has a toplevel role");
+                               "xdg_surface already has a role");
         return;
     }
 
@@ -1178,16 +1817,197 @@ void Compositor::xdg_surface_get_toplevel(struct wl_client *client, struct wl_re
 }
 
 void Compositor::xdg_surface_get_popup(struct wl_client *client, struct wl_resource *resource,
-                                       uint32_t id, struct wl_resource *parent,
-                                       struct wl_resource *positioner) {
-    (void)parent;
-    (void)positioner;
-    /* Full xdg_popup positioning and grabs arrive in roadmap task 8.9. */
+                                       uint32_t id, struct wl_resource *parent_res,
+                                       struct wl_resource *positioner_res) {
+    auto *xdg = static_cast<XdgSurfaceRecord *>(wl_resource_get_user_data(resource));
+    if (!xdg || !xdg->comp) {
+        return;
+    }
+    if (xdg->toplevel || xdg->popup) {
+        wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED,
+                               "xdg_surface already has a role");
+        return;
+    }
+    if (!parent_res) {
+        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                               "xdg_popup requires a valid parent xdg_surface");
+        return;
+    }
+    auto *parent_xdg = static_cast<XdgSurfaceRecord *>(wl_resource_get_user_data(parent_res));
+    if (!parent_xdg || parent_xdg == xdg || (!parent_xdg->toplevel && !parent_xdg->popup)) {
+        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                               "invalid xdg_popup parent surface");
+        return;
+    }
+    auto *pos = static_cast<PositionerState *>(wl_resource_get_user_data(positioner_res));
+    if (!pos || !pos->has_size || !pos->has_anchor_rect) {
+        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POSITIONER,
+                               "incomplete xdg_positioner (size and anchor_rect required)");
+        return;
+    }
+
     int ver = wl_resource_get_version(resource);
     struct wl_resource *res = wl_resource_create(client, &xdg_popup_interface, ver, id);
     if (!res) {
         wl_client_post_no_memory(client);
+        return;
     }
+    auto *popup = static_cast<XdgPopupRecord *>(calloc(1, sizeof(XdgPopupRecord)));
+    if (!popup) {
+        wl_resource_destroy(res);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    popup->xdg_surface = xdg;
+    popup->parent = parent_xdg;
+    popup->resource = res;
+    popup->pos_params = pos->params;
+    popup->reactive = pos->reactive;
+    wl_list_init(&popup->grab_link);
+    xdg->popup = popup;
+
+    static struct xdg_popup_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::xdg_popup_destroy;
+        impl.grab = &Compositor::xdg_popup_grab;
+        impl.reposition = &Compositor::xdg_popup_reposition;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, popup, &Compositor::on_xdg_popup_destroy);
+}
+
+void Compositor::xdg_popup_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    auto *popup = static_cast<XdgPopupRecord *>(wl_resource_get_user_data(resource));
+    if (popup && popup->grabbed && !popup->dismissed && popup->xdg_surface &&
+        popup->xdg_surface->comp) {
+        Compositor *self = popup->xdg_surface->comp;
+        if (self->topmost_grabbed_popup() != popup) {
+            wl_resource_post_error(resource, XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
+                                   "only the topmost grabbed popup may be destroyed");
+            return;
+        }
+    }
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_xdg_popup_destroy(struct wl_resource *resource) {
+    auto *popup = static_cast<XdgPopupRecord *>(wl_resource_get_user_data(resource));
+    if (!popup) {
+        return;
+    }
+    Compositor *self = popup->xdg_surface ? popup->xdg_surface->comp : nullptr;
+    SurfaceRecord *surf = popup->xdg_surface ? popup->xdg_surface->surface : nullptr;
+
+    if (self && surf) {
+        self->dismiss_child_popups(surf);
+    }
+
+    bool was_grabbed = popup->grabbed;
+    if (popup->grabbed) {
+        wl_list_remove(&popup->grab_link);
+        wl_list_init(&popup->grab_link);
+        popup->grabbed = false;
+    }
+    popup->resource = nullptr;
+    popup->dismissed = true;
+
+    if (self && surf) {
+        self->unmap_surface(surf);
+    }
+
+    if (self && was_grabbed) {
+        XdgPopupRecord *new_top = self->topmost_grabbed_popup();
+        if (new_top && new_top->xdg_surface && new_top->xdg_surface->surface &&
+            self->is_surface_visible(new_top->xdg_surface->surface)) {
+            self->set_keyboard_focus(new_top->xdg_surface->surface);
+        } else if (self->pre_popup_keyboard_focus_ &&
+                   self->is_surface_visible(self->pre_popup_keyboard_focus_)) {
+            SurfaceRecord *restore = self->pre_popup_keyboard_focus_;
+            self->pre_popup_keyboard_focus_ = nullptr;
+            self->set_keyboard_focus(restore);
+        }
+    }
+
+    if (popup->xdg_surface && popup->xdg_surface->popup == popup) {
+        popup->xdg_surface->popup = nullptr;
+    }
+    free(popup);
+}
+
+void Compositor::xdg_popup_grab(struct wl_client *client, struct wl_resource *resource,
+                                struct wl_resource *seat, uint32_t serial) {
+    (void)client;
+    (void)seat;
+    auto *popup = static_cast<XdgPopupRecord *>(wl_resource_get_user_data(resource));
+    if (!popup || !popup->xdg_surface || !popup->xdg_surface->comp) {
+        return;
+    }
+    Compositor *self = popup->xdg_surface->comp;
+    if (popup->xdg_surface->surface && popup->xdg_surface->surface->mapped) {
+        wl_resource_post_error(resource, XDG_POPUP_ERROR_INVALID_GRAB,
+                               "xdg_popup.grab called after popup was mapped");
+        return;
+    }
+    if (popup->dismissed || popup->grabbed) {
+        return;
+    }
+
+    /* Validate parent chain: nested grabbing popups must parent to the current topmost grab. */
+    XdgPopupRecord *cur_top = self->topmost_grabbed_popup();
+    if (popup->parent && popup->parent->popup) {
+        if (popup->parent->popup->dismissed) {
+            self->dismiss_popup(popup);
+            return;
+        }
+        if (!popup->parent->popup->grabbed) {
+            wl_resource_post_error(resource, XDG_POPUP_ERROR_INVALID_GRAB,
+                                   "parent popup does not hold an explicit grab");
+            return;
+        }
+        if (cur_top != popup->parent->popup) {
+            self->dismiss_popup(popup);
+            return;
+        }
+    } else if (cur_top != nullptr) {
+        /* Another unrelated popup grab is already active -> deny this grab cleanly. */
+        self->dismiss_popup(popup);
+        return;
+    }
+
+    bool valid_serial =
+        (serial != 0 && (serial == self->last_button_serial_ || serial == self->last_key_serial_ ||
+                         serial == self->pointer_enter_serial_));
+    if (!valid_serial) {
+        self->dismiss_popup(popup);
+        return;
+    }
+
+    if (wl_list_empty(&self->popup_grabs_)) {
+        self->pre_popup_keyboard_focus_ = self->keyboard_focus_;
+    }
+    popup->grabbed = true;
+    wl_list_insert(self->popup_grabs_.prev, &popup->grab_link);
+}
+
+void Compositor::xdg_popup_reposition(struct wl_client *client, struct wl_resource *resource,
+                                      struct wl_resource *positioner_res, uint32_t token) {
+    (void)client;
+    auto *popup = static_cast<XdgPopupRecord *>(wl_resource_get_user_data(resource));
+    if (!popup || !popup->xdg_surface || !popup->xdg_surface->comp) {
+        return;
+    }
+    auto *pos = static_cast<PositionerState *>(wl_resource_get_user_data(positioner_res));
+    if (!pos || !pos->has_size || !pos->has_anchor_rect) {
+        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POSITIONER,
+                               "incomplete xdg_positioner in reposition");
+        return;
+    }
+    popup->pos_params = pos->params;
+    popup->reactive = pos->reactive;
+    popup->xdg_surface->comp->send_popup_configure(popup, true, token);
 }
 
 void Compositor::xdg_surface_set_window_geometry(struct wl_client *client,

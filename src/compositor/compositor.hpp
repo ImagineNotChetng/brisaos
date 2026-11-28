@@ -44,6 +44,22 @@ struct OutputLayoutInfo {
     char name[32];
 };
 
+/* Parameters for xdg_positioner popup placement relative to a parent surface window geometry. */
+struct PopupPositionParams {
+    int32_t width;
+    int32_t height;
+    gfx::Rect anchor_rect;
+    uint32_t anchor;
+    uint32_t gravity;
+    uint32_t constraint_adjustment;
+    int32_t offset_x;
+    int32_t offset_y;
+};
+
+/* Solves constrained xdg_popup geometry (flip -> slide -> resize) in parent-local coordinates. */
+gfx::Rect solve_popup_geometry(const PopupPositionParams &params, int32_t parent_global_x,
+                               int32_t parent_global_y, const gfx::Rect &work_area);
+
 struct CompositorStats {
     size_t active_clients;
     uint64_t total_clients;
@@ -123,6 +139,8 @@ class Compositor {
     bool surface_is_minimized(uint32_t surface_id) const;
     bool surface_is_maximized(uint32_t surface_id) const;
     bool surface_has_ssd(uint32_t surface_id) const;
+    bool surface_is_popup(uint32_t surface_id) const;
+    size_t active_popup_grab_count() const;
     gfx::Rect surface_geometry_by_id(uint32_t surface_id) const;
 
     const char *socket_name() const { return socket_name_; }
@@ -274,6 +292,7 @@ class Compositor {
 
     struct XdgSurfaceRecord;
     struct XdgToplevelRecord;
+    struct XdgPopupRecord;
     struct XdgDecorationRecord;
     struct ViewportRecord;
     struct FractionalScaleRecord;
@@ -359,6 +378,7 @@ class Compositor {
         SurfaceRecord *surface;
         struct wl_resource *resource;
         XdgToplevelRecord *toplevel;
+        XdgPopupRecord *popup;
         bool initial_configure_sent;
         bool has_acked_configure;
         uint32_t last_configure_serial;
@@ -415,15 +435,17 @@ class Compositor {
         struct wl_resource *resource;
     };
 
-    struct XdgPositionerRecord {
-        int32_t width;
-        int32_t height;
-        gfx::Rect anchor_rect;
-        uint32_t anchor;
-        uint32_t gravity;
-        uint32_t constraint_adjustment;
-        int32_t offset_x;
-        int32_t offset_y;
+    struct XdgPopupRecord {
+        XdgSurfaceRecord *xdg_surface;
+        XdgSurfaceRecord *parent;
+        struct wl_resource *resource;
+        PopupPositionParams pos_params;
+        bool reactive;
+        bool grabbed;
+        bool dismissed;
+        gfx::Rect pending_rel_geom;
+        gfx::Rect rel_geom;
+        struct wl_list grab_link;
     };
 
     struct WindowGrab {
@@ -513,6 +535,23 @@ class Compositor {
     void on_xdg_surface_commit_pre_buffer(SurfaceRecord *surf);
     void on_xdg_surface_commit_post_buffer(SurfaceRecord *surf, int32_t old_w, int32_t old_h);
     void cleanup_surface_xdg(SurfaceRecord *surf);
+
+    /* XDG popup placement, stacking, grab, and dismissal helpers (xdg_wm.cpp). */
+    bool is_popup_surface(const SurfaceRecord *surf) const;
+    SurfaceRecord *popup_root_ancestor(const SurfaceRecord *surf) const;
+    bool surface_is_descendant_of(const SurfaceRecord *surf, const SurfaceRecord *ancestor) const;
+    void parent_window_origin(const XdgSurfaceRecord *parent, int32_t *out_x,
+                              int32_t *out_y) const;
+    void send_popup_configure(XdgPopupRecord *popup, bool emit_repositioned, uint32_t token);
+    void sync_popup_global_position(SurfaceRecord *surf);
+    void sync_child_popups_on_parent_move(SurfaceRecord *parent_surf);
+    void restack_child_popups_above(SurfaceRecord *parent_surf);
+    void dismiss_popup(XdgPopupRecord *popup);
+    void dismiss_child_popups(SurfaceRecord *parent_surf);
+    void dismiss_all_grabbed_popups();
+    XdgPopupRecord *topmost_grabbed_popup() const;
+    bool is_in_grabbed_popup_tree(const SurfaceRecord *surf) const;
+    bool handle_popup_key_press(uint16_t keycode);
 
     void update_pointer_focus(int32_t x, int32_t y, uint32_t time_ms, bool send_motion);
     void set_pointer_focus(SurfaceRecord *surf, int32_t lx, int32_t ly);
@@ -664,6 +703,13 @@ class Compositor {
     static void xdg_toplevel_set_minimized(struct wl_client *client, struct wl_resource *resource);
     static void on_xdg_toplevel_destroy(struct wl_resource *resource);
 
+    static void xdg_popup_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_popup_grab(struct wl_client *client, struct wl_resource *resource,
+                               struct wl_resource *seat, uint32_t serial);
+    static void xdg_popup_reposition(struct wl_client *client, struct wl_resource *resource,
+                                     struct wl_resource *positioner, uint32_t token);
+    static void on_xdg_popup_destroy(struct wl_resource *resource);
+
     static void deco_mgr_destroy(struct wl_client *client, struct wl_resource *resource);
     static void deco_mgr_get_toplevel_decoration(struct wl_client *client,
                                                  struct wl_resource *resource, uint32_t id,
@@ -725,6 +771,7 @@ class Compositor {
     struct wl_list pointer_resources_;
     struct wl_list keyboard_resources_;
     struct wl_list surfaces_;
+    struct wl_list popup_grabs_;
 
     TrackedFd drm_sources_[MAX_OUTPUTS];
     size_t drm_source_count_;
@@ -740,8 +787,10 @@ class Compositor {
 
     SurfaceRecord *pointer_focus_;
     SurfaceRecord *keyboard_focus_;
+    SurfaceRecord *pre_popup_keyboard_focus_;
     uint32_t pointer_enter_serial_;
     uint32_t last_button_serial_;
+    uint32_t last_key_serial_;
     SurfaceRecord *cursor_surface_;
     int32_t cursor_hot_x_;
     int32_t cursor_hot_y_;

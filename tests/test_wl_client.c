@@ -46,6 +46,19 @@ struct client_state {
     struct xdg_surface *xdg_surf;
     struct xdg_toplevel *xdg_toplevel;
     struct zxdg_toplevel_decoration_v1 *xdg_deco;
+    struct wl_surface *popup_surf;
+    struct xdg_surface *popup_xdg;
+    struct xdg_popup *xdg_popup;
+    struct wl_shm_pool *popup_pool;
+    struct wl_buffer *popup_buf;
+    int popup_shm_fd;
+    void *popup_shm_map;
+    size_t popup_shm_size;
+    int popup_configured;
+    int32_t popup_x;
+    int32_t popup_y;
+    int32_t popup_w;
+    int32_t popup_h;
     uint32_t seat_caps;
     char seat_name[32];
     int has_argb8888;
@@ -425,6 +438,43 @@ static const struct xdg_toplevel_listener xdg_toplevel_listener = {
     .wm_capabilities = on_xdg_toplevel_wm_caps,
 };
 
+static void on_popup_xdg_configure(void *data, struct xdg_surface *xs, uint32_t serial) {
+    struct client_state *st = (struct client_state *)data;
+    xdg_surface_ack_configure(xs, serial);
+    st->popup_configured++;
+}
+
+static const struct xdg_surface_listener popup_xdg_listener = {
+    .configure = on_popup_xdg_configure,
+};
+
+static void on_xdg_popup_configure(void *data, struct xdg_popup *pop, int32_t x, int32_t y,
+                                   int32_t w, int32_t h) {
+    (void)pop;
+    struct client_state *st = (struct client_state *)data;
+    st->popup_x = x;
+    st->popup_y = y;
+    st->popup_w = w;
+    st->popup_h = h;
+}
+
+static void on_xdg_popup_done(void *data, struct xdg_popup *pop) {
+    (void)data;
+    (void)pop;
+}
+
+static void on_xdg_popup_repositioned(void *data, struct xdg_popup *pop, uint32_t token) {
+    (void)data;
+    (void)pop;
+    (void)token;
+}
+
+static const struct xdg_popup_listener xdg_popup_listener = {
+    .configure = on_xdg_popup_configure,
+    .popup_done = on_xdg_popup_done,
+    .repositioned = on_xdg_popup_repositioned,
+};
+
 static void on_xdg_deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *dec,
                                   uint32_t mode) {
     (void)dec;
@@ -578,6 +628,7 @@ int main(int argc, char **argv) {
     int log_input = 0;
     int use_xdg = 0;
     int use_csd = 0;
+    int use_popup = 0;
     int32_t buf_w = 160;
     int32_t buf_h = 120;
     uint32_t rgb = 0x208040u;
@@ -596,6 +647,9 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--csd") == 0) {
             use_xdg = 1;
             use_csd = 1;
+        } else if (strcmp(argv[i], "--popup") == 0) {
+            use_xdg = 1;
+            use_popup = 1;
         } else if (strcmp(argv[i], "--log-input") == 0) {
             log_input = 1;
         } else if (strcmp(argv[i], "--crash") == 0) {
@@ -640,6 +694,8 @@ int main(int argc, char **argv) {
 
     struct client_state st;
     memset(&st, 0, sizeof(st));
+    st.popup_shm_fd = -1;
+    st.popup_shm_map = MAP_FAILED;
     st.log_input = log_input;
     st.label = label;
 
@@ -797,6 +853,66 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (use_popup && st.xdg_surf && st.wm_base) {
+        struct xdg_positioner *pos = xdg_wm_base_create_positioner(st.wm_base);
+        xdg_positioner_set_size(pos, 100, 60);
+        xdg_positioner_set_anchor_rect(pos, 10, 10, 20, 20);
+        xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+        xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        xdg_positioner_set_constraint_adjustment(
+            pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+
+        st.popup_surf = wl_compositor_create_surface(st.compositor);
+        st.popup_xdg = xdg_wm_base_get_xdg_surface(st.wm_base, st.popup_surf);
+        xdg_surface_add_listener(st.popup_xdg, &popup_xdg_listener, &st);
+        st.xdg_popup = xdg_surface_get_popup(st.popup_xdg, st.xdg_surf, pos);
+        xdg_popup_add_listener(st.xdg_popup, &xdg_popup_listener, &st);
+        xdg_positioner_destroy(pos);
+        wl_surface_commit(st.popup_surf);
+        while (!st.popup_configured) {
+            if (wl_display_dispatch(dpy) < 0) {
+                goto cleanup;
+            }
+        }
+        int32_t pw = st.popup_w > 0 ? st.popup_w : 100;
+        int32_t ph = st.popup_h > 0 ? st.popup_h : 60;
+        st.popup_shm_size = (size_t)pw * (size_t)ph * 4u;
+        st.popup_shm_fd = memfd_create("winlinux-wl-popup", MFD_CLOEXEC);
+        if (st.popup_shm_fd < 0 || ftruncate(st.popup_shm_fd, (off_t)st.popup_shm_size) < 0) {
+            goto cleanup;
+        }
+        st.popup_shm_map =
+            mmap(NULL, st.popup_shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, st.popup_shm_fd, 0);
+        if (st.popup_shm_map == MAP_FAILED) {
+            goto cleanup;
+        }
+        uint32_t *ppx = (uint32_t *)st.popup_shm_map;
+        for (size_t i = 0; i < (size_t)pw * (size_t)ph; i++) {
+            ppx[i] = 0xffe8c820u;
+        }
+        st.popup_pool = wl_shm_create_pool(st.shm, st.popup_shm_fd, (int32_t)st.popup_shm_size);
+        st.popup_buf =
+            wl_shm_pool_create_buffer(st.popup_pool, 0, pw, ph, pw * 4, WL_SHM_FORMAT_XRGB8888);
+        wl_surface_attach(st.popup_surf, st.popup_buf, 0, 0);
+        wl_surface_damage_buffer(st.popup_surf, 0, 0, pw, ph);
+        struct wl_callback *pcb = wl_surface_frame(st.popup_surf);
+        int prev_cb = st.frame_cb_fired;
+        if (pcb) {
+            wl_callback_add_listener(pcb, &frame_listener, &st);
+        }
+        wl_surface_commit(st.popup_surf);
+        while (pcb && st.frame_cb_fired <= prev_cb) {
+            if (wl_display_dispatch(dpy) < 0) {
+                goto cleanup;
+            }
+        }
+        printf("[XDG:%s] popup cfg=%d,%d,%dx%d\n", st.label, st.popup_x, st.popup_y, pw, ph);
+        fflush(stdout);
+    }
+
     printf("[OK] wl_client: connected pid=%d make=%s output=%s outputs=%d xdg_out=%dx%d+%d+%d "
            "mode=%dx%d@%d scale=%d pref_scale=%u done=%d shm=argb,xrgb seat=%s keymap=%u "
            "repeat=%d,%d buf=%dx%d fmt=%s released=%d frame_cb=%d\n",
@@ -852,6 +968,27 @@ cleanup:
     }
     if (surf) {
         wl_surface_destroy(surf);
+    }
+    if (st.popup_buf) {
+        wl_buffer_destroy(st.popup_buf);
+    }
+    if (st.popup_pool) {
+        wl_shm_pool_destroy(st.popup_pool);
+    }
+    if (st.popup_shm_map != MAP_FAILED) {
+        munmap(st.popup_shm_map, st.popup_shm_size);
+    }
+    if (st.popup_shm_fd >= 0) {
+        close(st.popup_shm_fd);
+    }
+    if (st.xdg_popup) {
+        xdg_popup_destroy(st.xdg_popup);
+    }
+    if (st.popup_xdg) {
+        xdg_surface_destroy(st.popup_xdg);
+    }
+    if (st.popup_surf) {
+        wl_surface_destroy(st.popup_surf);
     }
     if (st.xdg_deco) {
         zxdg_toplevel_decoration_v1_destroy(st.xdg_deco);

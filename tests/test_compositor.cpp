@@ -3532,6 +3532,686 @@ void test_hidpi_per_monitor_scaling_fractional_and_viewporter() {
     rmdir(tmp_dir);
 }
 
+void test_popup_geometry_solver() {
+    gfx::Rect wa{0, 0, 640, 480};
+
+    /* 1. Unconstrained dropdown below anchor_rect (BOTTOM_LEFT -> BOTTOM_RIGHT + offset). */
+    comp::PopupPositionParams p{};
+    p.width = 140;
+    p.height = 100;
+    p.anchor_rect = gfx::Rect{20, 30, 80, 24};
+    p.anchor = XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+    p.gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+    p.constraint_adjustment = XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                              XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                              XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                              XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y;
+    p.offset_x = 4;
+    p.offset_y = 2;
+    gfx::Rect r = comp::solve_popup_geometry(p, 100, 100, wa);
+    assert(r.x == 24 && r.y == 56 && r.w == 140 && r.h == 100);
+
+    /* 2. Right & bottom edge overflow -> FLIP_X and FLIP_Y place popup left & above anchor. */
+    p.anchor_rect = gfx::Rect{180, 90, 20, 20};
+    p.offset_x = 0;
+    p.offset_y = 0;
+    /* Parent at (400, 340): anchor global=(580..600, 430..450). Unconstrained=(580,450,140,100)
+     * overflows right (720>640) & bottom (550>480). Flip X -> right anchor=600, left gravity ->
+     * gx=460 (rel 60); Flip Y -> top anchor=430, top gravity -> gy=330 (rel -10). */
+    r = comp::solve_popup_geometry(p, 400, 340, wa);
+    assert(r.x == 60 && r.y == -10 && r.w == 140 && r.h == 100);
+    assert(400 + r.x >= 0 && 400 + r.x + r.w <= 640);
+    assert(340 + r.y >= 0 && 340 + r.y + r.h <= 480);
+
+    /* 3. Flip still constrained (anchor near middle-right) -> falls back to SLIDE_X on Monitor 2. */
+    gfx::Rect wa2{640, 0, 800, 600};
+    comp::PopupPositionParams ps{};
+    ps.width = 500;
+    ps.height = 100;
+    ps.anchor_rect = gfx::Rect{0, 10, 40, 20};
+    ps.anchor = XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
+    ps.gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+    ps.constraint_adjustment = XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                               XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X;
+    /* Parent at (1000, 50) on Monitor 2 [640..1440): unconstrained gx=1040..1540 (overflows right);
+     * flipped gx=1000-500=500 (<640, also constrained!); slide -> gx=1440-500=940 (rel -60). */
+    r = comp::solve_popup_geometry(ps, 1000, 50, wa2);
+    assert(r.x == -60 && r.y == 30 && r.w == 500 && r.h == 100);
+
+    /* 4. Oversized popup with RESIZE_X | RESIZE_Y shrinks cleanly to fit work area. */
+    comp::PopupPositionParams pr{};
+    pr.width = 900;
+    pr.height = 700;
+    pr.anchor_rect = gfx::Rect{10, 10, 20, 20};
+    pr.anchor = XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+    pr.gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+    pr.constraint_adjustment = XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                               XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
+                               XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X |
+                               XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y;
+    r = comp::solve_popup_geometry(pr, 50, 50, wa);
+    assert(50 + r.x == 0 && 50 + r.y == 0 && r.w == 640 && r.h == 480);
+}
+
+struct PopupTestClient;
+
+struct PopupObj {
+    PopupTestClient *owner;
+    const char *tag;
+    struct wl_surface *surface;
+    struct xdg_surface *xdg_surf;
+    struct xdg_popup *popup;
+    struct wl_buffer *buf;
+    struct wl_shm_pool *pool;
+    int shm_fd;
+    void *shm_map;
+    size_t shm_size;
+    int32_t cfg_x;
+    int32_t cfg_y;
+    int32_t cfg_w;
+    int32_t cfg_h;
+    int configured;
+    int repositioned_count;
+    uint32_t last_reposition_token;
+    int done_count;
+    uint32_t color;
+};
+
+struct PopupTestClient {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct wl_surface *win_surface;
+    struct xdg_surface *win_xdg;
+    struct xdg_toplevel *win_tl;
+    struct zxdg_toplevel_decoration_v1 *win_deco;
+    struct wl_buffer *win_buf;
+    struct wl_shm_pool *win_pool;
+    int win_shm_fd;
+    void *win_shm_map;
+    size_t win_shm_size;
+    int win_configured;
+    uint32_t last_btn_serial;
+    int btn_press_count;
+    char done_order[8];
+    int done_order_len;
+};
+
+void pt_ptr_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x,
+                  wl_fixed_t y) {
+    (void)d;
+    (void)p;
+    (void)s;
+    (void)sf;
+    (void)x;
+    (void)y;
+}
+void pt_ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {
+    (void)d;
+    (void)p;
+    (void)s;
+    (void)sf;
+}
+void pt_ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d;
+    (void)p;
+    (void)t;
+    (void)x;
+    (void)y;
+}
+void pt_ptr_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t btn,
+                   uint32_t state) {
+    (void)p;
+    (void)t;
+    (void)btn;
+    auto *c = static_cast<PopupTestClient *>(d);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        c->last_btn_serial = serial;
+        c->btn_press_count++;
+    }
+}
+void pt_ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {
+    (void)d;
+    (void)p;
+    (void)t;
+    (void)a;
+    (void)v;
+}
+void pt_ptr_frame(void *d, struct wl_pointer *p) {
+    (void)d;
+    (void)p;
+}
+void pt_ptr_axis_src(void *d, struct wl_pointer *p, uint32_t s) {
+    (void)d;
+    (void)p;
+    (void)s;
+}
+void pt_ptr_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) {
+    (void)d;
+    (void)p;
+    (void)t;
+    (void)a;
+}
+void pt_ptr_axis_disc(void *d, struct wl_pointer *p, uint32_t a, int32_t v) {
+    (void)d;
+    (void)p;
+    (void)a;
+    (void)v;
+}
+const struct wl_pointer_listener *get_pt_ptr_listener() {
+    static struct wl_pointer_listener l;
+    static bool ready = false;
+    if (!ready) {
+        memset(&l, 0, sizeof(l));
+        l.enter = pt_ptr_enter;
+        l.leave = pt_ptr_leave;
+        l.motion = pt_ptr_motion;
+        l.button = pt_ptr_button;
+        l.axis = pt_ptr_axis;
+        l.frame = pt_ptr_frame;
+        l.axis_source = pt_ptr_axis_src;
+        l.axis_stop = pt_ptr_axis_stop;
+        l.axis_discrete = pt_ptr_axis_disc;
+        ready = true;
+    }
+    return &l;
+}
+
+void pt_seat_caps(void *d, struct wl_seat *seat, uint32_t caps) {
+    auto *c = static_cast<PopupTestClient *>(d);
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) != 0 && !c->pointer) {
+        c->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(c->pointer, get_pt_ptr_listener(), c);
+    }
+}
+void pt_seat_name(void *d, struct wl_seat *seat, const char *n) {
+    (void)d;
+    (void)seat;
+    (void)n;
+}
+const struct wl_seat_listener pt_seat_listener = {pt_seat_caps, pt_seat_name};
+
+void pt_reg_global(void *d, struct wl_registry *reg, uint32_t name, const char *iface,
+                   uint32_t ver) {
+    auto *c = static_cast<PopupTestClient *>(d);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        c->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, ver < 4u ? ver : 4u));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        c->shm = static_cast<struct wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, 1u));
+    } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+        c->seat = static_cast<struct wl_seat *>(
+            wl_registry_bind(reg, name, &wl_seat_interface, ver < 7u ? ver : 7u));
+        wl_seat_add_listener(c->seat, &pt_seat_listener, c);
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        c->wm_base = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(reg, name, &xdg_wm_base_interface, ver < 6u ? ver : 6u));
+        xdg_wm_base_add_listener(c->wm_base, &xt_wm_listener, c);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        c->deco_mgr = static_cast<struct zxdg_decoration_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1u));
+    }
+}
+void pt_reg_remove(void *d, struct wl_registry *reg, uint32_t name) {
+    (void)d;
+    (void)reg;
+    (void)name;
+}
+const struct wl_registry_listener pt_reg_listener = {pt_reg_global, pt_reg_remove};
+
+void pt_win_xdg_cfg(void *d, struct xdg_surface *xs, uint32_t serial) {
+    auto *c = static_cast<PopupTestClient *>(d);
+    xdg_surface_ack_configure(xs, serial);
+    c->win_configured++;
+}
+const struct xdg_surface_listener pt_win_xdg_listener = {pt_win_xdg_cfg};
+
+void pt_commit_popup_buf(PopupObj *p, int32_t w, int32_t h) {
+    if (p->buf) wl_buffer_destroy(p->buf);
+    if (p->pool) wl_shm_pool_destroy(p->pool);
+    if (p->shm_map && p->shm_map != MAP_FAILED) munmap(p->shm_map, p->shm_size);
+    if (p->shm_fd >= 0) close(p->shm_fd);
+    p->shm_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    p->shm_fd = memfd_create("pt-pop", MFD_CLOEXEC);
+    assert(p->shm_fd >= 0 && ftruncate(p->shm_fd, static_cast<off_t>(p->shm_size)) == 0);
+    p->shm_map = mmap(nullptr, p->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, p->shm_fd, 0);
+    assert(p->shm_map != MAP_FAILED);
+    auto *px = static_cast<uint32_t *>(p->shm_map);
+    for (size_t i = 0; i < static_cast<size_t>(w) * static_cast<size_t>(h); i++) {
+        px[i] = p->color;
+    }
+    p->pool = wl_shm_create_pool(p->owner->shm, p->shm_fd, static_cast<int32_t>(p->shm_size));
+    p->buf = wl_shm_pool_create_buffer(p->pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(p->surface, p->buf, 0, 0);
+    wl_surface_damage_buffer(p->surface, 0, 0, w, h);
+    wl_surface_commit(p->surface);
+}
+
+void pt_pop_xdg_cfg(void *d, struct xdg_surface *xs, uint32_t serial) {
+    auto *p = static_cast<PopupObj *>(d);
+    xdg_surface_ack_configure(xs, serial);
+    p->configured++;
+    if (p->cfg_w > 0 && p->cfg_h > 0) {
+        pt_commit_popup_buf(p, p->cfg_w, p->cfg_h);
+    }
+}
+const struct xdg_surface_listener pt_pop_xdg_listener = {pt_pop_xdg_cfg};
+
+void pt_pop_cfg(void *d, struct xdg_popup *pop, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)pop;
+    auto *p = static_cast<PopupObj *>(d);
+    p->cfg_x = x;
+    p->cfg_y = y;
+    p->cfg_w = w;
+    p->cfg_h = h;
+}
+void pt_pop_done(void *d, struct xdg_popup *pop) {
+    (void)pop;
+    auto *p = static_cast<PopupObj *>(d);
+    p->done_count++;
+    if (p->owner && p->tag && p->owner->done_order_len < 7) {
+        p->owner->done_order[p->owner->done_order_len++] = p->tag[0];
+        p->owner->done_order[p->owner->done_order_len] = '\0';
+    }
+}
+void pt_pop_repositioned(void *d, struct xdg_popup *pop, uint32_t token) {
+    (void)pop;
+    auto *p = static_cast<PopupObj *>(d);
+    p->repositioned_count++;
+    p->last_reposition_token = token;
+}
+const struct xdg_popup_listener pt_pop_listener = {
+    pt_pop_cfg,
+    pt_pop_done,
+    pt_pop_repositioned,
+};
+
+void pt_destroy_popup(PopupObj *p) {
+    if (p->popup) xdg_popup_destroy(p->popup);
+    if (p->xdg_surf) xdg_surface_destroy(p->xdg_surf);
+    if (p->surface) wl_surface_destroy(p->surface);
+    if (p->buf) wl_buffer_destroy(p->buf);
+    if (p->pool) wl_shm_pool_destroy(p->pool);
+    if (p->shm_map && p->shm_map != MAP_FAILED) munmap(p->shm_map, p->shm_size);
+    if (p->shm_fd >= 0) close(p->shm_fd);
+    memset(p, 0, sizeof(*p));
+    p->shm_fd = -1;
+    p->shm_map = MAP_FAILED;
+}
+
+void test_xdg_popups_menus_submenus_tooltips_and_grabs() {
+    char tmp_dir[] = "/tmp/winlinux-comp-pop-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "POP-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-pop";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    int p2c[2];
+    int c2p[2];
+    assert(pipe(p2c) == 0 && pipe(c2p) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        struct wl_display *dpy = wl_display_connect("wayland-pop");
+        if (!dpy) _exit(10);
+
+        PopupTestClient c{};
+        c.win_shm_fd = -1;
+        c.win_shm_map = MAP_FAILED;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &pt_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!c.compositor || !c.shm || !c.seat || !c.pointer || !c.wm_base || !c.deco_mgr)
+            _exit(11);
+
+        c.win_surface = wl_compositor_create_surface(c.compositor);
+        c.win_xdg = xdg_wm_base_get_xdg_surface(c.wm_base, c.win_surface);
+        xdg_surface_add_listener(c.win_xdg, &pt_win_xdg_listener, &c);
+        c.win_tl = xdg_surface_get_toplevel(c.win_xdg);
+        xdg_toplevel_add_listener(c.win_tl, get_hd_tl_listener(), &c);
+        c.win_deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.win_tl);
+        wl_surface_commit(c.win_surface);
+        while (c.win_configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(12);
+        }
+
+        c.win_shm_size = 220u * 120u * 4u;
+        c.win_shm_fd = memfd_create("pt-win", MFD_CLOEXEC);
+        if (c.win_shm_fd < 0 || ftruncate(c.win_shm_fd, static_cast<off_t>(c.win_shm_size)) < 0)
+            _exit(13);
+        c.win_shm_map =
+            mmap(nullptr, c.win_shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, c.win_shm_fd, 0);
+        auto *wpx = static_cast<uint32_t *>(c.win_shm_map);
+        for (size_t i = 0; i < 220u * 120u; i++) wpx[i] = 0xff305080u;
+        c.win_pool =
+            wl_shm_create_pool(c.shm, c.win_shm_fd, static_cast<int32_t>(c.win_shm_size));
+        c.win_buf =
+            wl_shm_pool_create_buffer(c.win_pool, 0, 220, 120, 220 * 4, WL_SHM_FORMAT_XRGB8888);
+        wl_surface_attach(c.win_surface, c.win_buf, 0, 0);
+        wl_surface_damage_buffer(c.win_surface, 0, 0, 220, 120);
+        wl_surface_commit(c.win_surface);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '1')) _exit(14);
+
+        /* Step A: parent moved to (400, 340); open ungrabbed tooltip near bottom-right corner. */
+        if (read_token(p2c[0]) != 'A') _exit(15);
+        PopupObj tip{};
+        tip.owner = &c;
+        tip.tag = "T";
+        tip.shm_fd = -1;
+        tip.shm_map = MAP_FAILED;
+        tip.color = 0xffe8c820u;
+
+        struct xdg_positioner *pos = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(pos, 160, 100);
+        xdg_positioner_set_anchor_rect(pos, 180, 90, 20, 20);
+        xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+        xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        xdg_positioner_set_constraint_adjustment(
+            pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+        xdg_positioner_set_reactive(pos);
+
+        tip.surface = wl_compositor_create_surface(c.compositor);
+        tip.xdg_surf = xdg_wm_base_get_xdg_surface(c.wm_base, tip.surface);
+        xdg_surface_add_listener(tip.xdg_surf, &pt_pop_xdg_listener, &tip);
+        tip.popup = xdg_surface_get_popup(tip.xdg_surf, c.win_xdg, pos);
+        xdg_popup_add_listener(tip.popup, &pt_pop_listener, &tip);
+        xdg_positioner_destroy(pos);
+        wl_surface_commit(tip.surface);
+        while (tip.configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(16);
+        }
+        wl_display_roundtrip(dpy);
+        /* Must have flipped left & above anchor: x=40 (global 440), y=-10 (global 330). */
+        if (tip.cfg_x != 40 || tip.cfg_y != -10 || tip.cfg_w != 160 || tip.cfg_h != 100) _exit(17);
+        if (!send_token(c2p[1], '2')) _exit(18);
+
+        /* Step B: reposition tooltip via xdg_popup.reposition(pos2, token=42). */
+        if (read_token(p2c[0]) != 'B') _exit(19);
+        struct xdg_positioner *pos2 = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(pos2, 120, 60);
+        xdg_positioner_set_anchor_rect(pos2, 10, 10, 20, 20);
+        xdg_positioner_set_anchor(pos2, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+        xdg_positioner_set_gravity(pos2, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        xdg_popup_reposition(tip.popup, pos2, 42u);
+        xdg_positioner_destroy(pos2);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (tip.repositioned_count != 1 || tip.last_reposition_token != 42u || tip.cfg_x != 10 ||
+            tip.cfg_y != 30 || tip.cfg_w != 120 || tip.cfg_h != 60) {
+            _exit(20);
+        }
+        if (!send_token(c2p[1], '3')) _exit(21);
+
+        /* Step C: destroy tooltip, wait for click on win1 at (100,100), open grabbed Menu. */
+        if (read_token(p2c[0]) != 'C') _exit(22);
+        pt_destroy_popup(&tip);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '4')) _exit(23);
+
+        while (c.btn_press_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(24);
+        }
+        PopupObj menu{};
+        menu.owner = &c;
+        menu.tag = "M";
+        menu.shm_fd = -1;
+        menu.shm_map = MAP_FAILED;
+        menu.color = 0xff20b060u;
+
+        struct xdg_positioner *mpos = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(mpos, 140, 120);
+        xdg_positioner_set_anchor_rect(mpos, 20, 20, 1, 1);
+        xdg_positioner_set_anchor(mpos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+        xdg_positioner_set_gravity(mpos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        menu.surface = wl_compositor_create_surface(c.compositor);
+        menu.xdg_surf = xdg_wm_base_get_xdg_surface(c.wm_base, menu.surface);
+        xdg_surface_add_listener(menu.xdg_surf, &pt_pop_xdg_listener, &menu);
+        menu.popup = xdg_surface_get_popup(menu.xdg_surf, c.win_xdg, mpos);
+        xdg_popup_add_listener(menu.popup, &pt_pop_listener, &menu);
+        xdg_popup_grab(menu.popup, c.seat, c.last_btn_serial);
+        xdg_positioner_destroy(mpos);
+        wl_surface_commit(menu.surface);
+        while (menu.configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(25);
+        }
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '5')) _exit(26);
+
+        /* Step D: click inside Menu -> open nested grabbed Submenu parented to Menu. */
+        while (c.btn_press_count < 2) {
+            if (wl_display_dispatch(dpy) < 0) _exit(27);
+        }
+        PopupObj sub{};
+        sub.owner = &c;
+        sub.tag = "S";
+        sub.shm_fd = -1;
+        sub.shm_map = MAP_FAILED;
+        sub.color = 0xffd04040u;
+
+        struct xdg_positioner *spos = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(spos, 100, 80);
+        xdg_positioner_set_anchor_rect(spos, 140, 20, 1, 1);
+        xdg_positioner_set_anchor(spos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+        xdg_positioner_set_gravity(spos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        sub.surface = wl_compositor_create_surface(c.compositor);
+        sub.xdg_surf = xdg_wm_base_get_xdg_surface(c.wm_base, sub.surface);
+        xdg_surface_add_listener(sub.xdg_surf, &pt_pop_xdg_listener, &sub);
+        sub.popup = xdg_surface_get_popup(sub.xdg_surf, menu.xdg_surf, spos);
+        xdg_popup_add_listener(sub.popup, &pt_pop_listener, &sub);
+        xdg_popup_grab(sub.popup, c.seat, c.last_btn_serial);
+        xdg_positioner_destroy(spos);
+        wl_surface_commit(sub.surface);
+        while (sub.configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(28);
+        }
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '6')) _exit(29);
+
+        /* Step E: Escape dismisses Submenu then Menu in exact reverse LIFO order ("SM"). */
+        while (sub.done_count == 0 || menu.done_count == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(30);
+        }
+        if (strcmp(c.done_order, "SM") != 0) _exit(31);
+        pt_destroy_popup(&sub);
+        pt_destroy_popup(&menu);
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '7')) _exit(32);
+
+        /* Step F: open another grabbed Menu and verify outside-click dismissal sends popup_done. */
+        while (c.btn_press_count < 3) {
+            if (wl_display_dispatch(dpy) < 0) _exit(33);
+        }
+        PopupObj menu2{};
+        menu2.owner = &c;
+        menu2.tag = "X";
+        menu2.shm_fd = -1;
+        menu2.shm_map = MAP_FAILED;
+        menu2.color = 0xff8040c0u;
+        struct xdg_positioner *m2pos = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(m2pos, 120, 90);
+        xdg_positioner_set_anchor_rect(m2pos, 10, 10, 1, 1);
+        xdg_positioner_set_anchor(m2pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+        xdg_positioner_set_gravity(m2pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        menu2.surface = wl_compositor_create_surface(c.compositor);
+        menu2.xdg_surf = xdg_wm_base_get_xdg_surface(c.wm_base, menu2.surface);
+        xdg_surface_add_listener(menu2.xdg_surf, &pt_pop_xdg_listener, &menu2);
+        menu2.popup = xdg_surface_get_popup(menu2.xdg_surf, c.win_xdg, m2pos);
+        xdg_popup_add_listener(menu2.popup, &pt_pop_listener, &menu2);
+        xdg_popup_grab(menu2.popup, c.seat, c.last_btn_serial);
+        xdg_positioner_destroy(m2pos);
+        wl_surface_commit(menu2.surface);
+        while (menu2.configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(34);
+        }
+        wl_display_roundtrip(dpy);
+        if (!send_token(c2p[1], '8')) _exit(35);
+
+        while (menu2.done_count == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(36);
+        }
+        pt_destroy_popup(&menu2);
+
+        wl_buffer_destroy(c.win_buf);
+        wl_shm_pool_destroy(c.win_pool);
+        munmap(c.win_shm_map, c.win_shm_size);
+        close(c.win_shm_fd);
+        zxdg_toplevel_decoration_v1_destroy(c.win_deco);
+        xdg_toplevel_destroy(c.win_tl);
+        xdg_surface_destroy(c.win_xdg);
+        wl_surface_destroy(c.win_surface);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_pointer_release(c.pointer);
+        wl_seat_release(c.seat);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(p2c[0]);
+    close(c2p[1]);
+
+    auto send_abs = [&](int32_t x, int32_t y) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_ABS;
+        e.x = x;
+        e.y = y;
+        compositor.feed_input_event(e);
+    };
+    auto send_btn = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_BUTTON;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+    auto send_key = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_KEY;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+
+    assert(pump_until_token(compositor, c2p[0]) == '1');
+    uint32_t win_id = compositor.mapped_surface_id_at(0);
+    assert(win_id != 0 && compositor.keyboard_focus_surface_id() == win_id);
+
+    /* Step A: move parent near bottom-right corner and map ungrabbed tooltip. */
+    assert(compositor.move_surface_by_id(win_id, 400, 340));
+    assert(compositor.step(0) == 0);
+    assert(send_token(p2c[1], 'A'));
+    assert(pump_until_token(compositor, c2p[0]) == '2');
+    assert(compositor.step(0) == 0);
+    assert(compositor.mapped_surface_count() == 2);
+    uint32_t tip_id = compositor.mapped_surface_id_at(1); /* stacked above parent */
+    assert(tip_id != 0 && tip_id != win_id);
+    assert(compositor.surface_is_popup(tip_id) && !compositor.surface_has_ssd(tip_id));
+    assert(compositor.active_popup_grab_count() == 0);
+    /* Ungrabbed tooltip MUST NOT steal keyboard focus from parent toplevel! */
+    assert(compositor.keyboard_focus_surface_id() == win_id);
+    gfx::Rect tg = compositor.surface_geometry_by_id(tip_id);
+    assert(tg.x == 440 && tg.y == 330 && tg.w == 160 && tg.h == 100);
+    assert(pixel_at(headless, 460, 350) == 0xffe8c820u);
+
+    /* Step B: reposition tooltip via xdg_popup.reposition -> global (410, 370, 120, 60). */
+    assert(send_token(p2c[1], 'B'));
+    assert(pump_until_token(compositor, c2p[0]) == '3');
+    assert(compositor.step(0) == 0);
+    tg = compositor.surface_geometry_by_id(tip_id);
+    assert(tg.x == 410 && tg.y == 370 && tg.w == 120 && tg.h == 60);
+    assert(pixel_at(headless, 430, 390) == 0xffe8c820u);
+
+    /* Moving parent moves attached tooltip along with it! */
+    assert(compositor.move_surface_by_id(win_id, 100, 100));
+    assert(compositor.step(0) == 0);
+    tg = compositor.surface_geometry_by_id(tip_id);
+    assert(tg.x == 110 && tg.y == 130);
+
+    /* Step C: destroy tooltip, click inside win1 at (120, 120) -> open grabbed Menu. */
+    assert(send_token(p2c[1], 'C'));
+    assert(pump_until_token(compositor, c2p[0]) == '4');
+    send_abs(120, 120);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(pump_until_token(compositor, c2p[0]) == '5');
+    assert(compositor.step(0) == 0);
+    assert(compositor.active_popup_grab_count() == 1);
+    uint32_t menu_id = compositor.mapped_surface_id_at(1);
+    assert(menu_id != 0 && compositor.surface_is_popup(menu_id));
+    assert(compositor.keyboard_focus_surface_id() == menu_id);
+    gfx::Rect mg = compositor.surface_geometry_by_id(menu_id);
+    assert(mg.x == 120 && mg.y == 120 && mg.w == 140 && mg.h == 120);
+    assert(pixel_at(headless, 150, 150) == 0xff20b060u);
+
+    /* Step D: click INSIDE Menu at (150, 150) -> grab stays active and opens nested Submenu. */
+    send_abs(150, 150);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(pump_until_token(compositor, c2p[0]) == '6');
+    assert(compositor.step(0) == 0);
+    assert(compositor.active_popup_grab_count() == 2);
+    uint32_t sub_id = compositor.mapped_surface_id_at(2); /* stacked above Menu above win1 */
+    assert(sub_id != 0 && compositor.surface_is_popup(sub_id));
+    assert(compositor.keyboard_focus_surface_id() == sub_id);
+    gfx::Rect sg = compositor.surface_geometry_by_id(sub_id);
+    assert(sg.x == 260 && sg.y == 140 && sg.w == 100 && sg.h == 80);
+    assert(pixel_at(headless, 280, 160) == 0xffd04040u);
+
+    /* Step E: Escape dismisses Submenu then Menu and restores focus to win1! */
+    send_key(KEY_ESC, 1);
+    send_key(KEY_ESC, 0);
+    assert(pump_until_token(compositor, c2p[0]) == '7');
+    assert(compositor.step(0) == 0);
+    assert(compositor.active_popup_grab_count() == 0);
+    assert(compositor.mapped_surface_count() == 1);
+    assert(compositor.keyboard_focus_surface_id() == win_id);
+
+    /* Step F: open grabbed Menu again, then click OUTSIDE at (500, 400) -> dismissed cleanly! */
+    send_abs(120, 120);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(pump_until_token(compositor, c2p[0]) == '8');
+    assert(compositor.step(0) == 0);
+    assert(compositor.active_popup_grab_count() == 1);
+    assert(pixel_at(headless, 140, 140) == 0xff8040c0u);
+
+    send_abs(500, 400);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(pump_until_exit(compositor, pid) == 0);
+    assert(compositor.active_popup_grab_count() == 0);
+    assert(compositor.mapped_surface_count() == 0);
+
+    close(p2c[1]);
+    close(c2p[0]);
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -3539,6 +4219,7 @@ int main() {
     test_xkb_keymap_generation();
     test_output_mode_spec_parser();
     test_hidpi_scale_parser();
+    test_popup_geometry_solver();
     test_compositor_lifecycle_clients_and_input();
     test_shm_buffers_alpha_damage_and_resize();
     test_shm_errors_and_sigbus_resilience();
@@ -3547,6 +4228,7 @@ int main() {
     test_xdg_wm_move_resize_maximize_minimize_close_and_decorations();
     test_multi_monitor_arrangement_modes_and_routing();
     test_hidpi_per_monitor_scaling_fractional_and_viewporter();
+    test_xdg_popups_menus_submenus_tooltips_and_grabs();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

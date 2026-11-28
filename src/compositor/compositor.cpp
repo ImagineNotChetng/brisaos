@@ -401,8 +401,10 @@ Compositor::Compositor()
       key_repeat_timer_(nullptr),
       pointer_focus_(nullptr),
       keyboard_focus_(nullptr),
+      pre_popup_keyboard_focus_(nullptr),
       pointer_enter_serial_(0),
       last_button_serial_(0),
+      last_key_serial_(0),
       cursor_surface_(nullptr),
       cursor_hot_x_(0),
       cursor_hot_y_(0),
@@ -451,6 +453,7 @@ Compositor::Compositor()
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&popup_grabs_);
     memset(drm_sources_, 0, sizeof(drm_sources_));
     memset(hotplug_sources_, 0, sizeof(hotplug_sources_));
     memset(input_sources_, 0, sizeof(input_sources_));
@@ -540,6 +543,7 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&popup_grabs_);
     client_created_hook_.comp = this;
     client_created_hook_.listener.notify = &Compositor::on_client_created;
     wl_display_add_client_created_listener(display_, &client_created_hook_.listener);
@@ -1372,7 +1376,7 @@ Compositor::SurfaceRecord *Compositor::surface_at(int32_t x, int32_t y, int32_t 
 Compositor::SurfaceRecord *Compositor::topmost_mapped_surface(const SurfaceRecord *exclude) const {
     SurfaceRecord *surf = nullptr;
     wl_list_for_each_reverse(surf, &surfaces_, link) {
-        if (surf != exclude && is_surface_visible(surf)) {
+        if (surf != exclude && is_surface_visible(surf) && !is_popup_surface(surf)) {
             return surf;
         }
     }
@@ -1403,14 +1407,17 @@ uint32_t Compositor::keyboard_focus_surface_id() const {
 }
 
 void Compositor::raise_surface(SurfaceRecord *surf) {
-    if (!surf || surfaces_.prev == &surf->link) {
+    if (!surf) {
         return;
     }
-    wl_list_remove(&surf->link);
-    wl_list_insert(surfaces_.prev, &surf->link);
-    if (is_surface_visible(surf)) {
-        add_damage_rect(window_frame_rect(surf));
+    if (surfaces_.prev != &surf->link) {
+        wl_list_remove(&surf->link);
+        wl_list_insert(surfaces_.prev, &surf->link);
+        if (is_surface_visible(surf)) {
+            add_damage_rect(window_frame_rect(surf));
+        }
     }
+    restack_child_popups_above(surf);
 }
 
 void Compositor::lower_surface(SurfaceRecord *surf) {
@@ -1440,6 +1447,7 @@ void Compositor::move_surface(SurfaceRecord *surf, int32_t x, int32_t y) {
         add_damage_rect(window_frame_rect(surf));
         update_surface_outputs(surf);
     }
+    sync_child_popups_on_parent_move(surf);
 }
 
 bool Compositor::raise_surface_by_id(uint32_t surface_id) {
@@ -1915,6 +1923,7 @@ void Compositor::destroy() {
 
     pointer_focus_ = nullptr;
     keyboard_focus_ = nullptr;
+    pre_popup_keyboard_focus_ = nullptr;
     cursor_surface_ = nullptr;
     cursor_client_controlled_ = false;
 
@@ -1977,6 +1986,7 @@ void Compositor::destroy() {
     ptr_y_ = 0;
     pointer_enter_serial_ = 0;
     last_button_serial_ = 0;
+    last_key_serial_ = 0;
     cursor_hot_x_ = 0;
     cursor_hot_y_ = 0;
     pressed_button_count_ = 0;
@@ -2011,6 +2021,7 @@ void Compositor::destroy() {
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&popup_grabs_);
     socket_name_[0] = '\0';
 }
 
@@ -2429,6 +2440,9 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
             stop();
             break;
         }
+        if (ev.value == 1 && handle_popup_key_press(ev.code)) {
+            break;
+        }
         if (ev.value == 1 && handle_wm_shortcut(ev.code, eff_mods)) {
             break;
         }
@@ -2474,6 +2488,9 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         if (keyboard_focus_) {
             struct wl_client *client = wl_resource_get_client(keyboard_focus_->resource);
             uint32_t serial = wl_display_next_serial(display_);
+            if (is_press) {
+                last_key_serial_ = serial;
+            }
             uint32_t state =
                 is_press ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
             ResourceNode *node = nullptr;
@@ -2746,6 +2763,10 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
     if (!surf) {
         return;
     }
+    dismiss_child_popups(surf);
+    if (pre_popup_keyboard_focus_ == surf) {
+        pre_popup_keyboard_focus_ = nullptr;
+    }
     gfx::Rect old_rect = window_frame_rect(surf);
     if (grab_.surface == surf) {
         cancel_window_grab();
@@ -2801,7 +2822,19 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
             update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
         }
         if (surf == keyboard_focus_) {
-            set_keyboard_focus(topmost_mapped_surface(surf));
+            XdgPopupRecord *top_grab = topmost_grabbed_popup();
+            if (top_grab && top_grab->xdg_surface && top_grab->xdg_surface->surface &&
+                top_grab->xdg_surface->surface != surf &&
+                is_surface_visible(top_grab->xdg_surface->surface)) {
+                set_keyboard_focus(top_grab->xdg_surface->surface);
+            } else if (pre_popup_keyboard_focus_ && pre_popup_keyboard_focus_ != surf &&
+                       is_surface_visible(pre_popup_keyboard_focus_)) {
+                SurfaceRecord *restore = pre_popup_keyboard_focus_;
+                pre_popup_keyboard_focus_ = nullptr;
+                set_keyboard_focus(restore);
+            } else {
+                set_keyboard_focus(topmost_mapped_surface(surf));
+            }
         }
     }
 }
@@ -2958,11 +2991,16 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
 
     surf->texture = new_tex;
     surf->format = fmt;
-    if (!surf->placed) {
+    bool is_popup = is_popup_surface(surf);
+    if (is_popup) {
+        sync_popup_global_position(surf);
+    } else if (!surf->placed) {
         place_surface_default(surf);
     }
-    surf->x += dx;
-    surf->y += dy;
+    if (!is_popup) {
+        surf->x += dx;
+        surf->y += dy;
+    }
     if (!surf->mapped) {
         surf->mapped = true;
         mapped_surfaces_++;
@@ -2970,6 +3008,9 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     committed_buffers_++;
 
     on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+    if (is_popup && !was_mapped) {
+        raise_surface(surf);
+    }
     update_surface_outputs(surf);
 
     gfx::Rect new_rect = window_frame_rect(surf);
@@ -3009,7 +3050,13 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     }
 
     if (!was_mapped && is_surface_visible(surf)) {
-        set_keyboard_focus(surf);
+        if (!is_popup) {
+            set_keyboard_focus(surf);
+        } else if (surf->xdg_surface && surf->xdg_surface->popup &&
+                   surf->xdg_surface->popup->grabbed &&
+                   surf->xdg_surface->popup == topmost_grabbed_popup()) {
+            set_keyboard_focus(surf);
+        }
     }
     if (moved_or_resized && pressed_button_count_ == 0) {
         update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
