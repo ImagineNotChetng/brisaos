@@ -2,6 +2,7 @@
 #define WINLINUX_COMPOSITOR_COMPOSITOR_HPP
 
 #include "cursor.hpp"
+#include "decoration.hpp"
 #include "input.h"
 #include "output.hpp"
 #include "region.hpp"
@@ -74,7 +75,7 @@ class Compositor {
     int32_t repeat_rate() const { return repeat_rate_; }
     int32_t repeat_delay() const { return repeat_delay_; }
 
-    /* Stacking order, placement, and input focus inspection helpers. */
+    /* Stacking order, placement, focus, and window management helpers. */
     size_t mapped_surface_count() const { return mapped_surfaces_; }
     uint32_t mapped_surface_id_at(size_t z_index) const;
     uint32_t pointer_focus_surface_id() const;
@@ -82,6 +83,15 @@ class Compositor {
     bool raise_surface_by_id(uint32_t surface_id);
     bool lower_surface_by_id(uint32_t surface_id);
     bool move_surface_by_id(uint32_t surface_id, int32_t x, int32_t y);
+    bool maximize_surface_by_id(uint32_t surface_id);
+    bool unmaximize_surface_by_id(uint32_t surface_id);
+    bool minimize_surface_by_id(uint32_t surface_id);
+    bool restore_surface_by_id(uint32_t surface_id);
+    bool close_surface_by_id(uint32_t surface_id);
+    bool surface_is_minimized(uint32_t surface_id) const;
+    bool surface_is_maximized(uint32_t surface_id) const;
+    bool surface_has_ssd(uint32_t surface_id) const;
+    gfx::Rect surface_geometry_by_id(uint32_t surface_id) const;
 
     const char *socket_name() const { return socket_name_; }
     const char *runtime_dir() const { return runtime_dir_; }
@@ -93,6 +103,13 @@ class Compositor {
   private:
     static constexpr size_t MAX_PRESSED_KEYS = 32;
     static constexpr size_t MAX_PRESSED_BUTTONS = 16;
+
+    enum class GrabMode : uint8_t {
+        None = 0,
+        Move = 1,
+        Resize = 2,
+        DecoButtonPress = 3,
+    };
 
     struct TrackedFd {
         int fd;
@@ -169,11 +186,17 @@ class Compositor {
         struct wl_list link;
     };
 
+    struct XdgSurfaceRecord;
+    struct XdgToplevelRecord;
+    struct XdgDecorationRecord;
+
     struct SurfaceRecord {
         Compositor *comp;
         struct wl_resource *resource;
         struct wl_list link;
         uint32_t id;
+
+        XdgSurfaceRecord *xdg_surface;
 
         bool pending_buffer_attached;
         struct wl_resource *pending_buffer;
@@ -208,13 +231,101 @@ class Compositor {
         struct wl_list committed_frame_callbacks;
     };
 
+    struct XdgSurfaceRecord {
+        Compositor *comp;
+        SurfaceRecord *surface;
+        struct wl_resource *resource;
+        XdgToplevelRecord *toplevel;
+        bool initial_configure_sent;
+        bool has_acked_configure;
+        uint32_t last_configure_serial;
+        uint32_t acked_serial;
+        bool pending_has_geometry;
+        gfx::Rect pending_geometry;
+        bool has_geometry;
+        gfx::Rect geometry;
+    };
+
+    struct XdgToplevelRecord {
+        XdgSurfaceRecord *xdg_surface;
+        struct wl_resource *resource;
+        XdgDecorationRecord *decoration;
+        char title[128];
+        char app_id[128];
+        int32_t min_w;
+        int32_t min_h;
+        int32_t max_w;
+        int32_t max_h;
+        DecorationMode requested_deco_mode;
+        bool has_requested_deco_mode;
+        DecorationMode pending_deco_mode;
+        DecorationMode decoration_mode;
+        bool activated;
+        bool maximized;
+        bool fullscreen;
+        bool resizing;
+        bool minimized;
+        bool pending_maximized;
+        bool pending_fullscreen;
+        bool pending_resizing;
+        bool has_saved_geom;
+        int32_t saved_x;
+        int32_t saved_y;
+        int32_t saved_w;
+        int32_t saved_h;
+        bool resize_anchor_active;
+        uint32_t resize_anchor_edges;
+        int32_t resize_anchor_right;
+        int32_t resize_anchor_bottom;
+        SurfaceTexture titlebar_tex;
+        int32_t titlebar_w;
+        bool titlebar_dirty;
+        DecoButton hovered_btn;
+    };
+
+    struct XdgDecorationRecord {
+        Compositor *comp;
+        XdgToplevelRecord *toplevel;
+        struct wl_resource *resource;
+    };
+
+    struct XdgPositionerRecord {
+        int32_t width;
+        int32_t height;
+        gfx::Rect anchor_rect;
+        uint32_t anchor;
+        uint32_t gravity;
+        uint32_t constraint_adjustment;
+        int32_t offset_x;
+        int32_t offset_y;
+    };
+
+    struct WindowGrab {
+        GrabMode mode;
+        SurfaceRecord *surface;
+        uint32_t button;
+        DecoButton deco_btn;
+        uint32_t resize_edges;
+        int32_t start_ptr_x;
+        int32_t start_ptr_y;
+        int32_t start_win_x;
+        int32_t start_win_y;
+        int32_t start_win_w;
+        int32_t start_win_h;
+        int32_t last_cfg_w;
+        int32_t last_cfg_h;
+    };
+
     struct RegionRecord {
         Compositor *comp;
         Region region;
     };
 
     gfx::Rect output_rect() const;
+    bool is_surface_visible(const SurfaceRecord *surf) const;
+    bool has_ssd(const SurfaceRecord *surf) const;
     gfx::Rect surface_rect(const SurfaceRecord *surf) const;
+    gfx::Rect window_frame_rect(const SurfaceRecord *surf) const;
     gfx::Rect cursor_screen_rect() const;
     void add_damage_rect(const gfx::Rect &r);
     void damage_all();
@@ -222,10 +333,35 @@ class Compositor {
 
     SurfaceRecord *find_surface_by_id(uint32_t id) const;
     SurfaceRecord *surface_at(int32_t x, int32_t y, int32_t *out_lx, int32_t *out_ly) const;
+    WindowHit window_hit_at(int32_t x, int32_t y, SurfaceRecord **out_surf, int32_t *out_lx,
+                            int32_t *out_ly) const;
     SurfaceRecord *topmost_mapped_surface(const SurfaceRecord *exclude = nullptr) const;
     void raise_surface(SurfaceRecord *surf);
     void lower_surface(SurfaceRecord *surf);
     void move_surface(SurfaceRecord *surf, int32_t x, int32_t y);
+
+    /* XDG window management & SSD decoration methods (implemented in xdg_wm.cpp). */
+    void init_xdg_globals();
+    void destroy_xdg_globals();
+    void send_toplevel_configure(SurfaceRecord *surf, int32_t width, int32_t height);
+    void send_toplevel_close(SurfaceRecord *surf);
+    void set_toplevel_activated(SurfaceRecord *surf, bool activated);
+    void set_toplevel_maximized(SurfaceRecord *surf, bool maximized);
+    void set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen);
+    void set_toplevel_minimized(SurfaceRecord *surf, bool minimized);
+    void ensure_titlebar_texture(SurfaceRecord *surf);
+    void update_deco_hover(SurfaceRecord *surf, WindowHit hit);
+    void clear_deco_hover();
+    void begin_interactive_move(SurfaceRecord *surf, uint32_t button);
+    void begin_interactive_resize(SurfaceRecord *surf, uint32_t button, uint32_t edges);
+    void cancel_window_grab();
+    bool handle_grab_motion(int32_t x, int32_t y);
+    bool handle_wm_button_press(uint32_t button, uint32_t time_ms);
+    bool handle_wm_button_release(uint32_t button, uint32_t time_ms);
+    bool handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods);
+    void on_xdg_surface_commit_pre_buffer(SurfaceRecord *surf);
+    void on_xdg_surface_commit_post_buffer(SurfaceRecord *surf, int32_t old_w, int32_t old_h);
+    void cleanup_surface_xdg(SurfaceRecord *surf);
 
     void update_pointer_focus(int32_t x, int32_t y, uint32_t time_ms, bool send_motion);
     void set_pointer_focus(SurfaceRecord *surf, int32_t lx, int32_t ly);
@@ -266,6 +402,10 @@ class Compositor {
     static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id);
+    static void bind_xdg_wm_base(struct wl_client *client, void *data, uint32_t version,
+                                 uint32_t id);
+    static void bind_decoration_manager(struct wl_client *client, void *data, uint32_t version,
+                                        uint32_t id);
     static void on_resource_node_destroy(struct wl_resource *resource);
     static void on_surface_resource_destroy(struct wl_resource *resource);
     static void on_region_resource_destroy(struct wl_resource *resource);
@@ -313,8 +453,69 @@ class Compositor {
     static void compositor_create_region(struct wl_client *client, struct wl_resource *resource,
                                          uint32_t id);
 
+    /* xdg_wm_base / xdg_surface / xdg_toplevel / xdg_decoration callbacks (xdg_wm.cpp). */
+    static void xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_wm_base_create_positioner(struct wl_client *client,
+                                              struct wl_resource *resource, uint32_t id);
+    static void xdg_wm_base_get_xdg_surface(struct wl_client *client, struct wl_resource *resource,
+                                            uint32_t id, struct wl_resource *surface);
+    static void xdg_wm_base_pong(struct wl_client *client, struct wl_resource *resource,
+                                 uint32_t serial);
+    static void xdg_surface_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_surface_get_toplevel(struct wl_client *client, struct wl_resource *resource,
+                                         uint32_t id);
+    static void xdg_surface_get_popup(struct wl_client *client, struct wl_resource *resource,
+                                      uint32_t id, struct wl_resource *parent,
+                                      struct wl_resource *positioner);
+    static void xdg_surface_set_window_geometry(struct wl_client *client,
+                                                struct wl_resource *resource, int32_t x, int32_t y,
+                                                int32_t width, int32_t height);
+    static void xdg_surface_ack_configure(struct wl_client *client, struct wl_resource *resource,
+                                          uint32_t serial);
+    static void on_xdg_surface_destroy(struct wl_resource *resource);
+
+    static void xdg_toplevel_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_toplevel_set_parent(struct wl_client *client, struct wl_resource *resource,
+                                        struct wl_resource *parent);
+    static void xdg_toplevel_set_title(struct wl_client *client, struct wl_resource *resource,
+                                       const char *title);
+    static void xdg_toplevel_set_app_id(struct wl_client *client, struct wl_resource *resource,
+                                        const char *app_id);
+    static void xdg_toplevel_show_window_menu(struct wl_client *client,
+                                              struct wl_resource *resource,
+                                              struct wl_resource *seat, uint32_t serial, int32_t x,
+                                              int32_t y);
+    static void xdg_toplevel_move(struct wl_client *client, struct wl_resource *resource,
+                                  struct wl_resource *seat, uint32_t serial);
+    static void xdg_toplevel_resize(struct wl_client *client, struct wl_resource *resource,
+                                    struct wl_resource *seat, uint32_t serial, uint32_t edges);
+    static void xdg_toplevel_set_max_size(struct wl_client *client, struct wl_resource *resource,
+                                          int32_t width, int32_t height);
+    static void xdg_toplevel_set_min_size(struct wl_client *client, struct wl_resource *resource,
+                                          int32_t width, int32_t height);
+    static void xdg_toplevel_set_maximized(struct wl_client *client, struct wl_resource *resource);
+    static void xdg_toplevel_unset_maximized(struct wl_client *client,
+                                             struct wl_resource *resource);
+    static void xdg_toplevel_set_fullscreen(struct wl_client *client, struct wl_resource *resource,
+                                            struct wl_resource *output);
+    static void xdg_toplevel_unset_fullscreen(struct wl_client *client,
+                                              struct wl_resource *resource);
+    static void xdg_toplevel_set_minimized(struct wl_client *client, struct wl_resource *resource);
+    static void on_xdg_toplevel_destroy(struct wl_resource *resource);
+
+    static void deco_mgr_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void deco_mgr_get_toplevel_decoration(struct wl_client *client,
+                                                 struct wl_resource *resource, uint32_t id,
+                                                 struct wl_resource *toplevel);
+    static void toplevel_deco_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void toplevel_deco_set_mode(struct wl_client *client, struct wl_resource *resource,
+                                       uint32_t mode);
+    static void toplevel_deco_unset_mode(struct wl_client *client, struct wl_resource *resource);
+    static void on_toplevel_deco_destroy(struct wl_resource *resource);
+
     Output output_;
     gfx::Cursor cursor_;
+    DecorationRenderer decorations_;
     struct gfx_input input_;
     bool input_initialized_;
 
@@ -323,6 +524,8 @@ class Compositor {
     struct wl_global *compositor_global_;
     struct wl_global *output_global_;
     struct wl_global *seat_global_;
+    struct wl_global *xdg_wm_base_global_;
+    struct wl_global *decoration_manager_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
     struct wl_list output_clients_;
@@ -345,10 +548,14 @@ class Compositor {
     SurfaceRecord *pointer_focus_;
     SurfaceRecord *keyboard_focus_;
     uint32_t pointer_enter_serial_;
+    uint32_t last_button_serial_;
     SurfaceRecord *cursor_surface_;
     int32_t cursor_hot_x_;
     int32_t cursor_hot_y_;
     bool cursor_client_controlled_;
+
+    WindowGrab grab_;
+    SurfaceRecord *hovered_surface_;
 
     uint32_t pressed_buttons_[MAX_PRESSED_BUTTONS];
     size_t pressed_button_count_;

@@ -10,6 +10,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-shell-client-protocol.h>
 
 static volatile sig_atomic_t stop_requested = 0;
 
@@ -25,6 +27,11 @@ struct client_state {
     struct wl_seat *seat;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
+    struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct xdg_surface *xdg_surf;
+    struct xdg_toplevel *xdg_toplevel;
+    struct zxdg_toplevel_decoration_v1 *xdg_deco;
     uint32_t seat_caps;
     char seat_name[32];
     int has_argb8888;
@@ -41,6 +48,12 @@ struct client_state {
     uint32_t keymap_size;
     int32_t repeat_rate;
     int32_t repeat_delay;
+    int xdg_configured;
+    uint32_t xdg_configure_serial;
+    int32_t xdg_cfg_w;
+    int32_t xdg_cfg_h;
+    uint32_t xdg_deco_mode;
+    int xdg_closed;
     char make[64];
     char model[64];
     char name[64];
@@ -337,6 +350,78 @@ static const struct wl_seat_listener seat_listener = {
     .name = on_seat_name,
 };
 
+static void on_wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
+    (void)data;
+    xdg_wm_base_pong(wm, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_listener = {
+    .ping = on_wm_ping,
+};
+
+static void on_xdg_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial) {
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_configure_serial = serial;
+    st->xdg_configured++;
+    xdg_surface_ack_configure(xs, serial);
+}
+
+static const struct xdg_surface_listener xdg_surface_listener = {
+    .configure = on_xdg_surface_configure,
+};
+
+static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h,
+                                      struct wl_array *states) {
+    (void)tl;
+    (void)states;
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_cfg_w = w;
+    st->xdg_cfg_h = h;
+}
+
+static void on_xdg_toplevel_close(void *data, struct xdg_toplevel *tl) {
+    (void)tl;
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_closed = 1;
+    stop_requested = 1;
+    if (st->log_input) {
+        printf("[XDG:%s] close\n", st->label);
+        fflush(stdout);
+    }
+}
+
+static void on_xdg_toplevel_configure_bounds(void *data, struct xdg_toplevel *tl, int32_t w,
+                                             int32_t h) {
+    (void)data;
+    (void)tl;
+    (void)w;
+    (void)h;
+}
+
+static void on_xdg_toplevel_wm_caps(void *data, struct xdg_toplevel *tl, struct wl_array *caps) {
+    (void)data;
+    (void)tl;
+    (void)caps;
+}
+
+static const struct xdg_toplevel_listener xdg_toplevel_listener = {
+    .configure = on_xdg_toplevel_configure,
+    .close = on_xdg_toplevel_close,
+    .configure_bounds = on_xdg_toplevel_configure_bounds,
+    .wm_capabilities = on_xdg_toplevel_wm_caps,
+};
+
+static void on_xdg_deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *dec,
+                                  uint32_t mode) {
+    (void)dec;
+    struct client_state *st = (struct client_state *)data;
+    st->xdg_deco_mode = mode;
+}
+
+static const struct zxdg_toplevel_decoration_v1_listener xdg_deco_listener = {
+    .configure = on_xdg_deco_configure,
+};
+
 static void on_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
                       uint32_t version) {
     struct client_state *st = (struct client_state *)data;
@@ -356,6 +441,13 @@ static void on_global(void *data, struct wl_registry *reg, uint32_t name, const 
         uint32_t v = version < 7u ? version : 7u;
         st->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);
         wl_seat_add_listener(st->seat, &seat_listener, st);
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        uint32_t v = version < 6u ? version : 6u;
+        st->wm_base = (struct xdg_wm_base *)wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
+        xdg_wm_base_add_listener(st->wm_base, &wm_base_listener, st);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        st->deco_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(
+            reg, name, &zxdg_decoration_manager_v1_interface, 1u);
     }
 }
 
@@ -403,10 +495,13 @@ static uint32_t div255_round(uint32_t x) {
 int main(int argc, char **argv) {
     const char *socket_name = NULL;
     const char *label = "c";
+    const char *title = NULL;
     int crash_mode = 0;
     int hold_mode = 0;
     int force_argb = 0;
     int log_input = 0;
+    int use_xdg = 0;
+    int use_csd = 0;
     int32_t buf_w = 160;
     int32_t buf_h = 120;
     uint32_t rgb = 0x208040u;
@@ -417,6 +512,14 @@ int main(int argc, char **argv) {
             socket_name = argv[++i];
         } else if (strcmp(argv[i], "--label") == 0 && i + 1 < argc) {
             label = argv[++i];
+        } else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
+            title = argv[++i];
+            use_xdg = 1;
+        } else if (strcmp(argv[i], "--xdg") == 0) {
+            use_xdg = 1;
+        } else if (strcmp(argv[i], "--csd") == 0) {
+            use_xdg = 1;
+            use_csd = 1;
         } else if (strcmp(argv[i], "--log-input") == 0) {
             log_input = 1;
         } else if (strcmp(argv[i], "--crash") == 0) {
@@ -441,8 +544,9 @@ int main(int argc, char **argv) {
                 return 1;
             }
         } else {
-            printf("Usage: test_wl_client [-s SOCKET] [--label NAME] [--log-input] [--size WxH] "
-                   "[--color RRGGBB] [--alpha AA] [--argb] [--hold] [--crash]\n");
+            printf("Usage: test_wl_client [-s SOCKET] [--label NAME] [--xdg] [--csd] "
+                   "[--title TEXT] [--log-input] [--size WxH] [--color RRGGBB] [--alpha AA] "
+                   "[--argb] [--hold] [--crash]\n");
             return 1;
         }
     }
@@ -501,6 +605,34 @@ int main(int argc, char **argv) {
     if (!surf || !rgn) {
         printf("[ERR] wl_client: failed to create surface/region\n");
         goto cleanup;
+    }
+
+    if (use_xdg) {
+        if (!st.wm_base) {
+            printf("[ERR] wl_client: xdg_wm_base global unavailable\n");
+            goto cleanup;
+        }
+        st.xdg_surf = xdg_wm_base_get_xdg_surface(st.wm_base, surf);
+        xdg_surface_add_listener(st.xdg_surf, &xdg_surface_listener, &st);
+        st.xdg_toplevel = xdg_surface_get_toplevel(st.xdg_surf);
+        xdg_toplevel_add_listener(st.xdg_toplevel, &xdg_toplevel_listener, &st);
+        xdg_toplevel_set_title(st.xdg_toplevel, title ? title : "WinLinux Window");
+        if (st.deco_mgr) {
+            st.xdg_deco = zxdg_decoration_manager_v1_get_toplevel_decoration(st.deco_mgr,
+                                                                             st.xdg_toplevel);
+            zxdg_toplevel_decoration_v1_add_listener(st.xdg_deco, &xdg_deco_listener, &st);
+            if (use_csd) {
+                zxdg_toplevel_decoration_v1_set_mode(
+                    st.xdg_deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+            }
+        }
+        wl_surface_commit(surf);
+        while (!st.xdg_configured) {
+            if (wl_display_dispatch(dpy) < 0) {
+                printf("[ERR] wl_client: failed waiting for xdg_surface.configure\n");
+                goto cleanup;
+            }
+        }
     }
 
     int32_t stride = buf_w * 4;
@@ -633,6 +765,21 @@ cleanup:
     }
     if (surf) {
         wl_surface_destroy(surf);
+    }
+    if (st.xdg_deco) {
+        zxdg_toplevel_decoration_v1_destroy(st.xdg_deco);
+    }
+    if (st.xdg_toplevel) {
+        xdg_toplevel_destroy(st.xdg_toplevel);
+    }
+    if (st.xdg_surf) {
+        xdg_surface_destroy(st.xdg_surf);
+    }
+    if (st.deco_mgr) {
+        zxdg_decoration_manager_v1_destroy(st.deco_mgr);
+    }
+    if (st.wm_base) {
+        xdg_wm_base_destroy(st.wm_base);
     }
     if (st.keyboard) {
         wl_keyboard_release(st.keyboard);

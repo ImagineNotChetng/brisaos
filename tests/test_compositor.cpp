@@ -19,6 +19,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-shell-client-protocol.h>
 
 namespace {
 
@@ -2030,6 +2032,441 @@ void test_input_routing_focus_click_and_repeat() {
     rmdir(tmp_dir);
 }
 
+struct XdgTestClient {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *deco_mgr;
+    struct wl_surface *surface;
+    struct xdg_surface *xdg_surface;
+    struct xdg_toplevel *toplevel;
+    struct zxdg_toplevel_decoration_v1 *deco;
+
+    int configure_count;
+    int32_t cfg_w;
+    int32_t cfg_h;
+    bool state_activated;
+    bool state_maximized;
+    bool state_resizing;
+    uint32_t deco_mode;
+    int close_count;
+
+    int32_t buf_w;
+    int32_t buf_h;
+    uint32_t fill_rgb;
+    struct wl_shm_pool *pool;
+    struct wl_buffer *buf;
+    int shm_fd;
+    void *shm_map;
+    size_t shm_size;
+};
+
+void xdg_test_commit_size(XdgTestClient *c, int32_t w, int32_t h) {
+    if (w <= 0) w = c->buf_w > 0 ? c->buf_w : 200;
+    if (h <= 0) h = c->buf_h > 0 ? c->buf_h : 120;
+    if (c->buf && c->buf_w == w && c->buf_h == h) {
+        wl_surface_attach(c->surface, c->buf, 0, 0);
+        wl_surface_damage_buffer(c->surface, 0, 0, w, h);
+        wl_surface_commit(c->surface);
+        return;
+    }
+    if (c->buf) wl_buffer_destroy(c->buf);
+    if (c->pool) wl_shm_pool_destroy(c->pool);
+    if (c->shm_map && c->shm_map != MAP_FAILED) munmap(c->shm_map, c->shm_size);
+    if (c->shm_fd >= 0) close(c->shm_fd);
+
+    c->buf_w = w;
+    c->buf_h = h;
+    c->shm_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    c->shm_fd = create_shm_fd(c->shm_size);
+    c->shm_map = mmap(nullptr, c->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, c->shm_fd, 0);
+    fill_u32(static_cast<uint32_t *>(c->shm_map), static_cast<size_t>(w) * static_cast<size_t>(h),
+             c->fill_rgb);
+    c->pool = wl_shm_create_pool(c->shm, c->shm_fd, static_cast<int32_t>(c->shm_size));
+    c->buf = wl_shm_pool_create_buffer(c->pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(c->surface, c->buf, 0, 0);
+    wl_surface_damage_buffer(c->surface, 0, 0, w, h);
+    wl_surface_commit(c->surface);
+}
+
+void xt_wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
+    (void)data;
+    xdg_wm_base_pong(wm, serial);
+}
+const struct xdg_wm_base_listener xt_wm_listener = {xt_wm_ping};
+
+void xt_surf_cfg(void *data, struct xdg_surface *xs, uint32_t serial) {
+    auto *c = static_cast<XdgTestClient *>(data);
+    xdg_surface_ack_configure(xs, serial);
+    c->configure_count++;
+    xdg_test_commit_size(c, c->cfg_w, c->cfg_h);
+}
+const struct xdg_surface_listener xt_surf_listener = {xt_surf_cfg};
+
+void xt_tl_cfg(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h, struct wl_array *states) {
+    (void)tl;
+    auto *c = static_cast<XdgTestClient *>(data);
+    c->cfg_w = w;
+    c->cfg_h = h;
+    c->state_activated = false;
+    c->state_maximized = false;
+    c->state_resizing = false;
+    auto *s = static_cast<uint32_t *>(states->data);
+    size_t n = states->size / sizeof(uint32_t);
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == XDG_TOPLEVEL_STATE_ACTIVATED) c->state_activated = true;
+        if (s[i] == XDG_TOPLEVEL_STATE_MAXIMIZED) c->state_maximized = true;
+        if (s[i] == XDG_TOPLEVEL_STATE_RESIZING) c->state_resizing = true;
+    }
+}
+void xt_tl_close(void *data, struct xdg_toplevel *tl) {
+    (void)tl;
+    static_cast<XdgTestClient *>(data)->close_count++;
+}
+void xt_tl_bounds(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h) {
+    (void)data;
+    (void)tl;
+    (void)w;
+    (void)h;
+}
+void xt_tl_caps(void *data, struct xdg_toplevel *tl, struct wl_array *caps) {
+    (void)data;
+    (void)tl;
+    (void)caps;
+}
+const struct xdg_toplevel_listener xt_tl_listener = {
+    xt_tl_cfg, xt_tl_close, xt_tl_bounds, xt_tl_caps,
+};
+
+void xt_deco_cfg(void *data, struct zxdg_toplevel_decoration_v1 *dec, uint32_t mode) {
+    (void)dec;
+    static_cast<XdgTestClient *>(data)->deco_mode = mode;
+}
+const struct zxdg_toplevel_decoration_v1_listener xt_deco_listener = {xt_deco_cfg};
+
+void xt_reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
+                   uint32_t version) {
+    auto *c = static_cast<XdgTestClient *>(data);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        c->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, version < 4u ? version : 4u));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        c->shm = static_cast<struct wl_shm *>(
+            wl_registry_bind(reg, name, &wl_shm_interface, version < 1u ? version : 1u));
+    } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+        c->seat = static_cast<struct wl_seat *>(
+            wl_registry_bind(reg, name, &wl_seat_interface, version < 7u ? version : 7u));
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        c->wm_base = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 6u ? version : 6u));
+        xdg_wm_base_add_listener(c->wm_base, &xt_wm_listener, c);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        c->deco_mgr = static_cast<struct zxdg_decoration_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1u));
+    }
+}
+const struct wl_registry_listener xt_reg_listener = {xt_reg_global, on_registry_remove};
+
+void test_xdg_wm_move_resize_maximize_minimize_close_and_decorations() {
+    /* 1. Direct unit check of SSD hit testing geometry. */
+    assert(comp::ssd_hit_test(100, 100, 80, 80, 220, 120, false) == comp::WindowHit::Content);
+    assert(comp::ssd_hit_test(100, 60, 80, 80, 220, 120, false) == comp::WindowHit::Titlebar);
+    assert(comp::ssd_hit_test(290, 60, 80, 80, 220, 120, false) == comp::WindowHit::BtnClose);
+    assert(comp::ssd_hit_test(245, 60, 80, 80, 220, 120, false) == comp::WindowHit::BtnMaximize);
+    assert(comp::ssd_hit_test(205, 60, 80, 80, 220, 120, false) == comp::WindowHit::BtnMinimize);
+    assert(comp::ssd_hit_test(301, 201, 80, 80, 220, 120, false) ==
+           comp::WindowHit::ResizeBottomRight);
+    assert(comp::ssd_hit_test(79, 130, 80, 80, 220, 120, false) == comp::WindowHit::ResizeLeft);
+    assert(comp::ssd_hit_test(79, 130, 80, 80, 220, 120, true) == comp::WindowHit::None);
+
+    char tmp_dir[] = "/tmp/winlinux-comp-wm-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "WM-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    int w1_c2p[2] = {-1, -1}, w2_c2p[2] = {-1, -1};
+    assert(pipe(w1_c2p) == 0 && pipe(w2_c2p) == 0);
+
+    /* Client 1: xdg_toplevel accepting default SSD (220x120, blue). Auto-resizes on configure
+     * and exits cleanly when xdg_toplevel.close arrives.
+     */
+    pid_t pid1 = fork();
+    assert(pid1 >= 0);
+    if (pid1 == 0) {
+        close(w1_c2p[0]);
+        close(w2_c2p[0]);
+        close(w2_c2p[1]);
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) _exit(10);
+        XdgTestClient c{};
+        c.shm_fd = -1;
+        c.buf_w = 220;
+        c.buf_h = 120;
+        c.fill_rgb = 0x00225599u;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &xt_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        if (!c.compositor || !c.shm || !c.wm_base || !c.deco_mgr) _exit(11);
+
+        c.surface = wl_compositor_create_surface(c.compositor);
+        c.xdg_surface = xdg_wm_base_get_xdg_surface(c.wm_base, c.surface);
+        xdg_surface_add_listener(c.xdg_surface, &xt_surf_listener, &c);
+        c.toplevel = xdg_surface_get_toplevel(c.xdg_surface);
+        xdg_toplevel_add_listener(c.toplevel, &xt_tl_listener, &c);
+        xdg_toplevel_set_title(c.toplevel, "Editor");
+        xdg_toplevel_set_min_size(c.toplevel, 150, 90);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.toplevel);
+        zxdg_toplevel_decoration_v1_add_listener(c.deco, &xt_deco_listener, &c);
+        wl_surface_commit(c.surface);
+
+        while (c.configure_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(12);
+        }
+        if (c.deco_mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) _exit(13);
+        wl_display_roundtrip(dpy);
+        if (!send_token(w1_c2p[1], '1')) _exit(14);
+
+        while (c.close_count == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(15);
+        }
+        if (!send_token(w1_c2p[1], 'C')) _exit(16);
+
+        if (c.buf) wl_buffer_destroy(c.buf);
+        if (c.pool) wl_shm_pool_destroy(c.pool);
+        if (c.shm_map && c.shm_map != MAP_FAILED) munmap(c.shm_map, c.shm_size);
+        if (c.shm_fd >= 0) close(c.shm_fd);
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        xdg_toplevel_destroy(c.toplevel);
+        xdg_surface_destroy(c.xdg_surface);
+        wl_surface_destroy(c.surface);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(w1_c2p[1]);
+    assert(pump_until_token(compositor, w1_c2p[0]) == '1');
+    assert(compositor.step(0) == 0);
+    uint32_t id1 = compositor.mapped_surface_id_at(0);
+    assert(id1 != 0);
+    assert(compositor.surface_has_ssd(id1));
+
+    /* Client 2: xdg_toplevel explicitly requesting CLIENT_SIDE decorations (180x110, green). */
+    pid_t pid2 = fork();
+    assert(pid2 >= 0);
+    if (pid2 == 0) {
+        close(w2_c2p[0]);
+        close(w1_c2p[0]);
+        struct wl_display *dpy = wl_display_connect(nullptr);
+        if (!dpy) _exit(20);
+        XdgTestClient c{};
+        c.shm_fd = -1;
+        c.buf_w = 180;
+        c.buf_h = 110;
+        c.fill_rgb = 0x00228844u;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &xt_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        if (!c.compositor || !c.shm || !c.wm_base || !c.deco_mgr) _exit(21);
+
+        c.surface = wl_compositor_create_surface(c.compositor);
+        c.xdg_surface = xdg_wm_base_get_xdg_surface(c.wm_base, c.surface);
+        xdg_surface_add_listener(c.xdg_surface, &xt_surf_listener, &c);
+        c.toplevel = xdg_surface_get_toplevel(c.xdg_surface);
+        xdg_toplevel_add_listener(c.toplevel, &xt_tl_listener, &c);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.toplevel);
+        zxdg_toplevel_decoration_v1_add_listener(c.deco, &xt_deco_listener, &c);
+        zxdg_toplevel_decoration_v1_set_mode(c.deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        wl_surface_commit(c.surface);
+
+        while (c.configure_count < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(22);
+        }
+        if (c.deco_mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) _exit(23);
+        wl_display_roundtrip(dpy);
+        if (!send_token(w2_c2p[1], '1')) _exit(24);
+
+        while (c.close_count == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(25);
+        }
+        if (c.buf) wl_buffer_destroy(c.buf);
+        if (c.pool) wl_shm_pool_destroy(c.pool);
+        if (c.shm_map && c.shm_map != MAP_FAILED) munmap(c.shm_map, c.shm_size);
+        if (c.shm_fd >= 0) close(c.shm_fd);
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        xdg_toplevel_destroy(c.toplevel);
+        xdg_surface_destroy(c.xdg_surface);
+        wl_surface_destroy(c.surface);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+    close(w2_c2p[1]);
+    assert(pump_until_token(compositor, w2_c2p[0]) == '1');
+    assert(compositor.step(0) == 0);
+    uint32_t id2 = compositor.mapped_surface_id_at(1);
+    assert(id2 != 0 && id2 != id1);
+    assert(!compositor.surface_has_ssd(id2));
+
+    auto send_abs = [&](int32_t x, int32_t y) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_ABS;
+        e.x = x;
+        e.y = y;
+        compositor.feed_input_event(e);
+    };
+    auto send_btn = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_BUTTON;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+    auto send_key = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_KEY;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+    auto pump_ms = [&](int loops) {
+        for (int i = 0; i < loops; i++) {
+            compositor.step(5);
+        }
+    };
+
+    /* 2. Interactive move via SSD titlebar drag on win1 (initially at 64,64; titlebar y=[32..64)). */
+    send_abs(100, 48);
+    send_btn(BTN_LEFT, 1);
+    send_abs(160, 88); /* +60, +40 -> content moves to (124, 104) */
+    send_btn(BTN_LEFT, 0);
+    pump_ms(5);
+    gfx::Rect g1 = compositor.surface_geometry_by_id(id1);
+    assert(g1.x == 124 && g1.y == 104 && g1.w == 220 && g1.h == 120);
+    assert(compositor.mapped_surface_id_at(1) == id1); /* raised on top of win2 */
+    assert(pixel_at(headless, 124, 104 - comp::SSD_TITLEBAR_HEIGHT - 1) ==
+           gfx::Color::rgb(96, 165, 250).to_argb()); /* active SSD border */
+
+    /* 3. Interactive resize via bottom-right corner (+50, +30 -> 270x150). */
+    send_abs(124 + 220, 104 + 120);
+    send_btn(BTN_LEFT, 1);
+    send_abs(124 + 220 + 50, 104 + 120 + 30);
+    send_btn(BTN_LEFT, 0);
+    pump_ms(12);
+    g1 = compositor.surface_geometry_by_id(id1);
+    assert(g1.x == 124 && g1.y == 104 && g1.w == 270 && g1.h == 150);
+
+    /* 4. Interactive resize via LEFT edge (-30 px -> x=94, w=300, right edge anchored at 394!). */
+    send_abs(123, 150);
+    send_btn(BTN_LEFT, 1);
+    send_abs(93, 150);
+    send_btn(BTN_LEFT, 0);
+    pump_ms(12);
+    g1 = compositor.surface_geometry_by_id(id1);
+    assert(g1.x == 94 && g1.w == 300 && g1.x + g1.w == 394);
+
+    /* 5. Maximize & unmaximize via SSD Maximize button click. */
+    int32_t max_btn_x = g1.x + g1.w - comp::SSD_BUTTON_WIDTH - comp::SSD_BUTTON_WIDTH / 2;
+    int32_t btn_y = g1.y - comp::SSD_TITLEBAR_HEIGHT / 2;
+    send_abs(max_btn_x, btn_y);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    pump_ms(12);
+    assert(compositor.surface_is_maximized(id1));
+    g1 = compositor.surface_geometry_by_id(id1);
+    assert(g1.x == 0 && g1.y == comp::SSD_TITLEBAR_HEIGHT && g1.w == 640 &&
+           g1.h == 480 - comp::SSD_TITLEBAR_HEIGHT);
+
+    /* Click Maximize button again in maximized position -> restores (94, 104, 300, 150). */
+    send_abs(640 - comp::SSD_BUTTON_WIDTH - comp::SSD_BUTTON_WIDTH / 2,
+             comp::SSD_TITLEBAR_HEIGHT / 2);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    pump_ms(12);
+    assert(!compositor.surface_is_maximized(id1));
+    g1 = compositor.surface_geometry_by_id(id1);
+    assert(g1.x == 94 && g1.y == 104 && g1.w == 300 && g1.h == 150);
+
+    /* 6. Minimize via SSD Minimize button -> win1 hidden and focus moves to win2; then restore. */
+    int32_t min_btn_x = g1.x + g1.w - comp::SSD_BUTTON_WIDTH * 2 - comp::SSD_BUTTON_WIDTH / 2;
+    send_abs(min_btn_x, g1.y - comp::SSD_TITLEBAR_HEIGHT / 2);
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    pump_ms(6);
+    assert(compositor.surface_is_minimized(id1));
+    assert(compositor.keyboard_focus_surface_id() == id2);
+
+    assert(compositor.restore_surface_by_id(id1));
+    pump_ms(6);
+    assert(!compositor.surface_is_minimized(id1));
+    assert(compositor.keyboard_focus_surface_id() == id1);
+
+    /* 7. Alt+Tab cycles focus & z-order from win1 to win2; Alt+Left drags CSD win2 cleanly. */
+    send_key(KEY_LEFTALT, 1);
+    send_key(KEY_TAB, 1);
+    send_key(KEY_TAB, 0);
+    pump_ms(6);
+    assert(compositor.keyboard_focus_surface_id() == id2);
+    assert(compositor.mapped_surface_id_at(1) == id2);
+
+    gfx::Rect g2_before = compositor.surface_geometry_by_id(id2);
+    send_abs(g2_before.x + 20, g2_before.y + 20);
+    send_btn(BTN_LEFT, 1); /* Alt still held -> CSD move grab */
+    send_abs(g2_before.x + 120, g2_before.y + 80);
+    send_btn(BTN_LEFT, 0);
+    send_key(KEY_LEFTALT, 0);
+    pump_ms(6);
+    gfx::Rect g2_after = compositor.surface_geometry_by_id(id2);
+    assert(g2_after.x == g2_before.x + 100 && g2_after.y == g2_before.y + 60);
+
+    /* 8. Alt+F4 closes focused CSD win2 cleanly. */
+    send_key(KEY_LEFTALT, 1);
+    send_key(KEY_F4, 1);
+    send_key(KEY_F4, 0);
+    send_key(KEY_LEFTALT, 0);
+    assert(pump_until_exit(compositor, pid2) == 0);
+    close(w2_c2p[0]);
+    assert(compositor.keyboard_focus_surface_id() == id1);
+
+    /* 9. Hover SSD Close button (red highlight #c42b1c), then click -> closes SSD win1 cleanly. */
+    g1 = compositor.surface_geometry_by_id(id1);
+    int32_t close_x = g1.x + g1.w - comp::SSD_BUTTON_WIDTH / 2;
+    int32_t close_y = g1.y - comp::SSD_TITLEBAR_HEIGHT / 2;
+    send_abs(close_x, close_y);
+    pump_ms(4);
+    assert(pixel_at(headless, g1.x + g1.w - 4, g1.y - comp::SSD_TITLEBAR_HEIGHT + 4) ==
+           gfx::Color::rgb(196, 43, 28).to_argb());
+    send_btn(BTN_LEFT, 1);
+    send_btn(BTN_LEFT, 0);
+    assert(pump_until_token(compositor, w1_c2p[0]) == 'C');
+    close(w1_c2p[0]);
+    assert(pump_until_exit(compositor, pid1) == 0);
+    assert(compositor.stats().mapped_surfaces == 0);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -2040,6 +2477,7 @@ int main() {
     test_shm_errors_and_sigbus_resilience();
     test_composition_stacking_alpha_damage_and_idle();
     test_input_routing_focus_click_and_repeat();
+    test_xdg_wm_move_resize_maximize_minimize_close_and_decorations();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

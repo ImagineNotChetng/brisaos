@@ -17,13 +17,14 @@ bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
 bash "$PROJECT_ROOT/scripts/build-mbedtls.sh"
 bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
 bash "$PROJECT_ROOT/scripts/build-wayland.sh"
+bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
 TEXT_INC=(-isystem "$BUILD_DIR/freetype/include" -isystem "$BUILD_DIR/harfbuzz/include")
 TEXT_LIBS=("$BUILD_DIR/freetype/lib/libfreetype.a" "$BUILD_DIR/harfbuzz/lib/libharfbuzz.a")
-WAYLAND_INC=(-isystem "$BUILD_DIR/wayland/include")
-WAYLAND_SERVER_LIBS=("$BUILD_DIR/wayland/lib/libwayland-server.a" "$BUILD_DIR/wayland/lib/libffi.a")
+WAYLAND_INC=(-isystem "$BUILD_DIR/wayland/include" -isystem "$BUILD_DIR/protocols")
+WAYLAND_SERVER_LIBS=("$BUILD_DIR/protocols/libwl_protocols.a" "$BUILD_DIR/wayland/lib/libwayland-server.a" "$BUILD_DIR/wayland/lib/libffi.a")
 CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections)
 
 echo "[1/4] Compiling init and devd..."
@@ -58,14 +59,15 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${
     "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/text.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
     "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/gfxdemo"
-REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${WAYLAND_INC[@]}" \
+REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${TEXT_INC[@]}" "${WAYLAND_INC[@]}" \
     -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/compositor" \
     "$PROJECT_ROOT/src/compositor/main.cpp" "$PROJECT_ROOT/src/compositor/compositor.cpp" \
+    "$PROJECT_ROOT/src/compositor/xdg_wm.cpp" "$PROJECT_ROOT/src/compositor/decoration.cpp" \
     "$PROJECT_ROOT/src/compositor/output.cpp" "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
     "$PROJECT_ROOT/src/compositor/region.cpp" "$PROJECT_ROOT/src/compositor/xkb_keymap.cpp" \
-    "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
+    "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/text.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
-    "${WAYLAND_SERVER_LIBS[@]}" -lm -o "$BUILD_DIR/compositor"
+    "${WAYLAND_SERVER_LIBS[@]}" "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/compositor"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
