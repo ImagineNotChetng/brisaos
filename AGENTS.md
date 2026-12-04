@@ -71,14 +71,14 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - Turn each task into a verifiable goal before starting, e.g. "add `ls`" → "`ls /proc` lists entries and directories end in `/`".
 - For multi-step work, state a short plan with a check per step:
   `1. <step> → verify: <check>`
-- When asked to complete a multi-task roadmap phase, work through all requested `X.Y` tasks without stopping partway unless blocked by a `[DECISION]` record or a new dependency. Verify and commit each `X.Y` task individually once it passes (and push per task when the user asks).
+- When asked to complete a multi-task roadmap phase, work through all requested `X.Y` tasks without stopping partway unless blocked by a `[DECISION]` record or a new dependency. Verify and commit each `X.Y` task individually once it passes, on its own branch and pull request (see Conventions).
 - Verify before claiming success. Before every commit, run inside Linux/WSL:
   ```bash
   make check && make && make test   # all must succeed (make test also runs unit-test)
   ```
   (run `make kernel` first if `build/bzImage` or `build/modules` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
 - When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
-- After pushing any non-documentation change (skip for pure doc updates), CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same commands: you must inspect the GitHub Actions run for that commit using `gh` (e.g., `gh run list --commit <sha>` and `gh run watch <id> --exit-status`, in foreground or background). If CI fails, diagnose the failure and keep fixing until CI passes.
+- After pushing any non-documentation change (skip for pure doc updates), CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same commands: you must inspect the GitHub Actions run for that commit using `gh` (e.g., `gh pr checks --watch`, or `gh run list --commit <sha>` and `gh run watch <id> --exit-status`, in foreground or background). If CI fails, diagnose the failure and keep fixing until CI passes.
 
 ## Conventions
 
@@ -89,6 +89,7 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - **Bugs:** record every bug discovered during development in [`BUGS.md`](BUGS.md). If the bug is caused by the current task or blocks continued work, fix it immediately and update its entry; otherwise, leave it recorded in `BUGS.md` and wait for project owner authorization before fixing it.
 - **Decisions:** before choosing between significant alternatives (libraries, protocols, formats, anything marked **[DECISION]** in `ROADMAP.md`), write a record in [`docs/decisions/`](docs/decisions/README.md) from its template and ask the project owner to accept it. Read existing records before changing something they cover.
 - **Commits:** Conventional Commits with a scope, e.g. `feat(shell): ...`, `fix(init): ...`, `chore: ...`, `docs: ...`.
+- **Branches and pull requests:** all work happens on a branch, never directly on `main`. Create one branch per roadmap task (`X.Y`) or per unrelated fix, named `<type>/<short-topic>` with the commit types above (e.g. `feat/compositor-core`, `fix/devd-hotplug-race`, `docs/adr-0013`), branched from an up-to-date `main`. Push the branch and open a pull request with `gh pr create` whose title is a Conventional Commit and whose body links the roadmap task and lists how it was verified. CI must pass on the PR; fix failures on the same branch. The project owner reviews and merges; merge only when the owner asks, then delete the branch. Keep branches short-lived: merge each task as soon as its PR is green and reviewed (never batch a whole phase into one PR), and start the next task's branch from the updated `main`. When a roadmap phase is complete, tag its milestone on `main` (e.g. `v0.9` for Phase 8) once the owner asks.
 - **Line endings:** `*.sh` and `Makefile` must stay LF (enforced by `.gitattributes`).
 - **Language:** code, comments, and docs in English.
 
@@ -96,5 +97,5 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 
 - Commit anything under `build/` or `rootfs/`, or generated images/archives.
 - Add dependencies (libraries, tools) without asking first.
-- Push to `main` or rewrite Git history unless the user asks.
+- Commit or push to `main`, merge pull requests, or rewrite Git history unless the user asks.
 - Leave CI red: if a change breaks the GitHub Actions run, fix it or revert it.
