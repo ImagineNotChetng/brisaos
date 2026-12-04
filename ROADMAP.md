@@ -221,7 +221,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 - [x] **8.7** Multiple monitors: arrangement, per-monitor resolution and refresh rate.
 - [x] **8.8** HiDPI: per-monitor scale factors (100%, 125%, 150%, 200%).
 - [x] **8.9** Popups, menus and tooltips positioned correctly.
-- [ ] **8.10** Crash safety: a crashing client never takes down the compositor; the compositor restarts on crash and the session survives where possible.
+- [x] **8.10** Crash safety: a crashing client never takes down the compositor; the compositor restarts on crash and the session survives where possible.
 - [ ] **8.11** Run a third-party client (e.g. a terminal or a demo from an existing toolkit) if Wayland was chosen.
 - [ ] **8.12** Init starts the compositor as a service instead of the text shell when graphics are available; text console stays available on `tty2`.
 - [ ] **8.13** Document the compositor in `docs/13-compositor.md`.

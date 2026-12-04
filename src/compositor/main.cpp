@@ -1,5 +1,6 @@
 #include "compositor.hpp"
 #include "drm_output.hpp"
+#include "respawn.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@ namespace {
 
 void usage() {
     printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-S [NAME:]SCALE] "
-           "[-P auto|sw|hw] [-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-v]\n");
+           "[-P auto|sw|hw] [-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-R] [-v]\n");
     printf("  -d DEV                   DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
     printf("  -m WxH[@HZ]              Select primary display mode (default: native/preferred)\n");
     printf("  -o [NAME:]WxH[@HZ][+X+Y] Per-output mode and/or position (repeatable)\n");
@@ -20,6 +21,7 @@ void usage() {
     printf("  -r RATE,DELAY            Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
     printf("  -s SOCKET                Wayland Unix socket name (default: auto, e.g. wayland-0)\n");
     printf("  -t SECONDS               Exit after SECONDS (default: 0 = until SIGINT/SIGTERM)\n");
+    printf("  -R                       Restart after a crash, keeping the Wayland socket open\n");
     printf("  -v                       Verbose logging of client connections and completed frames\n");
 }
 
@@ -49,9 +51,7 @@ bool parse_repeat_arg(const char *s, int32_t *out_rate, int32_t *out_delay) {
     return true;
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
+struct Options {
     const char *dev_path = DRM_DEFAULT_DEVICE;
     const char *mode_spec = nullptr;
     const char *keymap_name = nullptr;
@@ -61,83 +61,31 @@ int main(int argc, char **argv) {
     int32_t repeat_rate = 0;
     int32_t repeat_delay = 0;
     bool verbose = false;
+    bool respawn = false;
     comp::OutputModeSpec out_specs[comp::DRM_MAX_OUTPUTS * 2];
     size_t out_spec_count = 0;
+};
 
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            usage();
-            return 0;
-        } else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {
-            dev_path = argv[++i];
-        } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
-            mode_spec = argv[++i];
-        } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
-            const char *arg = argv[++i];
-            if (out_spec_count >= sizeof(out_specs) / sizeof(out_specs[0]) ||
-                !comp::parse_output_mode_spec(arg, &out_specs[out_spec_count])) {
-                printf("[ERR] compositor: invalid output spec '%s'\n", arg);
-                return 1;
-            }
-            out_spec_count++;
-        } else if (strcmp(argv[i], "-S") == 0 && i + 1 < argc) {
-            const char *arg = argv[++i];
-            if (out_spec_count >= sizeof(out_specs) / sizeof(out_specs[0]) ||
-                !comp::parse_output_scale_spec(arg, &out_specs[out_spec_count])) {
-                printf("[ERR] compositor: invalid scale spec '%s'\n", arg);
-                return 1;
-            }
-            out_spec_count++;
-        } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
-            keymap_name = argv[++i];
-        } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
-            if (!parse_repeat_arg(argv[++i], &repeat_rate, &repeat_delay)) {
-                printf("[ERR] compositor: invalid repeat '%s' (expected RATE,DELAY)\n", argv[i]);
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
-            socket_name = argv[++i];
-        } else if (strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
-            const char *m = argv[++i];
-            if (strcmp(m, "auto") == 0) {
-                cursor_mode = gfx::CursorMode::Auto;
-            } else if (strcmp(m, "sw") == 0) {
-                cursor_mode = gfx::CursorMode::Software;
-            } else if (strcmp(m, "hw") == 0) {
-                cursor_mode = gfx::CursorMode::Hardware;
-            } else {
-                printf("[ERR] compositor: invalid cursor mode '%s' (expected auto, sw, or hw)\n",
-                       m);
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
-            if (!parse_int_arg(argv[++i], 0, 3600, &duration_sec)) {
-                printf("[ERR] compositor: invalid duration '%s'\n", argv[i]);
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-v") == 0) {
-            verbose = true;
-        } else {
-            usage();
-            return 1;
-        }
-    }
-
+/* Runs one compositor instance; listen_fd >= 0 is the socket inherited from the keeper. */
+int run_instance(int listen_fd, void *arg) {
+    const Options &opt = *static_cast<const Options *>(arg);
     comp::DrmOutputManager drm_mgr;
-    if (!drm_mgr.init(dev_path, mode_spec, out_specs, out_spec_count)) {
+    if (!drm_mgr.init(opt.dev_path, opt.mode_spec, opt.out_specs, opt.out_spec_count)) {
         return 1;
     }
 
     comp::CompositorConfig cfg{};
-    cfg.socket_name = socket_name;
-    cfg.keymap_name = keymap_name;
-    cfg.cursor_mode = cursor_mode;
-    cfg.duration_sec = duration_sec;
-    cfg.repeat_rate = repeat_rate;
-    cfg.repeat_delay = repeat_delay;
+    cfg.socket_name = opt.socket_name;
+    cfg.keymap_name = opt.keymap_name;
+    cfg.cursor_mode = opt.cursor_mode;
+    cfg.duration_sec = opt.duration_sec;
+    cfg.repeat_rate = opt.repeat_rate;
+    cfg.repeat_delay = opt.repeat_delay;
     cfg.open_evdev = true;
-    cfg.verbose = verbose;
+    cfg.verbose = opt.verbose;
     cfg.install_signals = true;
+    cfg.use_listen_fd = listen_fd >= 0;
+    cfg.listen_fd = listen_fd;
 
     comp::Compositor compositor;
     if (!compositor.init(drm_mgr.output(0), cfg, drm_mgr.initial_x(0), drm_mgr.initial_y(0),
@@ -184,4 +132,76 @@ int main(int argc, char **argv) {
     compositor.destroy();
     drm_mgr.destroy();
     return rc;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    Options opt;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            usage();
+            return 0;
+        } else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {
+            opt.dev_path = argv[++i];
+        } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
+            opt.mode_spec = argv[++i];
+        } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            if (opt.out_spec_count >= sizeof(opt.out_specs) / sizeof(opt.out_specs[0]) ||
+                !comp::parse_output_mode_spec(arg, &opt.out_specs[opt.out_spec_count])) {
+                printf("[ERR] compositor: invalid output spec '%s'\n", arg);
+                return 1;
+            }
+            opt.out_spec_count++;
+        } else if (strcmp(argv[i], "-S") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            if (opt.out_spec_count >= sizeof(opt.out_specs) / sizeof(opt.out_specs[0]) ||
+                !comp::parse_output_scale_spec(arg, &opt.out_specs[opt.out_spec_count])) {
+                printf("[ERR] compositor: invalid scale spec '%s'\n", arg);
+                return 1;
+            }
+            opt.out_spec_count++;
+        } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
+            opt.keymap_name = argv[++i];
+        } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
+            if (!parse_repeat_arg(argv[++i], &opt.repeat_rate, &opt.repeat_delay)) {
+                printf("[ERR] compositor: invalid repeat '%s' (expected RATE,DELAY)\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
+            opt.socket_name = argv[++i];
+        } else if (strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (strcmp(m, "auto") == 0) {
+                opt.cursor_mode = gfx::CursorMode::Auto;
+            } else if (strcmp(m, "sw") == 0) {
+                opt.cursor_mode = gfx::CursorMode::Software;
+            } else if (strcmp(m, "hw") == 0) {
+                opt.cursor_mode = gfx::CursorMode::Hardware;
+            } else {
+                printf("[ERR] compositor: invalid cursor mode '%s' (expected auto, sw, or hw)\n",
+                       m);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
+            if (!parse_int_arg(argv[++i], 0, 3600, &opt.duration_sec)) {
+                printf("[ERR] compositor: invalid duration '%s'\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "-R") == 0) {
+            opt.respawn = true;
+        } else if (strcmp(argv[i], "-v") == 0) {
+            opt.verbose = true;
+        } else {
+            usage();
+            return 1;
+        }
+    }
+
+    if (opt.respawn) {
+        return comp::run_respawning(opt.socket_name, run_instance, &opt);
+    }
+    return run_instance(-1, &opt);
 }

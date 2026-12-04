@@ -561,7 +561,15 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
         return false;
     }
 
-    if (cfg.socket_name && cfg.socket_name[0]) {
+    if (cfg.use_listen_fd) {
+        if (wl_display_add_socket_fd(display_, cfg.listen_fd) < 0) {
+            printf("[ERR] compositor: wl_display_add_socket_fd(%d) failed\n", cfg.listen_fd);
+            destroy();
+            return false;
+        }
+        snprintf(socket_name_, sizeof(socket_name_), "%s",
+                 cfg.socket_name && cfg.socket_name[0] ? cfg.socket_name : "wayland-0");
+    } else if (cfg.socket_name && cfg.socket_name[0]) {
         if (wl_display_add_socket(display_, cfg.socket_name) < 0) {
             printf("[ERR] compositor: wl_display_add_socket(%s) failed: %s\n", cfg.socket_name,
                    strerror(errno));

@@ -943,6 +943,8 @@ int main(int argc, char **argv) {
                 break;
             }
             if (pr > 0 && wl_display_dispatch(dpy) < 0) {
+                printf("[OK] wl_client: compositor connection lost\n");
+                fflush(stdout);
                 break;
             }
         }

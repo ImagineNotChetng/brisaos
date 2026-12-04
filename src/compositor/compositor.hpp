@@ -29,6 +29,8 @@ struct CompositorConfig {
     bool open_evdev;             /* true in production, false in host unit tests */
     bool verbose;                /* log client lifecycle and completed frames */
     bool install_signals;        /* true in production, false in host unit tests */
+    bool use_listen_fd;          /* serve listen_fd (bound by the crash-restart keeper) */
+    int listen_fd;               /* listening socket for socket_name; owned by the display */
 };
 
 struct OutputLayoutInfo {
