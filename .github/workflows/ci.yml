@@ -19,7 +19,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential musl-tools flex bison bc libelf-dev libssl-dev libexpat1-dev cpio qemu-system-x86 \
             dosfstools e2fsck-static e2fsprogs tzdata ca-certificates bzip2 openssl \
-            meson ninja-build python3-mako python3-yaml
+            meson ninja-build pkg-config python3-mako python3-yaml
 
       - name: Restore mbedTLS cache
         uses: actions/cache@v6

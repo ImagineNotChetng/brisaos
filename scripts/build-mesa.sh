@@ -221,7 +221,7 @@ meson setup "$OBJ_DIR/drm-build" "$DRM_SRC" \
     -Dman-pages=disabled \
     -Dvalgrind=disabled \
     -Dtests=false \
-    -Dudev=false >/dev/null
+    -Dudev=false
 ninja -C "$OBJ_DIR/drm-build" -j"$(nproc)" >/dev/null
 DESTDIR="$STAGE_DIR" ninja -C "$OBJ_DIR/drm-build" install >/dev/null
 
@@ -254,7 +254,7 @@ meson setup "$OBJ_DIR/mesa-build" "$MESA_SRC" \
     -Dlmsensors=disabled \
     -Dvalgrind=disabled \
     -Dglvnd=disabled \
-    -Dtools= >/dev/null
+    -Dtools=
 ninja -C "$OBJ_DIR/mesa-build" -j"$(nproc)"
 DESTDIR="$STAGE_DIR" ninja -C "$OBJ_DIR/mesa-build" install >/dev/null
 
