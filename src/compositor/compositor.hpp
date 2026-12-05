@@ -589,6 +589,7 @@ class Compositor {
     void drain_input_queue();
     void send_output_info(OutputSlot *slot, struct wl_resource *resource, bool initial);
     void place_surface_default(SurfaceRecord *surf);
+    bool client_has_xdg_surface(struct wl_client *client) const;
     void detach_pending_buffer(SurfaceRecord *surf);
     void unmap_surface(SurfaceRecord *surf);
     bool import_surface_buffer(SurfaceRecord *surf, struct wl_resource *buf_res, int32_t dx,

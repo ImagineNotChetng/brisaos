@@ -65,3 +65,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** `handle_ctl_client()` in `src/net/netd.c` opened client connections with `accept()` (without `SOCK_CLOEXEC`) and called `refresh_interfaces()` → `start_dhcp()` → `fork()` + `execl("/sbin/dhcpc", ...)` while `cfd` was still open. Because `dhcpc` runs as a daemon, it kept the inherited `cfd` open across `exec`, preventing `netctl` from ever seeing EOF on the Unix socket.
 - **Fix:** Accept control clients with `accept4(ctl_fd, NULL, NULL, SOCK_CLOEXEC)` so `cfd` closes automatically when `dhcpc` execs.
 - **Status:** Fixed (`6.6`)
+
+## BUG-009: Committing a cursor `wl_surface` before `wl_pointer.set_cursor` mapped it as a window and stranded keyboard focus
+
+- **Found in:** Phase 8 (`8.11`), `tests/test_compositor.cpp` (`test_third_party_havoc_client`) running unmodified `havoc`
+- **Symptom:** After `havoc` received `wl_pointer.enter` and committed its cursor `wl_surface` before calling `wl_pointer.set_cursor`, the compositor deactivated `havoc`'s `xdg_toplevel` and moved keyboard focus onto the cursor surface. Pressing `Alt+F4` then failed to send `xdg_toplevel.close` because `keyboard_focus_` pointed at the roleless cursor surface instead of `havoc`'s toplevel.
+- **Cause:** `import_surface_buffer()` in `src/compositor/compositor.cpp` mapped any roleless `wl_surface` (legacy bare-surface compatibility for pre-XDG tests) and gave it keyboard focus. When `pointer_set_cursor()` subsequently marked the surface `is_cursor = true` and cleared `mapped`, it neither prevented roleless surfaces on XDG clients from mapping nor restored `keyboard_focus_`/`pointer_focus_`.
+- **Fix:** In `import_surface_buffer()`, cache the SHM cursor sprite without mapping or stealing focus when a roleless `wl_surface` belongs to a client that already owns an `xdg_surface`; in `pointer_set_cursor()`, reject surfaces that already have an `xdg_surface` role (`WL_POINTER_ERROR_ROLE`) and restore keyboard/pointer focus if a legacy non-XDG surface was mapped before becoming a cursor.
+- **Status:** Fixed (`8.11`)

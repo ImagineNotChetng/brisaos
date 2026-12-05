@@ -54,6 +54,15 @@ jobs:
             build/wayland
           key: wayland-v1-${{ hashFiles('scripts/build-wayland.sh') }}
 
+      - name: Restore third-party Wayland client cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-clients
+            build/xkbcommon
+            build/havoc
+          key: clients-v1-${{ hashFiles('scripts/build-wayland.sh', 'scripts/build-havoc.sh') }}
+
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis
         run: make check

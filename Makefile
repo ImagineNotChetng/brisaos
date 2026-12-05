@@ -17,7 +17,9 @@ WAYLAND_INC  := -isystem $(BUILD_DIR)/wayland/include -isystem $(BUILD_DIR)/prot
 WAYLAND_PROTO_LIB := $(BUILD_DIR)/protocols/libwl_protocols.a
 WAYLAND_SERVER_LIBS := $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libffi.a
 WAYLAND_CLIENT_LIBS := $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a
-SOURCES      := $(C_SOURCES) $(CXX_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp src/compositor/region.hpp src/compositor/xkb_keymap.hpp src/compositor/decoration.hpp src/compositor/output.hpp src/compositor/drm_output.hpp src/compositor/vt.hpp src/compositor/compositor.hpp src/compositor/respawn.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/build-wayland.sh scripts/gen-wayland-protocols.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+XKB_INC := -isystem $(BUILD_DIR)/xkbcommon/include
+XKB_LIBS := $(BUILD_DIR)/xkbcommon/lib/libxkbcommon.a
+SOURCES      := $(C_SOURCES) $(CXX_SOURCES) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp src/compositor/region.hpp src/compositor/xkb_keymap.hpp src/compositor/decoration.hpp src/compositor/output.hpp src/compositor/drm_output.hpp src/compositor/vt.hpp src/compositor/compositor.hpp src/compositor/respawn.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/build-wayland.sh scripts/gen-wayland-protocols.sh scripts/build-havoc.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test screenshot-test update-screenshots test check clean
 
@@ -85,7 +87,7 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_cursor
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) -Isrc/gfx tests/test_gfxdemo.cpp src/gfx/demo_scene.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/drm_cursor_test.o $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_gfxdemo
 	./$(BUILD_DIR)/test_gfxdemo
-	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) -Isrc/gfx -Isrc/compositor tests/test_compositor.cpp src/compositor/compositor.cpp src/compositor/respawn.cpp src/compositor/vt.cpp src/compositor/xdg_wm.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_compositor
+	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) $(XKB_INC) -Isrc/gfx -Isrc/compositor tests/test_compositor.cpp src/compositor/compositor.cpp src/compositor/respawn.cpp src/compositor/vt.cpp src/compositor/xdg_wm.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(XKB_LIBS) $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_compositor
 	./$(BUILD_DIR)/test_compositor
 	python3 tests/test_screenshot_harness.py
 
@@ -119,6 +121,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-gfxdemo.sh
 	bash scripts/test-screenshots.sh
 	bash scripts/test-compositor.sh
+	bash scripts/test-thirdparty.sh
 	bash scripts/test-compositor-service.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
@@ -129,8 +132,9 @@ check:
 	bash scripts/build-image-libs.sh
 	bash scripts/build-wayland.sh
 	bash scripts/gen-wayland-protocols.sh
+	bash scripts/build-havoc.sh
 	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -isystem $(BUILD_DIR)/mbedtls/include $(WAYLAND_INC) -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -Isrc/net -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
-	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) $(WAYLAND_INC) -Isrc/gfx -Isrc/compositor -c "$$f" -o /dev/null || exit 1; done
+	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) $(WAYLAND_INC) $(XKB_INC) -Isrc/gfx -Isrc/compositor -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:

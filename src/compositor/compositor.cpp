@@ -2936,6 +2936,16 @@ void Compositor::detach_pending_buffer(SurfaceRecord *surf) {
     }
 }
 
+bool Compositor::client_has_xdg_surface(struct wl_client *client) const {
+    const SurfaceRecord *s = nullptr;
+    wl_list_for_each(s, &surfaces_, link) {
+        if (s->resource && wl_resource_get_client(s->resource) == client && s->xdg_surface) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Compositor::unmap_surface(SurfaceRecord *surf) {
     if (!surf) {
         return;
@@ -3079,6 +3089,27 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         if (surf == cursor_surface_) {
             apply_cursor_surface();
         }
+        return true;
+    }
+
+    /* Roleless surfaces on xdg-shell clients (e.g. a cursor surface committed before
+     * wl_pointer.set_cursor) must not map as windows or steal keyboard/pointer focus. */
+    if (!surf->xdg_surface && client_has_xdg_surface(client)) {
+        if (!apply_surface_geometry(surf, w, h)) {
+            return false;
+        }
+        gfx::CursorSprite *sp = nullptr;
+        if (w <= gfx::CURSOR_MAX_DIM && h <= gfx::CURSOR_MAX_DIM) {
+            wl_shm_buffer_begin_access(shm);
+            void *data = wl_shm_buffer_get_data(shm);
+            sp = copy_cursor_sprite_from_shm(data, w, h, static_cast<uint32_t>(stride), fmt);
+            wl_shm_buffer_end_access(shm);
+        }
+        wl_buffer_send_release(buf_res);
+        free(surf->cursor_sprite);
+        surf->cursor_sprite = sp;
+        surf->format = fmt;
+        committed_buffers_++;
         return true;
     }
 
@@ -3416,10 +3447,25 @@ void Compositor::pointer_set_cursor(struct wl_client *client, struct wl_resource
     if (!csurf || csurf->comp != self) {
         return;
     }
+    if (csurf->xdg_surface) {
+        wl_resource_post_error(resource, WL_POINTER_ERROR_ROLE,
+                               "surface already has an xdg_surface role");
+        return;
+    }
 
+    csurf->is_cursor = true;
     if (csurf->mapped) {
         /* Unmap from normal window stacking without freeing its cached cursor_sprite. */
         gfx::Rect old_rect = self->surface_rect(csurf);
+        if (self->hovered_surface_ == csurf) {
+            self->hovered_surface_ = nullptr;
+        }
+        if (self->grab_.surface == csurf) {
+            self->cancel_window_grab();
+        }
+        if (self->pre_popup_keyboard_focus_ == csurf) {
+            self->pre_popup_keyboard_focus_ = nullptr;
+        }
         OutputSlot *tex_out = self->first_active_output();
         if (csurf->texture && tex_out) {
             tex_out->backend.destroy_texture(csurf->texture);
@@ -3431,8 +3477,33 @@ void Compositor::pointer_set_cursor(struct wl_client *client, struct wl_resource
         }
         self->update_surface_outputs(csurf);
         self->add_damage_rect(old_rect);
+
+        if (self->initialized_) {
+            if (csurf == self->pointer_focus_) {
+                self->pressed_button_count_ = 0;
+                self->set_pointer_focus(nullptr, 0, 0);
+                self->update_pointer_focus(self->ptr_x_, self->ptr_y_, monotonic_ms(), false);
+            } else if (self->pressed_button_count_ == 0) {
+                self->update_pointer_focus(self->ptr_x_, self->ptr_y_, monotonic_ms(), false);
+            }
+            if (csurf == self->keyboard_focus_) {
+                XdgPopupRecord *top_grab = self->topmost_grabbed_popup();
+                if (top_grab && top_grab->xdg_surface && top_grab->xdg_surface->surface &&
+                    top_grab->xdg_surface->surface != csurf &&
+                    self->is_surface_visible(top_grab->xdg_surface->surface)) {
+                    self->set_keyboard_focus(top_grab->xdg_surface->surface);
+                } else if (self->pre_popup_keyboard_focus_ &&
+                           self->pre_popup_keyboard_focus_ != csurf &&
+                           self->is_surface_visible(self->pre_popup_keyboard_focus_)) {
+                    SurfaceRecord *restore = self->pre_popup_keyboard_focus_;
+                    self->pre_popup_keyboard_focus_ = nullptr;
+                    self->set_keyboard_focus(restore);
+                } else {
+                    self->set_keyboard_focus(self->topmost_mapped_surface(csurf));
+                }
+            }
+        }
     }
-    csurf->is_cursor = true;
     self->cursor_surface_ = csurf;
     self->cursor_hot_x_ = hotspot_x;
     self->cursor_hot_y_ = hotspot_y;

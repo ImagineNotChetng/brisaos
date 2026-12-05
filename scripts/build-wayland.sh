@@ -26,10 +26,12 @@ if [ -x "$OUT_DIR/bin/wayland-scanner" ] && \
    [ -f "$OUT_DIR/lib/libffi.a" ] && \
    [ -f "$OUT_DIR/lib/libwayland-server.a" ] && \
    [ -f "$OUT_DIR/lib/libwayland-client.a" ] && \
+   [ -f "$OUT_DIR/lib/libwayland-cursor.a" ] && \
    [ -f "$OUT_DIR/include/wayland-server.h" ] && \
    [ -f "$OUT_DIR/include/wayland-server-protocol.h" ] && \
    [ -f "$OUT_DIR/include/wayland-client.h" ] && \
    [ -f "$OUT_DIR/include/wayland-client-protocol.h" ] && \
+   [ -f "$OUT_DIR/include/wayland-cursor.h" ] && \
    [ -f "$OUT_DIR/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml" ]; then
     exit 0
 fi
@@ -151,7 +153,7 @@ SCANNER="$OUT_DIR/bin/wayland-scanner"
 "$SCANNER" -s client-header -c "$WL_SRC/protocol/wayland.xml" "$WL_GEN/wayland-client-protocol-core.h"
 "$SCANNER" -s public-code "$WL_SRC/protocol/wayland.xml" "$WL_GEN/wayland-protocol.c"
 
-echo "[4/5] Building static libwayland-server and libwayland-client ${WAYLAND_VERSION}..."
+echo "[4/5] Building static libwayland-server, libwayland-client, and libwayland-cursor ${WAYLAND_VERSION}..."
 WL_CFLAGS=(
     -O2 -std=c99 -D_POSIX_C_SOURCE=200809L
     -ffunction-sections -fdata-sections -fvisibility=hidden
@@ -173,6 +175,15 @@ compile_wl "$WL_SRC/src/wayland-shm.c"    "$OBJ_DIR/wayland-shm.o"
 compile_wl "$WL_SRC/src/event-loop.c"     "$OBJ_DIR/event-loop.o"
 compile_wl "$WL_SRC/src/wayland-client.c" "$OBJ_DIR/wayland-client.o"
 
+CURSOR_CFLAGS=(
+    "${WL_CFLAGS[@]}"
+    -I"$WL_SRC/cursor"
+    -DICONDIR='"/usr/share/icons"'
+)
+musl-gcc "${CURSOR_CFLAGS[@]}" -c "$WL_SRC/cursor/wayland-cursor.c"   -o "$OBJ_DIR/wayland-cursor.o"
+musl-gcc "${CURSOR_CFLAGS[@]}" -c "$WL_SRC/cursor/os-compatibility.c" -o "$OBJ_DIR/cursor-os-compat.o"
+musl-gcc "${CURSOR_CFLAGS[@]}" -c "$WL_SRC/cursor/xcursor.c"          -o "$OBJ_DIR/xcursor.o"
+
 ar rcs "$OUT_DIR/lib/libwayland-server.a" \
     "$OBJ_DIR/wayland-server.o" "$OBJ_DIR/wayland-shm.o" "$OBJ_DIR/event-loop.o" \
     "$OBJ_DIR/connection.o" "$OBJ_DIR/wayland-os.o" "$OBJ_DIR/wayland-util.o" \
@@ -183,11 +194,15 @@ ar rcs "$OUT_DIR/lib/libwayland-client.a" \
     "$OBJ_DIR/connection.o" "$OBJ_DIR/wayland-os.o" "$OBJ_DIR/wayland-util.o" \
     "$OBJ_DIR/wayland-protocol.o"
 
+ar rcs "$OUT_DIR/lib/libwayland-cursor.a" \
+    "$OBJ_DIR/wayland-cursor.o" "$OBJ_DIR/cursor-os-compat.o" "$OBJ_DIR/xcursor.o"
+
 cp "$WL_SRC/src/wayland-util.h" \
    "$WL_SRC/src/wayland-server.h" \
    "$WL_SRC/src/wayland-server-core.h" \
    "$WL_SRC/src/wayland-client.h" \
    "$WL_SRC/src/wayland-client-core.h" \
+   "$WL_SRC/cursor/wayland-cursor.h" \
    "$WL_GEN/wayland-version.h" \
    "$WL_GEN/wayland-server-protocol.h" \
    "$WL_GEN/wayland-client-protocol.h" \

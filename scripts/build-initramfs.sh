@@ -18,6 +18,7 @@ bash "$PROJECT_ROOT/scripts/build-mbedtls.sh"
 bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
 bash "$PROJECT_ROOT/scripts/build-wayland.sh"
 bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
+bash "$PROJECT_ROOT/scripts/build-havoc.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
@@ -105,7 +106,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done
