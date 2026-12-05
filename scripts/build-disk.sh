@@ -38,6 +38,17 @@ chmod 1777 "$ROOTFS_DIR/tmp" "$ROOTFS_DIR/var/tmp"
 ln -s ../bin "$ROOTFS_DIR/usr/bin"
 ln -s ../sbin "$ROOTFS_DIR/usr/sbin"
 ln -s ../lib "$ROOTFS_DIR/usr/lib"
+MUSL_LIBC="/usr/lib/x86_64-linux-musl/libc.so"
+if [ ! -f "$MUSL_LIBC" ]; then
+    MUSL_LIBC="/lib/ld-musl-x86_64.so.1"
+fi
+cp -L "$MUSL_LIBC" "$ROOTFS_DIR/lib/ld-musl-x86_64.so.1"
+chmod 0755 "$ROOTFS_DIR/lib/ld-musl-x86_64.so.1"
+ln -s ld-musl-x86_64.so.1 "$ROOTFS_DIR/lib/libc.so"
+cp -a "$BUILD_DIR/mesa/lib"/libz.so* "$BUILD_DIR/mesa/lib"/libdrm.so* \
+    "$BUILD_DIR/mesa/lib"/libgbm.so* "$BUILD_DIR/mesa/lib"/libEGL.so* \
+    "$BUILD_DIR/mesa/lib"/libGLESv2.so* "$BUILD_DIR/mesa/lib"/libgallium-*.so \
+    "$BUILD_DIR/mesa/lib/gbm" "$ROOTFS_DIR/lib/"
 
 cp "$BUILD_DIR/init" "$ROOTFS_DIR/sbin/init"
 chmod 0755 "$ROOTFS_DIR/sbin/init"

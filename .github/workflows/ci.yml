@@ -18,7 +18,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential musl-tools flex bison bc libelf-dev libssl-dev libexpat1-dev cpio qemu-system-x86 \
-            dosfstools e2fsck-static e2fsprogs tzdata ca-certificates bzip2 openssl
+            dosfstools e2fsck-static e2fsprogs tzdata ca-certificates bzip2 openssl \
+            meson ninja-build python3-mako python3-yaml
 
       - name: Restore mbedTLS cache
         uses: actions/cache@v6
@@ -62,6 +63,14 @@ jobs:
             build/xkbcommon
             build/havoc
           key: clients-v1-${{ hashFiles('scripts/build-wayland.sh', 'scripts/build-havoc.sh') }}
+
+      - name: Restore Mesa GPU libraries cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/winlinux-mesa
+            build/mesa
+          key: mesa-v1-${{ hashFiles('scripts/build-mesa.sh') }}
 
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
       - name: Static analysis

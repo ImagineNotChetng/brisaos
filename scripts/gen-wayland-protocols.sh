@@ -19,6 +19,7 @@ PROTOCOLS=(
     "xdg-output-unstable-v1|$WLP/unstable/xdg-output/xdg-output-unstable-v1.xml"
     "viewporter|$WLP/stable/viewporter/viewporter.xml"
     "fractional-scale-v1|$WLP/staging/fractional-scale/fractional-scale-v1.xml"
+    "linux-dmabuf-v1|$WLP/stable/linux-dmabuf/linux-dmabuf-v1.xml"
 )
 
 mkdir -p "$PROTO_DIR"

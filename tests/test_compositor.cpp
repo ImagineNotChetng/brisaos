@@ -4,6 +4,7 @@
 
 #include "compositor.hpp"
 #include "drm_output.hpp"
+#include "gbm_output.hpp"
 #include "output.hpp"
 #include "region.hpp"
 #include "respawn.hpp"
@@ -13,6 +14,7 @@
 #include <errno.h>
 #include <fractional-scale-v1-client-protocol.h>
 #include <limits.h>
+#include <linux-dmabuf-v1-client-protocol.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5043,6 +5045,567 @@ void test_third_party_havoc_client() {
     rmdir(tmp_dir);
 }
 
+struct MockGlState {
+    GLint vp_w;
+    GLint vp_h;
+    bool scissor_enabled;
+    GLint sc_x;
+    GLint sc_y;
+    GLsizei sc_w;
+    GLsizei sc_h;
+    bool blend_enabled;
+    GLenum blend_src;
+    GLenum blend_dst;
+    GLfloat clear_r;
+    GLfloat clear_g;
+    GLfloat clear_b;
+    GLuint clear_calls;
+    GLuint draw_calls;
+    GLuint next_id;
+    GLuint bound_tex;
+    GLint mag_filter;
+    GLuint tex_image_calls;
+    GLuint tex_sub_calls;
+    GLint last_sub_x;
+    GLint last_sub_y;
+    GLsizei last_sub_w;
+    GLsizei last_sub_h;
+    uint32_t last_uploaded_px[64];
+    GLuint active_prog;
+    GLfloat u_color[4];
+    GLfloat u_swap_rb;
+    GLfloat u_force_opaque;
+    GLuint deleted_textures;
+    GLuint deleted_programs;
+};
+
+MockGlState *g_mock_gl = nullptr;
+
+void m_viewport(GLint x, GLint y, GLsizei w, GLsizei h) {
+    (void)x;
+    (void)y;
+    g_mock_gl->vp_w = w;
+    g_mock_gl->vp_h = h;
+}
+void m_scissor(GLint x, GLint y, GLsizei w, GLsizei h) {
+    g_mock_gl->sc_x = x;
+    g_mock_gl->sc_y = y;
+    g_mock_gl->sc_w = w;
+    g_mock_gl->sc_h = h;
+}
+void m_enable(GLenum cap) {
+    if (cap == GL_SCISSOR_TEST) g_mock_gl->scissor_enabled = true;
+    if (cap == GL_BLEND) g_mock_gl->blend_enabled = true;
+}
+void m_disable(GLenum cap) {
+    if (cap == GL_SCISSOR_TEST) g_mock_gl->scissor_enabled = false;
+    if (cap == GL_BLEND) g_mock_gl->blend_enabled = false;
+}
+void m_clear_color(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
+    (void)a;
+    g_mock_gl->clear_r = r;
+    g_mock_gl->clear_g = g;
+    g_mock_gl->clear_b = b;
+}
+void m_clear(GLbitfield mask) {
+    (void)mask;
+    g_mock_gl->clear_calls++;
+}
+void m_blend_func(GLenum s, GLenum d) {
+    g_mock_gl->blend_src = s;
+    g_mock_gl->blend_dst = d;
+}
+GLuint m_create_shader(GLenum t) {
+    (void)t;
+    return ++g_mock_gl->next_id;
+}
+void m_shader_source(GLuint s, GLsizei c, const GLchar *const *str, const GLint *l) {
+    (void)s;
+    (void)c;
+    (void)str;
+    (void)l;
+}
+void m_compile_shader(GLuint s) { (void)s; }
+void m_get_shaderiv(GLuint s, GLenum p, GLint *out) {
+    (void)s;
+    if (p == GL_COMPILE_STATUS) *out = GL_TRUE;
+}
+void m_delete_shader(GLuint s) { (void)s; }
+GLuint m_create_program(void) { return ++g_mock_gl->next_id; }
+void m_attach_shader(GLuint p, GLuint s) {
+    (void)p;
+    (void)s;
+}
+void m_link_program(GLuint p) { (void)p; }
+void m_get_programiv(GLuint p, GLenum pname, GLint *out) {
+    (void)p;
+    if (pname == GL_LINK_STATUS) *out = GL_TRUE;
+}
+void m_delete_program(GLuint p) {
+    (void)p;
+    g_mock_gl->deleted_programs++;
+}
+void m_use_program(GLuint p) { g_mock_gl->active_prog = p; }
+GLint m_get_uniform_loc(GLuint p, const GLchar *name) {
+    (void)p;
+    if (strcmp(name, "u_color") == 0) return 1;
+    if (strcmp(name, "u_swap_rb") == 0) return 2;
+    if (strcmp(name, "u_force_opaque") == 0) return 3;
+    return 4;
+}
+GLint m_get_attrib_loc(GLuint p, const GLchar *name) {
+    (void)p;
+    return strcmp(name, "a_pos") == 0 ? 0 : 1;
+}
+void m_uniform1i(GLint l, GLint v) {
+    (void)l;
+    (void)v;
+}
+void m_uniform1f(GLint l, GLfloat v) {
+    if (l == 2) g_mock_gl->u_swap_rb = v;
+    if (l == 3) g_mock_gl->u_force_opaque = v;
+}
+void m_uniform2f(GLint l, GLfloat v0, GLfloat v1) {
+    (void)l;
+    (void)v0;
+    (void)v1;
+}
+void m_uniform4f(GLint l, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) {
+    if (l == 1) {
+        g_mock_gl->u_color[0] = v0;
+        g_mock_gl->u_color[1] = v1;
+        g_mock_gl->u_color[2] = v2;
+        g_mock_gl->u_color[3] = v3;
+    }
+}
+void m_vertex_attrib_ptr(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void *p) {
+    (void)i;
+    (void)s;
+    (void)t;
+    (void)n;
+    (void)st;
+    (void)p;
+}
+void m_enable_vaa(GLuint i) { (void)i; }
+void m_disable_vaa(GLuint i) { (void)i; }
+void m_draw_arrays(GLenum m, GLint f, GLsizei c) {
+    (void)m;
+    (void)f;
+    (void)c;
+    g_mock_gl->draw_calls++;
+}
+void m_gen_textures(GLsizei n, GLuint *t) {
+    for (GLsizei i = 0; i < n; i++) t[i] = ++g_mock_gl->next_id;
+}
+void m_delete_textures(GLsizei n, const GLuint *t) {
+    (void)t;
+    g_mock_gl->deleted_textures += static_cast<GLuint>(n);
+}
+void m_bind_texture(GLenum tgt, GLuint t) {
+    (void)tgt;
+    g_mock_gl->bound_tex = t;
+}
+void m_tex_parameteri(GLenum tgt, GLenum pn, GLint param) {
+    (void)tgt;
+    if (pn == GL_TEXTURE_MAG_FILTER) g_mock_gl->mag_filter = param;
+}
+void m_pixel_storei(GLenum pn, GLint param) {
+    (void)pn;
+    (void)param;
+}
+void m_tex_image_2d(GLenum tgt, GLint lvl, GLint ifmt, GLsizei w, GLsizei h, GLint b, GLenum fmt,
+                    GLenum type, const void *px) {
+    (void)tgt;
+    (void)lvl;
+    (void)ifmt;
+    (void)b;
+    (void)fmt;
+    (void)type;
+    g_mock_gl->tex_image_calls++;
+    size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (px && n <= 64) {
+        memcpy(g_mock_gl->last_uploaded_px, px, n * sizeof(uint32_t));
+    }
+}
+void m_tex_sub_image_2d(GLenum tgt, GLint lvl, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt,
+                        GLenum type, const void *px) {
+    (void)tgt;
+    (void)lvl;
+    (void)fmt;
+    (void)type;
+    g_mock_gl->tex_sub_calls++;
+    g_mock_gl->last_sub_x = x;
+    g_mock_gl->last_sub_y = y;
+    g_mock_gl->last_sub_w = w;
+    g_mock_gl->last_sub_h = h;
+    size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (px && n <= 64) {
+        memcpy(g_mock_gl->last_uploaded_px, px, n * sizeof(uint32_t));
+    }
+}
+void m_active_texture(GLenum t) { (void)t; }
+const GLubyte *m_get_string(GLenum n) {
+    (void)n;
+    return reinterpret_cast<const GLubyte *>("mock");
+}
+void m_finish(void) {}
+
+void test_mesa_dlopen_and_fallback() {
+    comp::MesaApi mesa;
+    assert(!mesa.load("/nonexistent-winlinux-mesa-dir"));
+    assert(mesa.load("build/mesa/lib"));
+    assert(mesa.drm_mode_add_fb != nullptr);
+    assert(mesa.gbm_create_device != nullptr);
+    assert(mesa.egl_initialize != nullptr);
+    assert(mesa.gl.draw_arrays != nullptr);
+    mesa.unload();
+
+    comp::GbmOutputManager mgr;
+    assert(!mgr.init("/dev/null", nullptr, nullptr, 0, "build/mesa/lib"));
+    assert(mgr.count() == 0);
+    printf("[PASS] test_mesa_dlopen_and_fallback\n");
+}
+
+void test_gl_renderer_operations() {
+    MockGlState st{};
+    g_mock_gl = &st;
+
+    comp::GlDispatch gl{
+        m_viewport,     m_scissor,          m_enable,         m_disable,
+        m_clear_color,  m_clear,            m_blend_func,     m_create_shader,
+        m_shader_source, m_compile_shader,  m_get_shaderiv,   m_delete_shader,
+        m_create_program, m_attach_shader,  m_link_program,   m_get_programiv,
+        m_delete_program, m_use_program,    m_get_uniform_loc, m_get_attrib_loc,
+        m_uniform1i,    m_uniform1f,        m_uniform2f,      m_uniform4f,
+        m_vertex_attrib_ptr, m_enable_vaa,  m_disable_vaa,    m_draw_arrays,
+        m_gen_textures, m_delete_textures,  m_bind_texture,   m_tex_parameteri,
+        m_pixel_storei, m_tex_image_2d,     m_tex_sub_image_2d, m_active_texture,
+        m_get_string,   m_finish,
+    };
+
+    comp::GlRenderer ren;
+    assert(ren.init(&gl));
+    ren.begin_frame(800, 600);
+    assert(st.vp_w == 800 && st.vp_h == 600);
+
+    ren.clear(gfx::Color::rgb(18, 28, 46));
+    assert(st.clear_calls == 1);
+
+    ren.fill_rect(gfx::Rect{10, 20, 100, 40}, gfx::Color{200, 100, 50, 128});
+    assert(st.blend_enabled && st.blend_src == GL_ONE && st.blend_dst == GL_ONE_MINUS_SRC_ALPHA);
+    assert(st.draw_calls == 1);
+    assert(st.u_color[3] > 0.49f && st.u_color[3] < 0.51f);
+    assert(st.u_color[0] < 0.45f); /* premultiplied */
+
+    uint32_t pixels[4 * 4];
+    for (int i = 0; i < 16; i++) pixels[i] = 0x80112233u;
+    comp::SurfaceTexture tex =
+        ren.upload_shm(nullptr, pixels, 4, 4, 16, comp::BufferFormat::Argb8888, nullptr);
+    assert(tex != nullptr && st.tex_image_calls == 1);
+
+    /* Partial damage upload with sub-rectangle row packing. */
+    pixels[1 * 4 + 2] = 0xffaabbccu;
+    gfx::Rect dmg{2, 1, 1, 1};
+    assert(ren.upload_shm(tex, pixels, 4, 4, 16, comp::BufferFormat::Argb8888, &dmg) == tex);
+    assert(st.tex_sub_calls == 1 && st.last_sub_x == 2 && st.last_sub_y == 1 &&
+           st.last_sub_w == 1 && st.last_sub_h == 1 && st.last_uploaded_px[0] == 0xffaabbccu);
+
+    /* Invalid upload leaves existing texture intact. */
+    assert(ren.upload_shm(tex, pixels, 4, 4, 8, comp::BufferFormat::Argb8888, nullptr) == nullptr);
+
+    /* 1:1 blit uses GL_NEAREST + bottom-left scissoring. */
+    gfx::Rect clip{50, 100, 40, 20};
+    ren.blit_texture_scaled(tex, gfx::Rect{0, 0, 4, 4}, gfx::Rect{50, 100, 4, 4}, &clip);
+    assert(st.mag_filter == GL_NEAREST);
+    assert(st.sc_x == 50 && st.sc_y == 600 - 120 && st.sc_w == 40 && st.sc_h == 20);
+    assert(st.u_swap_rb > 0.5f && st.u_force_opaque < 0.5f);
+
+    /* Scaled blit uses GL_LINEAR. */
+    ren.blit_texture_scaled(tex, gfx::Rect{0, 0, 4, 4}, gfx::Rect{50, 100, 8, 8}, nullptr);
+    assert(st.mag_filter == GL_LINEAR);
+
+    /* XRGB8888 forces opaque alpha and disables blending. */
+    comp::SurfaceTexture xtex =
+        ren.upload_shm(nullptr, pixels, 4, 4, 16, comp::BufferFormat::Xrgb8888, nullptr);
+    ren.blit_texture(xtex, 10, 10, nullptr);
+    assert(!st.blend_enabled && st.u_force_opaque > 0.5f);
+
+    /* Cursor draws premultiplied pixels and caches across moves. */
+    gfx::Cursor cur(800, 600);
+    gfx::CursorSprite sp{};
+    sp.width = 2;
+    sp.height = 2;
+    sp.pixels[0] = 0x80ff0000u; /* straight alpha 50% red -> premul 0x80800000 */
+    sp.pixels[1] = 0xff00ff00u;
+    sp.pixels[2] = 0x00000000u;
+    sp.pixels[3] = 0xffffffffu;
+    cur.set_sprite(sp);
+    cur.move_to(100, 100);
+    cur.set_visible(true);
+    GLuint before_ti = st.tex_image_calls;
+    ren.draw_cursor(cur, nullptr);
+    assert(st.tex_image_calls == before_ti + 1);
+    assert((st.last_uploaded_px[0] & 0xff000000u) == 0x80000000u);
+    assert(((st.last_uploaded_px[0] >> 16) & 0xffu) == 0x80u);
+    cur.move_to(120, 140);
+    ren.draw_cursor(cur, nullptr);
+    assert(st.tex_image_calls == before_ti + 1); /* cached */
+
+    ren.destroy_texture(tex);
+    ren.destroy_texture(xtex);
+    ren.destroy();
+    assert(st.deleted_textures == 3 && st.deleted_programs == 2);
+    g_mock_gl = nullptr;
+    printf("[PASS] test_gl_renderer_operations\n");
+}
+
+struct DmabufMockCtx {
+    comp::HeadlessOutput headless;
+    comp::Output base;
+    uint32_t import_count;
+    uint32_t last_fourcc;
+    int32_t last_w;
+    int32_t last_h;
+    uint8_t last_first_byte;
+};
+
+comp::SurfaceTexture dmabuf_mock_import(void *ctx, comp::SurfaceTexture existing,
+                                        const comp::DmabufParams &params,
+                                        comp::BufferFormat *out_fmt) {
+    auto *m = static_cast<DmabufMockCtx *>(ctx);
+    m->import_count++;
+    m->last_fourcc = params.format;
+    m->last_w = params.width;
+    m->last_h = params.height;
+    uint8_t b = 0;
+    if (params.fds[0] >= 0 && pread(params.fds[0], &b, 1, params.offsets[0]) == 1) {
+        m->last_first_byte = b;
+    }
+    uint32_t buf[64 * 64];
+    for (int i = 0; i < params.width * params.height && i < 64 * 64; i++) {
+        buf[i] = 0xff228844u;
+    }
+    comp::BufferFormat fmt =
+        (params.format == 0x34325258u) ? comp::BufferFormat::Xrgb8888 : comp::BufferFormat::Argb8888;
+    if (out_fmt) *out_fmt = fmt;
+    return m->base.upload_shm(existing, buf, params.width, params.height,
+                              static_cast<uint32_t>(params.width) * 4u, fmt, nullptr);
+}
+
+struct DmabufClientState {
+    struct wl_compositor *compositor;
+    struct zwp_linux_dmabuf_v1 *dmabuf;
+    struct xdg_wm_base *wm_base;
+    struct wl_buffer *created_buf;
+    int formats_seen;
+    int modifiers_seen;
+    int created;
+    int failed;
+    int released1;
+    int configured;
+};
+
+void db_fmt(void *d, struct zwp_linux_dmabuf_v1 *dm, uint32_t f) {
+    (void)dm;
+    (void)f;
+    static_cast<DmabufClientState *>(d)->formats_seen++;
+}
+void db_mod(void *d, struct zwp_linux_dmabuf_v1 *dm, uint32_t f, uint32_t mh, uint32_t ml) {
+    (void)dm;
+    (void)f;
+    (void)mh;
+    (void)ml;
+    static_cast<DmabufClientState *>(d)->modifiers_seen++;
+}
+const struct zwp_linux_dmabuf_v1_listener db_mgr_listener = {db_fmt, db_mod};
+
+void db_created(void *d, struct zwp_linux_buffer_params_v1 *p, struct wl_buffer *buf) {
+    (void)p;
+    auto *s = static_cast<DmabufClientState *>(d);
+    s->created_buf = buf;
+    s->created++;
+}
+void db_failed(void *d, struct zwp_linux_buffer_params_v1 *p) {
+    (void)p;
+    static_cast<DmabufClientState *>(d)->failed++;
+}
+const struct zwp_linux_buffer_params_v1_listener db_params_listener = {db_created, db_failed};
+
+void db_buf_rel(void *d, struct wl_buffer *b) {
+    (void)b;
+    static_cast<DmabufClientState *>(d)->released1++;
+}
+const struct wl_buffer_listener db_buf_listener = {db_buf_rel};
+
+void db_reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver) {
+    auto *s = static_cast<DmabufClientState *>(d);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        s->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind(r, name, &wl_compositor_interface, ver < 4u ? ver : 4u));
+    } else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0) {
+        s->dmabuf = static_cast<struct zwp_linux_dmabuf_v1 *>(
+            wl_registry_bind(r, name, &zwp_linux_dmabuf_v1_interface, ver < 3u ? ver : 3u));
+        zwp_linux_dmabuf_v1_add_listener(s->dmabuf, &db_mgr_listener, s);
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        s->wm_base = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(r, name, &xdg_wm_base_interface, ver < 6u ? ver : 6u));
+        xdg_wm_base_add_listener(s->wm_base, &xt_wm_listener, s);
+    }
+}
+void db_reg_rem(void *d, struct wl_registry *r, uint32_t n) {
+    (void)d;
+    (void)r;
+    (void)n;
+}
+const struct wl_registry_listener db_reg_listener = {db_reg_global, db_reg_rem};
+
+void db_xdg_cfg(void *d, struct xdg_surface *xs, uint32_t ser) {
+    xdg_surface_ack_configure(xs, ser);
+    static_cast<DmabufClientState *>(d)->configured++;
+}
+const struct xdg_surface_listener db_xdg_listener = {db_xdg_cfg};
+
+void test_linux_dmabuf_protocol() {
+    char tmp_dir[] = "/tmp/winlinux-comp-dma-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    DmabufMockCtx mock{};
+    assert(mock.headless.init(320, 240, 60, "DMA-1"));
+    mock.base = mock.headless.output();
+
+    comp::OutputBackend ops = {
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.begin_frame(); },
+        [](void *c, gfx::Color col) { static_cast<DmabufMockCtx *>(c)->base.clear(col); },
+        [](void *c, gfx::Rect r, gfx::Color col) {
+            static_cast<DmabufMockCtx *>(c)->base.fill_rect(r, col);
+        },
+        [](void *c, comp::SurfaceTexture ex, const void *px, int32_t w, int32_t h, uint32_t st,
+           comp::BufferFormat fmt, const gfx::Rect *dmg) {
+            return static_cast<DmabufMockCtx *>(c)->base.upload_shm(ex, px, w, h, st, fmt, dmg);
+        },
+        [](void *c, comp::SurfaceTexture t) {
+            static_cast<DmabufMockCtx *>(c)->base.destroy_texture(t);
+        },
+        [](void *c, comp::SurfaceTexture t, int32_t x, int32_t y, const gfx::Rect *cl) {
+            static_cast<DmabufMockCtx *>(c)->base.blit_texture(t, x, y, cl);
+        },
+        [](void *c, comp::SurfaceTexture t, gfx::Rect sr, gfx::Rect dr, const gfx::Rect *cl) {
+            static_cast<DmabufMockCtx *>(c)->base.blit_texture_scaled(t, sr, dr, cl);
+        },
+        [](void *c, const gfx::Cursor &cur, const gfx::Rect *cl) {
+            static_cast<DmabufMockCtx *>(c)->base.draw_cursor(cur, cl);
+        },
+        [](void *c, const gfx::Rect *d, size_t n, bool *fp) {
+            return static_cast<DmabufMockCtx *>(c)->base.present(d, n, fp);
+        },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.handle_page_flip(); },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.handle_hotplug(); },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.drm_fd(); },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.hotplug_fd(); },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.info(); },
+        [](void *c, gfx::Cursor *cur, gfx::CursorMode m) {
+            return static_cast<DmabufMockCtx *>(c)->base.attach_cursor(cur, m);
+        },
+        [](void *c, gfx::Cursor *cur) {
+            static_cast<DmabufMockCtx *>(c)->base.detach_cursor(cur);
+        },
+        [](void *c) { static_cast<DmabufMockCtx *>(c)->base.suspend(); },
+        [](void *c) { return static_cast<DmabufMockCtx *>(c)->base.resume(); },
+        dmabuf_mock_import,
+        nullptr,
+    };
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-dma";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    comp::Compositor compositor;
+    assert(compositor.init(comp::Output(&ops, &mock), cfg));
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        struct wl_display *dpy = wl_display_connect("wayland-dma");
+        if (!dpy) _exit(10);
+        DmabufClientState s{};
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &db_reg_listener, &s);
+        wl_display_roundtrip(dpy);
+        wl_display_roundtrip(dpy);
+        if (!s.compositor || !s.dmabuf || !s.wm_base || s.formats_seen < 2 ||
+            s.modifiers_seen < 4) {
+            _exit(11);
+        }
+
+        struct wl_surface *ws = wl_compositor_create_surface(s.compositor);
+        struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(s.wm_base, ws);
+        xdg_surface_add_listener(xs, &db_xdg_listener, &s);
+        struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
+        wl_surface_commit(ws);
+        while (s.configured == 0) wl_display_dispatch(dpy);
+
+        int fd1 = memfd_create("db1", MFD_CLOEXEC);
+        int fd2 = memfd_create("db2", MFD_CLOEXEC);
+        uint8_t b1 = 0x5au;
+        uint8_t b2 = 0xa5u;
+        if (ftruncate(fd1, 32 * 32 * 4) != 0 || pwrite(fd1, &b1, 1, 0) != 1 ||
+            ftruncate(fd2, 32 * 32 * 4) != 0 || pwrite(fd2, &b2, 1, 0) != 1) {
+            _exit(12);
+        }
+
+        struct zwp_linux_buffer_params_v1 *p1 = zwp_linux_dmabuf_v1_create_params(s.dmabuf);
+        zwp_linux_buffer_params_v1_add(p1, fd1, 0, 0, 32 * 4, 0, 0);
+        zwp_linux_buffer_params_v1_add_listener(p1, &db_params_listener, &s);
+        zwp_linux_buffer_params_v1_create(p1, 32, 32, 0x34325241u, 0);
+        while (s.created < 1) wl_display_dispatch(dpy);
+        struct wl_buffer *buf1 = s.created_buf;
+        wl_buffer_add_listener(buf1, &db_buf_listener, &s);
+        zwp_linux_buffer_params_v1_destroy(p1);
+        close(fd1);
+
+        wl_surface_attach(ws, buf1, 0, 0);
+        wl_surface_commit(ws);
+        wl_display_roundtrip(dpy);
+
+        /* Commit second dmabuf buffer -> first wl_buffer must be released. */
+        struct zwp_linux_buffer_params_v1 *p2 = zwp_linux_dmabuf_v1_create_params(s.dmabuf);
+        zwp_linux_buffer_params_v1_add(p2, fd2, 0, 0, 32 * 4, 0, 0);
+        zwp_linux_buffer_params_v1_add_listener(p2, &db_params_listener, &s);
+        zwp_linux_buffer_params_v1_create(p2, 32, 32, 0x34325258u, 0);
+        while (s.created < 2) wl_display_dispatch(dpy);
+        struct wl_buffer *buf2 = s.created_buf;
+        zwp_linux_buffer_params_v1_destroy(p2);
+        close(fd2);
+
+        wl_surface_attach(ws, buf2, 0, 0);
+        wl_surface_commit(ws);
+        while (s.released1 < 1) wl_display_dispatch(dpy);
+
+        wl_buffer_destroy(buf1);
+        wl_buffer_destroy(buf2);
+        xdg_toplevel_destroy(tl);
+        xdg_surface_destroy(xs);
+        wl_surface_destroy(ws);
+        xdg_wm_base_destroy(s.wm_base);
+        zwp_linux_dmabuf_v1_destroy(s.dmabuf);
+        wl_compositor_destroy(s.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        _exit(0);
+    }
+
+    assert(pump_until_exit(compositor, pid) == 0);
+    assert(mock.import_count == 2);
+    assert(mock.last_w == 32 && mock.last_h == 32);
+    assert(mock.last_fourcc == 0x34325258u);
+    assert(mock.last_first_byte == 0xa5u);
+
+    compositor.destroy();
+    mock.headless.destroy();
+    rmdir(tmp_dir);
+    printf("[PASS] test_linux_dmabuf_protocol\n");
+}
+
 } // namespace
 
 int main() {
@@ -5066,6 +5629,9 @@ int main() {
     test_vt_shortcuts_and_session_suspend_resume();
     test_third_party_havoc_client();
     test_custom_socket_name();
+    test_mesa_dlopen_and_fallback();
+    test_gl_renderer_operations();
+    test_linux_dmabuf_protocol();
     printf("[OK] all compositor unit tests passed\n");
     return 0;
 }

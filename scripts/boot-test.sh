@@ -247,6 +247,8 @@ check_command "ls /run | grep compositor || echo no_compositor_in_text_mode" "no
 check_command "echo \"wd:\$WAYLAND_DISPLAY:\"" "wd::"
 check_command "ls /bin/compositor" "compositor"
 check_command "compositor -h" "Restart after a crash, keeping the Wayland socket open"
+check_command "compositor -h | grep -- -B" "auto|gpu|sw"
+check_command "ls /lib/libEGL.so.1" "libEGL.so.1"
 check_command "havoc -v" "havoc 0.7.0-"
 check_command "modprobe 8139too && lsmod" "8139too"
 check_command "modprobe no_such_module_xyz" "modprobe: module 'no_such_module_xyz' not found"
