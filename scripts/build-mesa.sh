@@ -129,6 +129,8 @@ while i < len(sys.argv):
     if a == "-Wl,--version-script" and i + 1 < len(sys.argv):
         args.append("-Wl,--version-script=" + sys.argv[i + 1])
         i += 2
+    elif a.startswith("-Wl,-rpath-link"):
+        i += 2 if a == "-Wl,-rpath-link" and i + 1 < len(sys.argv) else 1
     else:
         args.append(a)
         i += 1
@@ -147,6 +149,8 @@ while i < len(sys.argv):
     if a == "-Wl,--version-script" and i + 1 < len(sys.argv):
         args.append("-Wl,--version-script=" + sys.argv[i + 1])
         i += 2
+    elif a.startswith("-Wl,-rpath-link"):
+        i += 2 if a == "-Wl,-rpath-link" and i + 1 < len(sys.argv) else 1
     else:
         args.append(a)
         i += 1
