@@ -114,6 +114,9 @@ int gfx_input_next(struct gfx_input *in, struct gfx_input_event *out);
 /* Closes all evdev device descriptors and the hotplug socket. */
 void gfx_input_close(struct gfx_input *in);
 
+/* Re-opens evdev devices and hotplug netlink after gfx_input_close(), keeping the keymap. */
+void gfx_input_reopen(struct gfx_input *in);
+
 #ifdef __cplusplus
 }
 #endif

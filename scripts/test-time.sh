@@ -19,7 +19,7 @@ coproc QEMU {
     exec qemu-system-x86_64 "${ACCEL_ARGS[@]}" -m 512M \
         -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
         -rtc base=2031-06-15T10:00:00 \
-        -nographic -append "console=ttyS0" 2>&1
+        -nographic -vga none -append "console=ttyS0" 2>&1
 }
 VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"

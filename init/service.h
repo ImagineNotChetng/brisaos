@@ -21,6 +21,12 @@ enum restart_policy {
     RESTART_NEVER = 2,
 };
 
+enum service_condition {
+    COND_ALWAYS = 0,
+    COND_GRAPHICS = 1,
+    COND_TEXT = 2,
+};
+
 enum service_state {
     SVC_STOPPED = 0,
     SVC_RUNNING = 1,
@@ -35,6 +41,7 @@ struct service_def {
     char after[SVC_DEPS_MAX][SVC_NAME_MAX];
     size_t after_count;
     enum restart_policy restart;
+    enum service_condition condition;
 };
 
 struct service_runtime {
@@ -64,6 +71,9 @@ int service_deps_ready(const struct service_runtime *list, size_t count, size_t 
 
 /* Returns 1 if service dependencies contain a cycle, 0 otherwise. */
 int service_has_cycle(const struct service_runtime *list, size_t count);
+
+/* Returns 1 if a service's boot condition is satisfied for the current graphics state. */
+int service_condition_matches(enum service_condition cond, int graphics_available);
 
 /* Returns 1 if a service with the given policy should restart after wait_status. */
 int service_should_restart(enum restart_policy policy, int wait_status);

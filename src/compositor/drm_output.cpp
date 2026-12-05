@@ -507,6 +507,43 @@ void DrmOutput::s_detach_cursor(void *ctx, gfx::Cursor *cursor) {
     self->hw_cursor_ = false;
 }
 
+void DrmOutput::s_suspend(void *ctx) {
+    auto *self = static_cast<DrmOutput *>(ctx);
+    if (!self->initialized_) {
+        return;
+    }
+    drm_suspend_crtc(&self->dev_);
+    self->in_frame_ = false;
+    self->flip_pending_ = false;
+    self->flip_completed_ = false;
+    self->pending_cookie_ = 0;
+    if (!self->dev_.shared_fd) {
+        drm_drop_master(self->dev_.fd);
+    }
+}
+
+bool DrmOutput::s_resume(void *ctx) {
+    auto *self = static_cast<DrmOutput *>(ctx);
+    if (!self->initialized_) {
+        return false;
+    }
+    if (!self->dev_.shared_fd && drm_set_master(self->dev_.fd) < 0) {
+        printf("[ERR] compositor: failed to re-acquire DRM master on %s: %s\n", self->name_,
+               strerror(errno));
+        return false;
+    }
+    self->in_frame_ = false;
+    self->flip_pending_ = false;
+    self->flip_completed_ = false;
+    self->pending_cookie_ = 0;
+    if (drm_resume_crtc(&self->dev_, &self->sc_) < 0) {
+        printf("[ERR] compositor: failed to restore CRTC on %s: %s\n", self->name_,
+               strerror(errno));
+        return false;
+    }
+    return true;
+}
+
 Output DrmOutput::output() {
     static const OutputBackend ops = {
         &DrmOutput::s_begin_frame,
@@ -525,6 +562,8 @@ Output DrmOutput::output() {
         &DrmOutput::s_info,
         &DrmOutput::s_attach_cursor,
         &DrmOutput::s_detach_cursor,
+        &DrmOutput::s_suspend,
+        &DrmOutput::s_resume,
     };
     return Output(&ops, this);
 }

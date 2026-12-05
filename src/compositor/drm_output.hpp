@@ -84,6 +84,8 @@ class DrmOutput {
     static OutputInfo s_info(void *ctx);
     static bool s_attach_cursor(void *ctx, gfx::Cursor *cursor, gfx::CursorMode mode);
     static void s_detach_cursor(void *ctx, gfx::Cursor *cursor);
+    static void s_suspend(void *ctx);
+    static bool s_resume(void *ctx);
 
     struct drm_device dev_;
     struct drm_swapchain sc_;

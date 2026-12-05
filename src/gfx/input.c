@@ -542,3 +542,22 @@ void gfx_input_close(struct gfx_input *in) {
     in->q_head = 0;
     in->q_count = 0;
 }
+
+void gfx_input_reopen(struct gfx_input *in) {
+    if (!in) {
+        return;
+    }
+    gfx_input_close(in);
+    in->keymap.lshift = 0;
+    in->keymap.rshift = 0;
+    in->keymap.lctrl = 0;
+    in->keymap.rctrl = 0;
+    in->keymap.lalt = 0;
+    in->keymap.ralt = 0;
+    in->keymap.lsuper = 0;
+    in->keymap.rsuper = 0;
+    in->keymap.modifiers &= (GFX_MOD_CAPS | GFX_MOD_NUM);
+    in->keymap.pending_dead = GFX_DEAD_NONE;
+    in->hotplug_fd = open_input_hotplug_socket();
+    scan_input_devices(in);
+}

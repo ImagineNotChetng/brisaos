@@ -183,6 +183,18 @@ void drm_swapchain_destroy(struct drm_device *dev, struct drm_swapchain *sc);
 /* Restores the CRTC configuration that was active when drm_open() ran. */
 void drm_restore_crtc(struct drm_device *dev);
 
+/* Restores the saved CRTC temporarily (e.g. VT switch) without clearing saved_crtc_valid. */
+int drm_suspend_crtc(struct drm_device *dev);
+
+/* Re-applies the swapchain's active front buffer to dev's CRTC after VT acquire. */
+int drm_resume_crtc(struct drm_device *dev, const struct drm_swapchain *sc);
+
+/* Drops DRM master privileges on fd so fbcon or another VT can own display scanout. */
+int drm_drop_master(int fd);
+
+/* Re-acquires DRM master privileges on fd when returning to the graphical VT. */
+int drm_set_master(int fd);
+
 /* Restores the previous CRTC configuration (if not yet restored), frees modes, and closes fd. */
 void drm_close(struct drm_device *dev);
 

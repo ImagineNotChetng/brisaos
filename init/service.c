@@ -140,6 +140,17 @@ int service_parse_file(const char *path, struct service_def *out) {
                 ok = 0;
                 break;
             }
+        } else if (strcmp(key, "condition") == 0) {
+            if (strcmp(val, "always") == 0) {
+                out->condition = COND_ALWAYS;
+            } else if (strcmp(val, "graphics") == 0) {
+                out->condition = COND_GRAPHICS;
+            } else if (strcmp(val, "text") == 0) {
+                out->condition = COND_TEXT;
+            } else {
+                ok = 0;
+                break;
+            }
         } else {
             ok = 0;
             break;
@@ -304,6 +315,19 @@ int service_has_cycle(const struct service_runtime *list, size_t count) {
         }
     }
     return 0;
+}
+
+int service_condition_matches(enum service_condition cond, int graphics_available) {
+    switch (cond) {
+    case COND_ALWAYS:
+        return 1;
+    case COND_GRAPHICS:
+        return graphics_available != 0;
+    case COND_TEXT:
+        return graphics_available == 0;
+    default:
+        return 0;
+    }
 }
 
 int service_should_restart(enum restart_policy policy, int wait_status) {

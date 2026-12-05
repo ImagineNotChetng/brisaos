@@ -48,7 +48,7 @@ coproc QEMU {
         -device qemu-xhci,id=xhci \
         -drive "if=none,id=usbstick,format=raw,file=$USB_IMG" \
         -drive "if=none,id=usbfat,format=raw,file=$FAT_IMG" \
-        -nographic -append "console=ttyS0" 2>&1
+        -nographic -vga none -append "console=ttyS0" 2>&1
 }
 VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"

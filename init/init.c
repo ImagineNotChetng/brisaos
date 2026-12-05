@@ -585,12 +585,36 @@ static void configure_hostname(void) {
     }
 }
 
+/* Forward declaration for graphics detection before supervise_services(). */
+static int read_proc_cmdline(char *out, size_t out_sz);
+
+/* Returns 1 when a DRM/KMS device, tty1, and /bin/compositor are available (unless 'nogfx'). */
+static int detect_graphics_available(void) {
+    char cmdline[1024];
+    if (read_proc_cmdline(cmdline, sizeof(cmdline)) == 0 && cmdline_has_flag(cmdline, "nogfx")) {
+        init_log("[INIT] Graphics disabled via kernel cmdline (nogfx); using text console");
+        return 0;
+    }
+
+    struct stat st;
+    if (stat("/dev/dri/card0", &st) != 0 || !S_ISCHR(st.st_mode)) {
+        return 0;
+    }
+    if (access("/dev/tty1", R_OK | W_OK) != 0 || access("/bin/compositor", X_OK) != 0) {
+        return 0;
+    }
+    return 1;
+}
+
 /* Sets the baseline environment variables inherited by all child processes. */
-static void configure_environment(void) {
+static void configure_environment(int graphics_available) {
     setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
     setenv("HOME", "/root", 1);
     setenv("TERM", "linux", 1);
     setenv("XDG_RUNTIME_DIR", "/run/user/0", 1);
+    if (graphics_available) {
+        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    }
 }
 
 /* Reads the first three lines of /proc/meminfo to verify procfs and inspect RAM. */
@@ -612,7 +636,7 @@ static void print_memory_summary(void) {
 }
 
 /* Loads /etc/services.d unit files (or falls back to /bin/sh) and supervises them forever. */
-static void supervise_services(void) {
+static void supervise_services(int graphics_available) {
     struct service_runtime services[SVC_MAX_SERVICES];
     size_t count = 0;
 
@@ -625,8 +649,16 @@ static void supervise_services(void) {
         services[0].pid = -1;
         count = 1;
         init_log("[INIT] No /etc/services.d units found; using fallback /bin/sh");
-    } else if (service_has_cycle(services, count)) {
-        init_log("[ERR] Dependency cycle detected in /etc/services.d");
+    } else {
+        if (service_has_cycle(services, count)) {
+            init_log("[ERR] Dependency cycle detected in /etc/services.d");
+        }
+        for (size_t i = 0; i < count; i++) {
+            if (!service_condition_matches(services[i].def.condition, graphics_available)) {
+                services[i].state = SVC_DONE;
+                init_log("[INIT] Skipping service '%s' (condition not met)", services[i].def.name);
+            }
+        }
     }
 
     sigset_t block_mask, old_mask;
@@ -927,8 +959,13 @@ int main(void) {
         init_log("[ERR] Failed to activate zram swap: %s", strerror(errno));
     }
 
+    int graphics_available = detect_graphics_available();
+    if (graphics_available) {
+        init_log("[INIT] Graphics available (/dev/dri/card0); starting compositor service on tty1");
+    }
+
     configure_hostname();
-    configure_environment();
+    configure_environment(graphics_available);
 
     print_memory_summary();
     fflush(stdout);
@@ -936,6 +973,6 @@ int main(void) {
     /*
      * PID 1 must never exit; supervise configured services forever.
      */
-    supervise_services();
+    supervise_services(graphics_available);
     return 0;
 }

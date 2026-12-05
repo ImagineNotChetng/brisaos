@@ -25,7 +25,7 @@ When the Linux kernel executes `/init` as `PID 1`, it performs the following ste
    * Once filesystems are mounted, [`init/persistlog.c`](../init/persistlog.c) opens `/var/log/init.log` (appending `init_log()` lines) and saves a kernel ring buffer snapshot via `klogctl()` to `/var/log/kern.log` (skipped cleanly when `/` is read-only). Both files rotate up to 3 backups (`.1`–`.3`) when reaching 64 KiB, and `/var/log/init.log` is synced and closed before `/` remounts read-only on shutdown.
 4. **Hostname, Environment, and zram Swap**:
    * Reads [`etc/hostname`](../etc/hostname) (`/etc/hostname` in the root filesystem, defaulting to `winlinux`) and sets it with `sethostname()`.
-   * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`.
+   * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`, `XDG_RUNTIME_DIR=/run/user/0`, and (when graphics are available) `WAYLAND_DISPLAY=wayland-0`.
    * Configures `/dev/zram0` via [`init/zram.c`](../init/zram.c) (~50% of `MemTotal`, `SWAPSPACE2` header + `swapon()`) and disables it cleanly with `swapoff()` during shutdown.
 
 ---
@@ -57,6 +57,7 @@ Supported keys:
 | `tty` | No | Terminal device path opened in a new session (`setsid()` + `TIOCSCTTY`) as `stdin`/`stdout`/`stderr`. |
 | `restart` | No | `always` (default), `on-failure` (non-zero exit or signal), or `never`. |
 | `after` | No | Space-separated service names started before this service. |
+| `condition` | No | Boot-mode condition: `always` (default), `graphics` (only when DRM graphics are available), or `text` (only when graphics are unavailable or disabled with `nogfx`). |
 
 ### Supervision & Backoff
 
@@ -69,14 +70,15 @@ Supported keys:
 
 ---
 
-## Multiple Consoles
+## Multiple Consoles and Graphical Session
 
-WinLinux starts four independent shell services from [`etc/services.d/`](../etc/services.d/):
+Before launching services, `init` checks whether DRM/KMS graphics are available (`/dev/dri/card0` is a character device, `/dev/tty1` is accessible, `/bin/compositor` is executable, and the kernel command line does not contain `nogfx`):
 
-* `tty1.conf`, `tty2.conf`, `tty3.conf`: virtual terminals `/dev/tty1`–`/dev/tty3` (switchable with `Alt+F1`..`Alt+F3` in QEMU's window mode).
-* `ttyS0.conf`: serial console `/dev/ttyS0` (used by `make run-serial` and `make test`).
+* **Graphics available (default in QEMU window mode):** `init` sets `WAYLAND_DISPLAY=wayland-0`, skips `tty1.conf` (`condition=text`), and starts `compositor.conf` (`condition=graphics`, `exec=/bin/compositor -R`, `tty=/dev/tty1`, `after=devd keymap`). The compositor takes `/dev/tty1` into `KD_GRAPHICS`/`K_OFF`/`VT_PROCESS` mode and handles `Ctrl+Alt+F1`..`F6` to suspend DRM master and `evdev` input when switching away.
+* **Headless / text mode (serial boot or `nogfx` kernel flag):** `init` skips `compositor.conf` and starts `tty1.conf` (`/bin/sh` on `/dev/tty1`).
+* **Text consoles always available:** `tty2.conf` (`/dev/tty2`), `tty3.conf` (`/dev/tty3`), and `ttyS0.conf` (`/dev/ttyS0`, used by `make run-serial` and `make test`) always run independent `/bin/sh` sessions. In graphical mode, press `Ctrl+Alt+F2` (or `Ctrl+Alt+F3`) to switch to a live text console, and `Alt+F1` (or `Ctrl+Alt+F1`) to return to the compositor.
 
-Each console runs in its own session (`setsid()`) with its own controlling terminal (`TIOCSCTTY`), so exiting or restarting one shell does not affect the others.
+Each console or graphical session runs in its own session (`setsid()`) with its own controlling terminal (`TIOCSCTTY`), so exiting or restarting one service does not affect the others.
 
 `devd.conf` starts the device manager `/sbin/devd`, and the one-shot `keymap.conf` (`restart=never`) loads the console keyboard layout (see [`docs/10`](10-devices.md)).
 
@@ -100,5 +102,5 @@ When [`src/shell/shell.c`](../src/shell/shell.c) runs `poweroff` or `reboot`, it
 
 `make test` verifies both host-side logic and live QEMU behavior:
 
-* **Host unit tests (`make unit-test` / [`tests/test_init_logic.c`](../tests/test_init_logic.c))**: unit file parsing, invalid inputs, deterministic directory loading, argument splitting, dependency readiness, cycle detection, restart policies, and exponential backoff timing.
-* **QEMU integration tests**: [`scripts/boot-test.sh`](../scripts/boot-test.sh), [`scripts/test-orphan-reap.sh`](../scripts/test-orphan-reap.sh), [`scripts/test-signals.sh`](../scripts/test-signals.sh), [`scripts/test-shutdown.sh`](../scripts/test-shutdown.sh), [`scripts/test-kmsg.sh`](../scripts/test-kmsg.sh), [`scripts/test-env.sh`](../scripts/test-env.sh), [`scripts/test-supervisor.sh`](../scripts/test-supervisor.sh), and [`scripts/test-consoles.sh`](../scripts/test-consoles.sh).
+* **Host unit tests (`make unit-test` / [`tests/test_init_logic.c`](../tests/test_init_logic.c))**: unit file parsing (including `condition=always|graphics|text`), invalid inputs, deterministic directory loading, argument splitting, dependency readiness, cycle detection, restart policies, and exponential backoff timing.
+* **QEMU integration tests**: [`scripts/boot-test.sh`](../scripts/boot-test.sh), [`scripts/test-orphan-reap.sh`](../scripts/test-orphan-reap.sh), [`scripts/test-signals.sh`](../scripts/test-signals.sh), [`scripts/test-shutdown.sh`](../scripts/test-shutdown.sh), [`scripts/test-kmsg.sh`](../scripts/test-kmsg.sh), [`scripts/test-env.sh`](../scripts/test-env.sh), [`scripts/test-supervisor.sh`](../scripts/test-supervisor.sh), [`scripts/test-consoles.sh`](../scripts/test-consoles.sh), and [`scripts/test-compositor-service.sh`](../scripts/test-compositor-service.sh) (automatic boot into compositor on `tty1` with live `Ctrl+Alt+F2`/`Alt+F1` VT switching to `tty2`).

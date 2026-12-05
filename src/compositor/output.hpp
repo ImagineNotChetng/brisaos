@@ -57,6 +57,8 @@ struct OutputBackend {
     OutputInfo (*info)(void *ctx);
     bool (*attach_cursor)(void *ctx, gfx::Cursor *cursor, gfx::CursorMode mode);
     void (*detach_cursor)(void *ctx, gfx::Cursor *cursor);
+    void (*suspend)(void *ctx);
+    bool (*resume)(void *ctx);
 };
 
 class Output {
@@ -162,6 +164,19 @@ class Output {
         }
     }
 
+    void suspend() {
+        if (valid() && ops_->suspend) {
+            ops_->suspend(ctx_);
+        }
+    }
+
+    bool resume() {
+        if (!valid() || !ops_->resume) {
+            return true;
+        }
+        return ops_->resume(ctx_);
+    }
+
   private:
     const OutputBackend *ops_;
     void *ctx_;
@@ -210,6 +225,8 @@ class HeadlessOutput {
     uint64_t last_blitted_pixels() const { return last_blitted_pixels_; }
     uint64_t last_damage_area() const { return last_damage_area_; }
     size_t last_damage_count() const { return last_damage_count_; }
+    uint64_t suspend_count() const { return suspend_count_; }
+    uint64_t resume_count() const { return resume_count_; }
 
   private:
     static bool s_begin_frame(void *ctx);
@@ -233,6 +250,8 @@ class HeadlessOutput {
     static OutputInfo s_info(void *ctx);
     static bool s_attach_cursor(void *ctx, gfx::Cursor *cursor, gfx::CursorMode mode);
     static void s_detach_cursor(void *ctx, gfx::Cursor *cursor);
+    static void s_suspend(void *ctx);
+    static bool s_resume(void *ctx);
 
     uint32_t *front_;
     uint32_t *back_;
@@ -246,6 +265,8 @@ class HeadlessOutput {
     uint64_t last_blitted_pixels_;
     uint64_t last_damage_area_;
     size_t last_damage_count_;
+    uint64_t suspend_count_;
+    uint64_t resume_count_;
     bool in_frame_;
     char name_[32];
 };
