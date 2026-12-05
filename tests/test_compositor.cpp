@@ -6,6 +6,7 @@
 #include "drm_output.hpp"
 #include "output.hpp"
 #include "region.hpp"
+#include "respawn.hpp"
 #include "xkb_keymap.hpp"
 
 #include <assert.h>
@@ -16,9 +17,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <viewporter-client-protocol.h>
 #include <wayland-client.h>
@@ -3634,6 +3641,7 @@ struct PopupTestClient {
     void *win_shm_map;
     size_t win_shm_size;
     int win_configured;
+    uint32_t enter_serial;
     uint32_t last_btn_serial;
     int btn_press_count;
     char done_order[8];
@@ -3642,11 +3650,10 @@ struct PopupTestClient {
 
 void pt_ptr_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x,
                   wl_fixed_t y) {
-    (void)d;
     (void)p;
-    (void)s;
     (void)sf;
     (void)x;
+    static_cast<PopupTestClient *>(d)->enter_serial = s;
     (void)y;
 }
 void pt_ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {
@@ -4212,6 +4219,486 @@ void test_xdg_popups_menus_submenus_tooltips_and_grabs() {
     rmdir(tmp_dir);
 }
 
+/* Maps a w x h XRGB8888 xdg_toplevel for c (SSD when deco_mgr is bound); returns false on error. */
+bool crash_map_window(PopupTestClient &c, struct wl_display *dpy, int32_t w, int32_t h,
+                      uint32_t color) {
+    c.win_surface = wl_compositor_create_surface(c.compositor);
+    c.win_xdg = xdg_wm_base_get_xdg_surface(c.wm_base, c.win_surface);
+    xdg_surface_add_listener(c.win_xdg, &pt_win_xdg_listener, &c);
+    c.win_tl = xdg_surface_get_toplevel(c.win_xdg);
+    xdg_toplevel_add_listener(c.win_tl, get_hd_tl_listener(), &c);
+    if (c.deco_mgr) {
+        c.win_deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.win_tl);
+    }
+    wl_surface_commit(c.win_surface);
+    while (c.win_configured == 0) {
+        if (wl_display_dispatch(dpy) < 0) return false;
+    }
+    c.win_shm_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    c.win_shm_fd = create_shm_fd(c.win_shm_size);
+    if (c.win_shm_fd < 0) return false;
+    c.win_shm_map =
+        mmap(nullptr, c.win_shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, c.win_shm_fd, 0);
+    if (c.win_shm_map == MAP_FAILED) return false;
+    fill_u32(static_cast<uint32_t *>(c.win_shm_map),
+             static_cast<size_t>(w) * static_cast<size_t>(h), color);
+    c.win_pool = wl_shm_create_pool(c.shm, c.win_shm_fd, static_cast<int32_t>(c.win_shm_size));
+    c.win_buf = wl_shm_pool_create_buffer(c.win_pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(c.win_surface, c.win_buf, 0, 0);
+    wl_surface_damage_buffer(c.win_surface, 0, 0, w, h);
+    wl_surface_commit(c.win_surface);
+    return wl_display_roundtrip(dpy) >= 0;
+}
+
+/*
+ * Forked client for the crash test. Modes after mapping a window and acking '1':
+ *   'S' survivor: waits for 'Q', then proves its connection still works (exit 0).
+ *   'P' popup victim: after a click, sets a cursor surface, leaves a frame callback pending and
+ *       opens a grabbed popup, acks '2', then waits to be killed.
+ *   'M' move victim: waits to be killed (the parent holds an SSD titlebar move grab on it).
+ *   'H' hung client: stops itself with SIGSTOP and never reads its socket again.
+ *   'D' dispatches until the compositor connection is lost (exit 0).
+ */
+[[noreturn]] void crash_client_main(const char *sock, char mode, int ctl_rd, int ack_wr) {
+    struct wl_display *dpy = wl_display_connect(sock);
+    if (!dpy) _exit(10);
+    PopupTestClient c{};
+    c.win_shm_fd = -1;
+    c.win_shm_map = MAP_FAILED;
+    struct wl_registry *reg = wl_display_get_registry(dpy);
+    wl_registry_add_listener(reg, &pt_reg_listener, &c);
+    wl_display_roundtrip(dpy);
+    wl_display_roundtrip(dpy);
+    if (!c.compositor || !c.shm || !c.seat || !c.pointer || !c.wm_base || !c.deco_mgr) _exit(11);
+    if (mode == 'S') {
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr); /* CSD: no titlebar */
+        c.deco_mgr = nullptr;
+    }
+    wl_seat_get_keyboard(c.seat);
+    uint32_t color = mode == 'S' ? 0xff207040u : 0xffa03030u;
+    if (!crash_map_window(c, dpy, 200, 150, color)) _exit(12);
+    if (!send_token(ack_wr, '1')) _exit(13);
+
+    if (mode == 'S') {
+        if (read_token(ctl_rd) != 'Q') _exit(14);
+        _exit(wl_display_roundtrip(dpy) >= 0 ? 0 : 15);
+    }
+    if (mode == 'D') { /* expects the compositor to die under it */
+        while (wl_display_dispatch(dpy) >= 0) {
+        }
+        _exit(0);
+    }
+    if (mode == 'H') {
+        raise(SIGSTOP);
+        /* Resumed: the compositor must have dropped us after our event buffer overflowed. */
+        while (wl_display_dispatch(dpy) >= 0) {
+        }
+        _exit(0);
+    }
+    if (mode == 'P') {
+        while (c.last_btn_serial == 0 || c.enter_serial == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(17);
+        }
+        /* Client cursor surface. */
+        size_t cur_size = 16u * 16u * 4u;
+        int cur_fd = create_shm_fd(cur_size);
+        if (cur_fd < 0) _exit(18);
+        void *cur_map = mmap(nullptr, cur_size, PROT_READ | PROT_WRITE, MAP_SHARED, cur_fd, 0);
+        if (cur_map == MAP_FAILED) _exit(19);
+        fill_u32(static_cast<uint32_t *>(cur_map), 16u * 16u, 0xff00ff00u);
+        struct wl_shm_pool *cur_pool =
+            wl_shm_create_pool(c.shm, cur_fd, static_cast<int32_t>(cur_size));
+        struct wl_buffer *cur_buf =
+            wl_shm_pool_create_buffer(cur_pool, 0, 16, 16, 64, WL_SHM_FORMAT_ARGB8888);
+        struct wl_surface *cur_surf = wl_compositor_create_surface(c.compositor);
+        wl_surface_attach(cur_surf, cur_buf, 0, 0);
+        wl_surface_damage_buffer(cur_surf, 0, 0, 16, 16);
+        wl_surface_commit(cur_surf);
+        wl_pointer_set_cursor(c.pointer, c.enter_serial, cur_surf, 1, 1);
+        /* Frame callback left pending when the client dies. */
+        wl_surface_frame(c.win_surface);
+        wl_surface_damage_buffer(c.win_surface, 0, 0, 200, 150);
+        wl_surface_commit(c.win_surface);
+        /* Grabbed popup menu. */
+        PopupObj menu{};
+        menu.owner = &c;
+        menu.tag = "M";
+        menu.shm_fd = -1;
+        menu.shm_map = MAP_FAILED;
+        menu.color = 0xff20b060u;
+        struct xdg_positioner *pos = xdg_wm_base_create_positioner(c.wm_base);
+        xdg_positioner_set_size(pos, 100, 80);
+        xdg_positioner_set_anchor_rect(pos, 20, 20, 1, 1);
+        xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+        xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        menu.surface = wl_compositor_create_surface(c.compositor);
+        menu.xdg_surf = xdg_wm_base_get_xdg_surface(c.wm_base, menu.surface);
+        xdg_surface_add_listener(menu.xdg_surf, &pt_pop_xdg_listener, &menu);
+        menu.popup = xdg_surface_get_popup(menu.xdg_surf, c.win_xdg, pos);
+        xdg_popup_add_listener(menu.popup, &pt_pop_listener, &menu);
+        xdg_popup_grab(menu.popup, c.seat, c.last_btn_serial);
+        xdg_positioner_destroy(pos);
+        wl_surface_commit(menu.surface);
+        while (menu.configured == 0) {
+            if (wl_display_dispatch(dpy) < 0) _exit(20);
+        }
+        if (wl_display_roundtrip(dpy) < 0) _exit(21);
+        if (!send_token(ack_wr, '2')) _exit(22);
+    }
+    for (;;) pause();
+}
+
+pid_t spawn_crash_client(const char *sock, char mode, int *ctl_wr, int *ack_rd) {
+    int ctl[2];
+    int ack[2];
+    assert(pipe(ctl) == 0 && pipe(ack) == 0);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(ctl[1]);
+        close(ack[0]);
+        crash_client_main(sock, mode, ctl[0], ack[1]);
+    }
+    close(ctl[0]);
+    close(ack[1]);
+    *ctl_wr = ctl[1];
+    *ack_rd = ack[0];
+    return pid;
+}
+
+/* Kills pid with SIGKILL, reaps it, and lets the compositor process the disconnect. */
+void kill_crash_client(comp::Compositor &compositor, pid_t pid) {
+    assert(kill(pid, SIGKILL) == 0);
+    int status = 0;
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    for (int i = 0; i < 20; i++) {
+        assert(compositor.step(2) >= 0);
+    }
+}
+
+void test_client_crash_resilience() {
+    char tmp_dir[] = "/tmp/winlinux-comp-crash-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "CRASH-1"));
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-crash";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+    const uint32_t backdrop = pixel_at(headless, 5, 5);
+
+    auto send_abs = [&](int32_t x, int32_t y) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_ABS;
+        e.x = x;
+        e.y = y;
+        compositor.feed_input_event(e);
+    };
+    auto send_btn = [&](int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_POINTER_BUTTON;
+        e.code = BTN_LEFT;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+    auto send_key = [&](uint16_t code, int32_t val) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_KEY;
+        e.code = code;
+        e.value = val;
+        compositor.feed_input_event(e);
+    };
+
+    /* Survivor window at (64,64) 200x150 (CSD, no titlebar). */
+    int s_ctl = -1;
+    int s_ack = -1;
+    pid_t s_pid = spawn_crash_client("wayland-crash", 'S', &s_ctl, &s_ack);
+    assert(pump_until_token(compositor, s_ack) == '1');
+    uint32_t s_id = compositor.mapped_surface_id_at(0);
+    assert(s_id != 0 && compositor.keyboard_focus_surface_id() == s_id);
+    gfx::Rect sg = compositor.surface_geometry_by_id(s_id);
+
+    /* 1. Popup victim dies holding a popup grab, a cursor surface, a pending frame callback,
+     *    keyboard focus and a held (repeating) key. */
+    int v_ctl = -1;
+    int v_ack = -1;
+    pid_t v_pid = spawn_crash_client("wayland-crash", 'P', &v_ctl, &v_ack);
+    assert(pump_until_token(compositor, v_ack) == '1');
+    uint32_t v_id = compositor.mapped_surface_id_at(1);
+    assert(v_id != 0 && v_id != s_id && compositor.keyboard_focus_surface_id() == v_id);
+    gfx::Rect vg = compositor.surface_geometry_by_id(v_id);
+    int32_t vx = vg.x + vg.w - 10; /* victim-only pixel outside the survivor */
+    int32_t vy = vg.y + vg.h - 10;
+    assert(vx >= sg.x + sg.w || vy >= sg.y + sg.h);
+    send_abs(vg.x + 10, vg.y + 10);
+    send_btn(1);
+    send_btn(0);
+    assert(pump_until_token(compositor, v_ack) == '2');
+    assert(compositor.step(0) == 0);
+    assert(compositor.active_popup_grab_count() == 1);
+    assert(compositor.mapped_surface_count() == 3);
+    send_key(KEY_A, 1);
+    assert(compositor.step(0) == 0);
+    assert(pixel_at(headless, vx, vy) == 0xffa03030u);
+    const uint32_t client_cursor = 0xff00ff00u;
+    assert(pixel_at(headless, vg.x + 12, vg.y + 12) == client_cursor);
+
+    kill_crash_client(compositor, v_pid);
+    close(v_ctl);
+    close(v_ack);
+    assert(compositor.active_popup_grab_count() == 0);
+    assert(compositor.mapped_surface_count() == 1);
+    assert(compositor.mapped_surface_id_at(0) == s_id);
+    assert(compositor.keyboard_focus_surface_id() == s_id);
+    comp::CompositorStats st = compositor.stats();
+    assert(st.active_clients == 1 && st.active_surfaces == 1);
+    assert(pixel_at(headless, vx, vy) == backdrop);
+    assert(pixel_at(headless, vg.x + 12, vg.y + 12) != client_cursor); /* default arrow back */
+    send_key(KEY_A, 0);
+    send_abs(sg.x + 20, sg.y + 20);
+    send_btn(1);
+    send_btn(0);
+    assert(compositor.step(0) == 0);
+    assert(compositor.pointer_focus_surface_id() == s_id);
+    assert(compositor.keyboard_focus_surface_id() == s_id);
+
+    /* 2. Move victim dies while the user drags its SSD titlebar (button still held). */
+    v_pid = spawn_crash_client("wayland-crash", 'M', &v_ctl, &v_ack);
+    assert(pump_until_token(compositor, v_ack) == '1');
+    v_id = compositor.mapped_surface_id_at(1);
+    assert(v_id != 0 && v_id != s_id);
+    vg = compositor.surface_geometry_by_id(v_id);
+    send_abs(vg.x + 20, vg.y - comp::SSD_TITLEBAR_HEIGHT / 2);
+    send_btn(1);
+    send_abs(vg.x + 50, vg.y - comp::SSD_TITLEBAR_HEIGHT / 2 + 30);
+    assert(compositor.step(0) == 0);
+    gfx::Rect moved = compositor.surface_geometry_by_id(v_id);
+    assert(moved.x == vg.x + 30 && moved.y == vg.y + 30);
+
+    kill_crash_client(compositor, v_pid);
+    close(v_ctl);
+    close(v_ack);
+    send_abs(vg.x + 120, vg.y + 90);
+    send_btn(0);
+    assert(compositor.step(0) == 0);
+    assert(compositor.mapped_surface_count() == 1);
+    gfx::Rect sg2 = compositor.surface_geometry_by_id(s_id);
+    assert(sg2.x == sg.x && sg2.y == sg.y);
+    assert(compositor.keyboard_focus_surface_id() == s_id);
+    assert(compositor.stats().active_clients == 1);
+
+    /* 3. A hung client that never reads its socket must not stall the compositor: once its
+     *    event buffer overflows, further events are dropped (non-blocking sockets), and the
+     *    client is disconnected as soon as it resumes. */
+    v_pid = spawn_crash_client("wayland-crash", 'H', &v_ctl, &v_ack);
+    assert(pump_until_token(compositor, v_ack) == '1');
+    int status = 0;
+    assert(waitpid(v_pid, &status, WUNTRACED) == v_pid && WIFSTOPPED(status));
+    v_id = compositor.mapped_surface_id_at(1);
+    vg = compositor.surface_geometry_by_id(v_id);
+    assert(compositor.stats().active_clients == 2);
+    struct timespec t0{};
+    struct timespec t1{};
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (int i = 0; i < 40000; i++) { /* ~1 MiB of pointer events, far beyond the socket */
+        send_abs(vg.x + 10 + (i % 50), vg.y + 10 + (i % 7));
+        if (i % 64 == 0) {
+            assert(compositor.step(0) >= 0);
+        }
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long elapsed_ms = (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+    assert(elapsed_ms < 5000);
+    assert(compositor.keyboard_focus_surface_id() == v_id);
+    assert(kill(v_pid, SIGCONT) == 0);
+    assert(pump_until_exit(compositor, v_pid) == 0);
+    assert(compositor.mapped_surface_count() == 1 && compositor.mapped_surface_id_at(0) == s_id);
+    assert(compositor.keyboard_focus_surface_id() == s_id);
+    assert(compositor.stats().active_clients == 1);
+    close(v_ctl);
+    close(v_ack);
+
+    /* 4. Raw sockets sending garbage or a truncated message, then vanishing. */
+    const uint32_t garbage[4] = {0xdeadbeefu, 0xffffffffu, 0x12345678u, 0u};
+    const uint32_t truncated[2] = {1u, (512u << 16) | 1u}; /* wl_display.get_registry, 512 B */
+    const void *payloads[2] = {garbage, truncated};
+    const size_t sizes[2] = {sizeof(garbage), sizeof(truncated)};
+    for (int k = 0; k < 2; k++) {
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        assert(fd >= 0);
+        struct sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/wayland-crash", tmp_dir);
+        assert(connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+        assert(compositor.step(0) >= 0);
+        assert(write(fd, payloads[k], sizes[k]) == static_cast<ssize_t>(sizes[k]));
+        assert(compositor.step(0) >= 0);
+        close(fd);
+        for (int i = 0; i < 5; i++) {
+            assert(compositor.step(1) >= 0);
+        }
+        assert(compositor.stats().active_clients == 1);
+    }
+
+    /* The survivor never noticed: its connection still round-trips. */
+    assert(send_token(s_ctl, 'Q'));
+    assert(pump_until_exit(compositor, s_pid) == 0);
+    close(s_ctl);
+    close(s_ack);
+    assert(compositor.mapped_surface_count() == 0 && compositor.stats().active_clients == 0);
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
+struct KeeperTestArg {
+    char counter_path[128];
+    bool crash_immediately;
+};
+
+/* Increments the instance counter file and returns the new value. */
+int bump_instance_counter(const char *path) {
+    int n = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fscanf(f, "%d", &n) != 1) n = 0;
+        fclose(f);
+    }
+    f = fopen(path, "w");
+    if (!f) return -1;
+    fprintf(f, "%d\n", ++n);
+    fclose(f);
+    return n;
+}
+
+/* Keeper instance: the first one crashes once a window is mapped; later ones run until SIGTERM. */
+int keeper_test_instance(int listen_fd, void *arg) {
+    auto *a = static_cast<KeeperTestArg *>(arg);
+    int n = bump_instance_counter(a->counter_path);
+    struct rlimit no_core{0, 0};
+    setrlimit(RLIMIT_CORE, &no_core);
+    if (a->crash_immediately) raise(SIGSEGV);
+
+    comp::HeadlessOutput out;
+    if (!out.init(320, 240, 60, "KEEP-1")) return 2;
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-keep";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = true;
+    cfg.use_listen_fd = true;
+    cfg.listen_fd = listen_fd;
+    comp::Compositor compositor;
+    if (!compositor.init(out.output(), cfg)) return 3;
+    if (n == 1) {
+        for (int i = 0; i < 1000 && compositor.mapped_surface_count() == 0; i++) {
+            compositor.step(10);
+        }
+        raise(SIGSEGV);
+    }
+    return compositor.run() == 0 ? 0 : 4;
+}
+
+/* Waits up to timeout_ms for pid to exit; returns its wait status or -1 on timeout. */
+int wait_status_timeout(pid_t pid, int timeout_ms) {
+    for (int t = 0; t < timeout_ms; t += 10) {
+        int status = 0;
+        if (waitpid(pid, &status, WNOHANG) == pid) return status;
+        usleep(10000);
+    }
+    return -1;
+}
+
+char read_token_timeout(int fd, int timeout_ms) {
+    struct pollfd pfd{fd, POLLIN, 0};
+    char tok = 0;
+    if (poll(&pfd, 1, timeout_ms) == 1 && read(fd, &tok, 1) == 1) return tok;
+    return 0;
+}
+
+pid_t spawn_keeper(KeeperTestArg *arg) {
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        _exit(comp::run_respawning("wayland-keep", keeper_test_instance, arg));
+    }
+    return pid;
+}
+
+void test_compositor_crash_restart_keeper() {
+    char tmp_dir[] = "/tmp/winlinux-comp-keep-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+    char sock_path[160];
+    snprintf(sock_path, sizeof(sock_path), "%s/wayland-keep", tmp_dir);
+    char lock_path[170];
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", sock_path);
+
+    KeeperTestArg arg{};
+    snprintf(arg.counter_path, sizeof(arg.counter_path), "%s/count", tmp_dir);
+    pid_t keeper = spawn_keeper(&arg);
+    struct stat sb{};
+    for (int i = 0; i < 200 && stat(sock_path, &sb) != 0; i++) usleep(10000);
+    assert(S_ISSOCK(sb.st_mode));
+
+    /* A second keeper (or compositor) on the same socket is refused by the lock. */
+    pid_t rival = spawn_keeper(&arg);
+    int st = wait_status_timeout(rival, 5000);
+    assert(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 1);
+
+    /* Client A maps a window; the first instance then crashes under it. */
+    int a_ctl = -1;
+    int a_ack = -1;
+    pid_t a_pid = spawn_crash_client("wayland-keep", 'D', &a_ctl, &a_ack);
+    assert(read_token_timeout(a_ack, 5000) == '1');
+    st = wait_status_timeout(a_pid, 5000);
+    assert(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    close(a_ctl);
+    close(a_ack);
+
+    /* Client B connects right away (during the restart delay) and is served by instance 2. */
+    int b_ctl = -1;
+    int b_ack = -1;
+    pid_t b_pid = spawn_crash_client("wayland-keep", 'S', &b_ctl, &b_ack);
+    assert(read_token_timeout(b_ack, 5000) == '1');
+    assert(send_token(b_ctl, 'Q'));
+    st = wait_status_timeout(b_pid, 5000);
+    assert(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    close(b_ctl);
+    close(b_ack);
+    assert(bump_instance_counter(arg.counter_path) == 3); /* two instances ran */
+
+    /* SIGTERM stops the keeper and its instance cleanly and removes the socket. */
+    assert(kill(keeper, SIGTERM) == 0);
+    st = wait_status_timeout(keeper, 5000);
+    assert(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    assert(stat(sock_path, &sb) != 0 && stat(lock_path, &sb) != 0);
+
+    /* An instance that always crashes is retried with backoff, then the keeper gives up. */
+    unlink(arg.counter_path);
+    arg.crash_immediately = true;
+    struct timespec t0{};
+    struct timespec t1{};
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    keeper = spawn_keeper(&arg);
+    st = wait_status_timeout(keeper, 10000);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    assert(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 1);
+    assert(bump_instance_counter(arg.counter_path) == comp::RESPAWN_MAX_QUICK_CRASHES + 1);
+    long elapsed_ms = (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+    assert(elapsed_ms >= 100 + 200 + 400 + 800);
+    assert(stat(sock_path, &sb) != 0);
+
+    unlink(arg.counter_path);
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -4229,6 +4716,8 @@ int main() {
     test_multi_monitor_arrangement_modes_and_routing();
     test_hidpi_per_monitor_scaling_fractional_and_viewporter();
     test_xdg_popups_menus_submenus_tooltips_and_grabs();
+    test_client_crash_resilience();
+    test_compositor_crash_restart_keeper();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

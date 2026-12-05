@@ -3,7 +3,8 @@
 # runs /bin/compositor, connects real libwayland-client test binaries over $XDG_RUNTIME_DIR/wayland-0,
 # verifies wl_shm buffer sharing (opaque XRGB8888 + premultiplied ARGB8888 alpha blending,
 # wl_buffer.release, presentation-synced wl_surface.frame), abrupt disconnect cleanup, real PS/2
-# mouse motion via QEMU screendump, clean socket teardown on SIGTERM, and auto HW cursor.
+# mouse motion via QEMU screendump, clean socket teardown on SIGTERM, auto HW cursor, and
+# crash-restart (-R) of a crashed compositor instance while the session keeps running (8.10).
 set -u
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -420,6 +421,28 @@ echo "[PASS] HiDPI 150% fractional scaling verified in QEMU (logical=853x533, sc
 # 8. Also verify per-output -o mode/position flag and native resolution with auto hardware cursor plane + timer exit.
 check_command "compositor -o Virtual-1:800x600+0+0 -P auto -t 1" "cursor=hw"
 check_command "echo \$?" "0"
+
+# 9. Crash safety (8.10): with -R a keeper holds wayland-0; a crashed instance is restarted and new
+# clients are served while the rest of the session (shell, other services) keeps running.
+printf 'compositor -R -m 800x600 -P sw -t 0 &\n' >&"$QIN"
+wait_for "[OK] compositor: keeper pid=" "$STEP_TIMEOUT"
+wait_for "[OK] compositor: listening on wayland-0" "$STEP_TIMEOUT"
+KEEP_PID="$(grep -o 'keeper pid=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
+INST_PID="$(grep 'listening on wayland-0' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
+[ -n "$KEEP_PID" ] && [ -n "$INST_PID" ] || fail "could not extract keeper/instance PIDs"
+printf 'test_wl_client --xdg --popup --label k1 --size 200x100 --hold &\n' >&"$QIN"
+wait_for "fmt=xrgb released=1 frame_cb=2" "$STEP_TIMEOUT"
+printf 'kill -SEGV %s\n' "$INST_PID" >&"$QIN"
+wait_for_pair "[ERR] compositor: instance pid=$INST_PID crashed (signal 11" "[OK] wl_client: compositor connection lost" "$STEP_TIMEOUT"
+wait_for "[OK] compositor: listening on wayland-0" "$STEP_TIMEOUT"
+NEW_PID="$(grep 'listening on wayland-0' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
+[ "$NEW_PID" != "$INST_PID" ] || fail "compositor instance was not restarted"
+check_command "test_wl_client" "buf=160x120 fmt=xrgb released=1 frame_cb=1"
+check_command "echo session_alive" "session_alive"
+printf 'kill %s\n' "$KEEP_PID" >&"$QIN"
+wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+check_command "ls /run/user/0 | grep wayland-0 || echo socket_removed" "socket_removed"
+echo "[PASS] crashed compositor instance $INST_PID restarted as $NEW_PID by keeper $KEEP_PID; session survived"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"
