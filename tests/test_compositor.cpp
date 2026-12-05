@@ -32,6 +32,7 @@
 #include <xdg-decoration-unstable-v1-client-protocol.h>
 #include <xdg-output-unstable-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
+#include <xkbcommon/xkbcommon.h>
 
 namespace {
 
@@ -4699,11 +4700,252 @@ void test_compositor_crash_restart_keeper() {
     rmdir(tmp_dir);
 }
 
+void test_xkb_keymap_with_libxkbcommon() {
+    struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    assert(ctx != nullptr);
+
+    const char *paths[] = {
+        "share/keymaps/us.map",
+        "share/keymaps/es.map",
+        "share/keymaps/latam.map",
+    };
+    char buf[32768];
+    for (size_t i = 0; i < 3; i++) {
+        struct gfx_keymap km;
+        gfx_keymap_init(&km);
+        assert(gfx_keymap_load_file(&km, paths[i]) == 0);
+        size_t len = comp::generate_xkb_keymap(&km, buf, sizeof(buf));
+        assert(len > 0);
+
+        struct xkb_keymap *xkm = xkb_keymap_new_from_string(
+            ctx, buf, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        assert(xkm != nullptr);
+
+        struct xkb_state *st = xkb_state_new(xkm);
+        assert(st != nullptr);
+
+        char utf8[16];
+        /* Plain 'a' (evdev KEY_A=30 -> XKB keycode 38). */
+        assert(xkb_state_key_get_utf8(st, KEY_A + 8, utf8, sizeof(utf8)) == 1);
+        assert(strcmp(utf8, "a") == 0);
+        assert(xkb_state_key_get_one_sym(st, KEY_ENTER + 8) == XKB_KEY_Return);
+        assert(xkb_state_key_get_one_sym(st, KEY_BACKSPACE + 8) == XKB_KEY_BackSpace);
+
+        /* Shift + 'a' -> 'A'. */
+        xkb_state_update_key(st, KEY_LEFTSHIFT + 8, XKB_KEY_DOWN);
+        assert(xkb_state_key_get_utf8(st, KEY_A + 8, utf8, sizeof(utf8)) == 1);
+        assert(strcmp(utf8, "A") == 0);
+        xkb_state_update_key(st, KEY_LEFTSHIFT + 8, XKB_KEY_UP);
+
+        if (i == 1) {
+            /* Spanish: semicolon key produces 'ñ', AltGr+e produces '€'. */
+            assert(xkb_state_key_get_utf8(st, KEY_SEMICOLON + 8, utf8, sizeof(utf8)) == 2);
+            assert(strcmp(utf8, "\xc3\xb1") == 0);
+            xkb_state_update_key(st, KEY_RIGHTALT + 8, XKB_KEY_DOWN);
+            assert(xkb_state_key_get_utf8(st, KEY_E + 8, utf8, sizeof(utf8)) == 3);
+            assert(strcmp(utf8, "\xe2\x82\xac") == 0);
+            xkb_state_update_key(st, KEY_RIGHTALT + 8, XKB_KEY_UP);
+        } else if (i == 2) {
+            /* Latin American: AltGr+q produces '@'. */
+            xkb_state_update_key(st, KEY_RIGHTALT + 8, XKB_KEY_DOWN);
+            assert(xkb_state_key_get_utf8(st, KEY_Q + 8, utf8, sizeof(utf8)) == 1);
+            assert(strcmp(utf8, "@") == 0);
+            xkb_state_update_key(st, KEY_RIGHTALT + 8, XKB_KEY_UP);
+        }
+
+        xkb_state_unref(st);
+        xkb_keymap_unref(xkm);
+    }
+
+    xkb_context_unref(ctx);
+}
+
+void test_third_party_havoc_client() {
+    assert(access("./build/havoc", X_OK) == 0);
+
+    char tmp_dir[] = "/tmp/winlinux-comp-havoc-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput out;
+    assert(out.init(800, 600, 60, "HAVOC-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-havoc";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(out.output(), cfg, 0, 0, comp::SCALE_150));
+    assert(compositor.step(0) == 0);
+
+    char marker_path[256];
+    snprintf(marker_path, sizeof(marker_path), "%s/ok", tmp_dir);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        setenv("WAYLAND_DISPLAY", "wayland-havoc", 1);
+        setenv("HOME", tmp_dir, 1);
+        char *const argv[] = {const_cast<char *>("./build/havoc"),
+                              const_cast<char *>("/bin/sh"), nullptr};
+        execv("./build/havoc", argv);
+        _exit(127);
+    }
+
+    /* Pump compositor until unmodified havoc maps its xdg_toplevel surface. */
+    for (int i = 0; i < 400 && compositor.mapped_surface_count() == 0; i++) {
+        compositor.step(10);
+    }
+    assert(compositor.mapped_surface_count() == 1);
+    uint32_t sid = compositor.mapped_surface_id_at(0);
+    assert(sid != 0);
+    assert(compositor.surface_has_ssd(sid));
+    assert(compositor.keyboard_focus_surface_id() == sid);
+
+    /* Wait briefly for shell inside havoc PTY and cursor commit to settle. */
+    for (int i = 0; i < 40; i++) {
+        compositor.step(10);
+    }
+    /* Cursor surface commit before wl_pointer.set_cursor must not map or steal focus (BUG-009). */
+    assert(compositor.mapped_surface_count() == 1);
+    assert(compositor.keyboard_focus_surface_id() == sid);
+
+    gfx::Rect geom = compositor.surface_geometry_by_id(sid);
+    assert(geom.w >= 120 && geom.h >= 80);
+
+    /* Confirm havoc rendered non-backdrop terminal pixels inside its physical window bounds. */
+    uint32_t backdrop = gfx::Color::rgb(18, 28, 46).to_argb();
+    int32_t px0 = (geom.x * 150) / 100 + 8;
+    int32_t py0 = (geom.y * 150) / 100 + 8;
+    int32_t px1 = px0 + 120;
+    int32_t py1 = py0 + 80;
+    if (px1 > out.width()) px1 = out.width();
+    if (py1 > out.height()) py1 = out.height();
+    size_t non_backdrop = 0;
+    uint32_t first_col = 0;
+    bool has_two_colors = false;
+    for (int32_t py = py0; py < py1; py++) {
+        for (int32_t px = px0; px < px1; px++) {
+            uint32_t c = pixel_at(out, px, py);
+            if (c != backdrop) {
+                if (non_backdrop == 0) {
+                    first_col = c;
+                } else if (c != first_col) {
+                    has_two_colors = true;
+                }
+                non_backdrop++;
+            }
+        }
+    }
+    assert(non_backdrop > 2000 && has_two_colors);
+
+    /* Type a simple command (`touch <marker>\n`) via evdev keycodes into havoc. */
+    auto tap_key = [&](uint16_t code, bool shift) {
+        struct gfx_input_event e{};
+        e.type = GFX_INPUT_KEY;
+        if (shift) {
+            e.code = KEY_LEFTSHIFT;
+            e.value = 1;
+            compositor.feed_input_event(e);
+        }
+        e.code = code;
+        e.value = 1;
+        compositor.feed_input_event(e);
+        e.value = 0;
+        compositor.feed_input_event(e);
+        if (shift) {
+            e.code = KEY_LEFTSHIFT;
+            e.value = 0;
+            compositor.feed_input_event(e);
+        }
+        compositor.step(5);
+    };
+
+    auto type_ascii = [&](const char *s) {
+        for (const char *p = s; *p != '\0'; p++) {
+            char c = *p;
+            uint16_t code = 0;
+            bool shift = false;
+            if (c >= 'a' && c <= 'z') {
+                static const uint16_t alpha[26] = {
+                    KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
+                    KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
+                    KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
+                };
+                code = alpha[c - 'a'];
+            } else if (c >= 'A' && c <= 'Z') {
+                static const uint16_t alpha[26] = {
+                    KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
+                    KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
+                    KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
+                };
+                code = alpha[c - 'A'];
+                shift = true;
+            } else if (c >= '1' && c <= '9') {
+                code = static_cast<uint16_t>(KEY_1 + (c - '1'));
+            } else if (c == '0') {
+                code = KEY_0;
+            } else if (c == ' ') {
+                code = KEY_SPACE;
+            } else if (c == '/') {
+                code = KEY_SLASH;
+            } else if (c == '-') {
+                code = KEY_MINUS;
+            } else if (c == '.') {
+                code = KEY_DOT;
+            } else if (c == '_') {
+                code = KEY_MINUS;
+                shift = true;
+            } else if (c == '\n') {
+                code = KEY_ENTER;
+            }
+            assert(code != 0);
+            tap_key(code, shift);
+        }
+    };
+
+    char cmd[320];
+    snprintf(cmd, sizeof(cmd), "touch %s\n", marker_path);
+    type_ascii(cmd);
+
+    struct stat sb{};
+    for (int i = 0; i < 300 && stat(marker_path, &sb) != 0; i++) {
+        compositor.step(10);
+    }
+    assert(stat(marker_path, &sb) == 0);
+
+    /* Close havoc via Alt+F4 (xdg_toplevel.close) and verify clean exit. */
+    struct gfx_input_event kalt{};
+    kalt.type = GFX_INPUT_KEY;
+    kalt.code = KEY_LEFTALT;
+    kalt.value = 1;
+    compositor.feed_input_event(kalt);
+    struct gfx_input_event kf4{};
+    kf4.type = GFX_INPUT_KEY;
+    kf4.code = KEY_F4;
+    kf4.value = 1;
+    compositor.feed_input_event(kf4);
+    kf4.value = 0;
+    compositor.feed_input_event(kf4);
+    kalt.value = 0;
+    compositor.feed_input_event(kalt);
+
+    assert(pump_until_exit(compositor, pid) == 0);
+    assert(compositor.mapped_surface_count() == 0);
+
+    unlink(marker_path);
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_region_algebra();
     test_xkb_keymap_generation();
+    test_xkb_keymap_with_libxkbcommon();
     test_output_mode_spec_parser();
     test_hidpi_scale_parser();
     test_popup_geometry_solver();
@@ -4718,6 +4960,7 @@ int main() {
     test_xdg_popups_menus_submenus_tooltips_and_grabs();
     test_client_crash_resilience();
     test_compositor_crash_restart_keeper();
+    test_third_party_havoc_client();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

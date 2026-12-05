@@ -245,6 +245,7 @@ check_command "lsinput" "AT Translated Set 2 keyboard"
 check_command "echo \$XDG_RUNTIME_DIR" "/run/user/0"
 check_command "ls /bin/compositor" "compositor"
 check_command "compositor -h" "Restart after a crash, keeping the Wayland socket open"
+check_command "havoc -v" "havoc 0.7.0-"
 check_command "modprobe 8139too && lsmod" "8139too"
 check_command "modprobe no_such_module_xyz" "modprobe: module 'no_such_module_xyz' not found"
 
