@@ -119,6 +119,9 @@ mkdir -p "$OBJ_DIR/bin" "$STAGE_DIR/usr/lib/pkgconfig" "$STAGE_DIR/usr/include"
 cat > "$OBJ_DIR/bin/zig-cc" <<EOF
 #!/usr/bin/env python3
 import os, sys
+if "-Wl,--version" in sys.argv[1:]:
+    print("LLD 19.1.0 (compatible with GNU linkers)")
+    sys.exit(0)
 args = []
 i = 1
 while i < len(sys.argv):
@@ -134,6 +137,9 @@ EOF
 cat > "$OBJ_DIR/bin/zig-cxx" <<EOF
 #!/usr/bin/env python3
 import os, sys
+if "-Wl,--version" in sys.argv[1:]:
+    print("LLD 19.1.0 (compatible with GNU linkers)")
+    sys.exit(0)
 args = []
 i = 1
 while i < len(sys.argv):
