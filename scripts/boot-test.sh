@@ -243,6 +243,8 @@ check_command "ip addr add 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.9
 check_command "ip addr del 10.0.2.99/24 dev eth0 && ip addr show eth0" "10.0.2.15/24"
 check_command "lsinput" "AT Translated Set 2 keyboard"
 check_command "echo \$XDG_RUNTIME_DIR" "/run/user/0"
+check_command "ls /run | grep compositor || echo no_compositor_in_text_mode" "no_compositor_in_text_mode"
+check_command "echo \"wd:\$WAYLAND_DISPLAY:\"" "wd::"
 check_command "ls /bin/compositor" "compositor"
 check_command "compositor -h" "Restart after a crash, keeping the Wayland socket open"
 check_command "modprobe 8139too && lsmod" "8139too"

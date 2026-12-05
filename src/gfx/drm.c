@@ -1000,6 +1000,44 @@ void drm_restore_crtc(struct drm_device *dev) {
     dev->saved_crtc_valid = 0;
 }
 
+int drm_suspend_crtc(struct drm_device *dev) {
+    if (!dev || dev->fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!dev->saved_crtc_valid || dev->saved_crtc.fb_id == 0) {
+        return 0;
+    }
+    struct drm_mode_crtc restore = dev->saved_crtc;
+    restore.set_connectors_ptr = (uint64_t)(uintptr_t)&dev->connector_id;
+    restore.count_connectors = 1;
+    return drm_ioctl(dev->fd, DRM_IOCTL_MODE_SETCRTC, &restore);
+}
+
+int drm_resume_crtc(struct drm_device *dev, const struct drm_swapchain *sc) {
+    if (!dev || dev->fd < 0 || !sc) {
+        errno = EINVAL;
+        return -1;
+    }
+    return drm_set_crtc(dev, &sc->bufs[sc->front]);
+}
+
+int drm_drop_master(int fd) {
+    if (fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return drm_ioctl(fd, DRM_IOCTL_DROP_MASTER, NULL);
+}
+
+int drm_set_master(int fd) {
+    if (fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return drm_ioctl(fd, DRM_IOCTL_SET_MASTER, NULL);
+}
+
 void drm_close(struct drm_device *dev) {
     if (!dev) {
         return;

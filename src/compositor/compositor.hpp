@@ -6,6 +6,7 @@
 #include "input.h"
 #include "output.hpp"
 #include "region.hpp"
+#include "vt.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -105,6 +106,16 @@ class Compositor {
     uint32_t cursor_output_id() const { return output_id_at_point(ptr_x_, ptr_y_); }
     int32_t pointer_x() const { return ptr_x_; }
     int32_t pointer_y() const { return ptr_y_; }
+
+    /* Attaches Linux VT switching (KD_GRAPHICS/K_OFF/VT_PROCESS) if vt_fd is tty1..tty63. */
+    bool attach_vt(int vt_fd);
+
+    /* Suspends/resumes DRM outputs and evdev input on VT switch (also testable directly). */
+    void suspend_session();
+    void resume_session();
+    bool session_active() const { return session_active_; }
+    bool vt_attached() const { return vt_session_.active(); }
+    int vt_number() const { return vt_session_.vt_number(); }
 
     /* Runs the epoll-backed Wayland event loop until stopped (0% CPU when idle). */
     int run();
@@ -587,6 +598,8 @@ class Compositor {
     static int on_drm_hotplug(int fd, uint32_t mask, void *data);
     static int on_input_readable(int fd, uint32_t mask, void *data);
     static int on_signal(int sig, void *data);
+    static int on_vt_release(int sig, void *data);
+    static int on_vt_acquire(int sig, void *data);
     static int on_timer(void *data);
     static int on_key_repeat_timer(void *data);
 
@@ -784,8 +797,11 @@ class Compositor {
     size_t input_source_count_;
     struct wl_event_source *sigint_source_;
     struct wl_event_source *sigterm_source_;
+    struct wl_event_source *sigusr1_source_;
+    struct wl_event_source *sigusr2_source_;
     struct wl_event_source *timer_source_;
     struct wl_event_source *key_repeat_timer_;
+    VtSession vt_session_;
 
     SurfaceRecord *pointer_focus_;
     SurfaceRecord *keyboard_focus_;
@@ -830,6 +846,8 @@ class Compositor {
 
     bool initialized_;
     bool running_;
+    bool session_active_;
+    bool open_evdev_;
     bool verbose_;
     int exit_rc_;
 

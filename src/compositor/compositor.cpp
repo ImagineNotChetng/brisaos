@@ -397,6 +397,8 @@ Compositor::Compositor()
       input_source_count_(0),
       sigint_source_(nullptr),
       sigterm_source_(nullptr),
+      sigusr1_source_(nullptr),
+      sigusr2_source_(nullptr),
       timer_source_(nullptr),
       key_repeat_timer_(nullptr),
       pointer_focus_(nullptr),
@@ -431,6 +433,8 @@ Compositor::Compositor()
       key_repeat_ticks_(0),
       initialized_(false),
       running_(false),
+      session_active_(true),
+      open_evdev_(false),
       verbose_(false),
       exit_rc_(0),
       active_clients_(0),
@@ -491,6 +495,8 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     signal(SIGPIPE, SIG_IGN);
 
     verbose_ = cfg.verbose;
+    open_evdev_ = cfg.open_evdev;
+    session_active_ = true;
     cursor_mode_ = cfg.cursor_mode;
 
     if (cfg.repeat_rate < 0) {
@@ -817,6 +823,9 @@ gfx::Rect Compositor::output_cursor_local_rect(const OutputSlot *slot) const {
 }
 
 void Compositor::sync_output_cursors(bool sprite_changed) {
+    if (!session_active_) {
+        return;
+    }
     const OutputSlot *owner = output_at_point(ptr_x_, ptr_y_);
     for (size_t i = 0; i < MAX_OUTPUTS; i++) {
         OutputSlot *slot = &outputs_[i];
@@ -1906,6 +1915,8 @@ void Compositor::destroy() {
     running_ = false;
     cancel_key_repeat();
 
+    vt_session_.detach();
+
     clear_input_sources();
     clear_output_fd_sources();
     if (input_hotplug_source_) {
@@ -1919,6 +1930,14 @@ void Compositor::destroy() {
     if (sigterm_source_) {
         wl_event_source_remove(sigterm_source_);
         sigterm_source_ = nullptr;
+    }
+    if (sigusr1_source_) {
+        wl_event_source_remove(sigusr1_source_);
+        sigusr1_source_ = nullptr;
+    }
+    if (sigusr2_source_) {
+        wl_event_source_remove(sigusr2_source_);
+        sigusr2_source_ = nullptr;
     }
     if (timer_source_) {
         wl_event_source_remove(timer_source_);
@@ -1990,6 +2009,8 @@ void Compositor::destroy() {
     }
 
     initialized_ = false;
+    session_active_ = true;
+    open_evdev_ = false;
     ptr_x_ = 0;
     ptr_y_ = 0;
     pointer_enter_serial_ = 0;
@@ -2062,7 +2083,7 @@ void Compositor::finish_output_frame(OutputSlot *slot) {
 }
 
 bool Compositor::render_output(OutputSlot *slot) {
-    if (!initialized_ || !slot || !slot->active || slot->flip_pending) {
+    if (!initialized_ || !session_active_ || !slot || !slot->active || slot->flip_pending) {
         return false;
     }
 
@@ -2257,11 +2278,133 @@ bool Compositor::render_output(OutputSlot *slot) {
 }
 
 void Compositor::render_dirty_outputs() {
+    if (!session_active_) {
+        return;
+    }
     for (size_t i = 0; i < MAX_OUTPUTS; i++) {
         if (outputs_[i].active && outputs_[i].dirty && !outputs_[i].flip_pending) {
             render_output(&outputs_[i]);
         }
     }
+}
+
+bool Compositor::attach_vt(int vt_fd) {
+    if (!initialized_ || !loop_) {
+        return false;
+    }
+    if (!sigusr1_source_) {
+        sigusr1_source_ = wl_event_loop_add_signal(loop_, SIGUSR1, &Compositor::on_vt_release,
+                                                   this);
+    }
+    if (!sigusr2_source_) {
+        sigusr2_source_ = wl_event_loop_add_signal(loop_, SIGUSR2, &Compositor::on_vt_acquire,
+                                                   this);
+    }
+    if (!sigusr1_source_ || !sigusr2_source_) {
+        if (sigusr1_source_) {
+            wl_event_source_remove(sigusr1_source_);
+            sigusr1_source_ = nullptr;
+        }
+        if (sigusr2_source_) {
+            wl_event_source_remove(sigusr2_source_);
+            sigusr2_source_ = nullptr;
+        }
+        return false;
+    }
+
+    bool initially_active = true;
+    if (!vt_session_.attach(vt_fd, &initially_active)) {
+        wl_event_source_remove(sigusr1_source_);
+        sigusr1_source_ = nullptr;
+        wl_event_source_remove(sigusr2_source_);
+        sigusr2_source_ = nullptr;
+        return false;
+    }
+    if (!initially_active) {
+        suspend_session();
+    }
+    return true;
+}
+
+void Compositor::suspend_session() {
+    if (!initialized_ || !session_active_) {
+        return;
+    }
+    session_active_ = false;
+    cancel_key_repeat();
+    cancel_window_grab();
+    dismiss_all_grabbed_popups();
+
+    /* Clear held keys/modifiers so VT-switch chord keys never stick upon return. */
+    pressed_button_count_ = 0;
+    pressed_key_count_ = 0;
+    mod_lshift_ = false;
+    mod_rshift_ = false;
+    mod_lctrl_ = false;
+    mod_rctrl_ = false;
+    mod_lalt_ = false;
+    mod_ralt_ = false;
+    mod_lsuper_ = false;
+    mod_rsuper_ = false;
+    mods_depressed_ = 0;
+    set_pointer_focus(nullptr, 0, 0);
+    set_keyboard_focus(nullptr);
+
+    clear_input_sources();
+    if (input_hotplug_source_) {
+        wl_event_source_remove(input_hotplug_source_);
+        input_hotplug_source_ = nullptr;
+    }
+    if (open_evdev_ && input_initialized_) {
+        gfx_input_close(&input_);
+    }
+
+    clear_output_fd_sources();
+
+    /* Suspend secondary outputs before primary so CRTC restore runs before DROP_MASTER. */
+    for (size_t i = MAX_OUTPUTS; i > 0; i--) {
+        OutputSlot *slot = &outputs_[i - 1];
+        if (!slot->active) {
+            continue;
+        }
+        slot->out_cursor.set_visible(false);
+        slot->flip_pending = false;
+        slot->backend.suspend();
+    }
+}
+
+void Compositor::resume_session() {
+    if (!initialized_ || session_active_) {
+        return;
+    }
+
+    /* Resume primary output first so SET_MASTER runs before secondary CRTC restores. */
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        OutputSlot *slot = &outputs_[i];
+        if (!slot->active) {
+            continue;
+        }
+        slot->backend.resume();
+        slot->flip_pending = false;
+    }
+
+    sync_output_fd_sources();
+
+    if (open_evdev_ && input_initialized_) {
+        gfx_input_reopen(&input_);
+        if (input_.hotplug_fd >= 0) {
+            input_hotplug_source_ = wl_event_loop_add_fd(loop_, input_.hotplug_fd,
+                                                         WL_EVENT_READABLE,
+                                                         &Compositor::on_input_readable, this);
+        }
+        sync_input_sources();
+    }
+
+    session_active_ = true;
+    sync_output_cursors(true);
+    damage_all();
+    set_keyboard_focus(topmost_mapped_surface());
+    update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
 }
 
 int Compositor::step(int timeout_ms) {
@@ -2304,6 +2447,9 @@ void Compositor::stop() {
 }
 
 void Compositor::feed_input_event(const struct gfx_input_event &ev) {
+    if (!session_active_) {
+        return;
+    }
     uint32_t time_ms = ev.time_us != 0 ? static_cast<uint32_t>(ev.time_us / 1000ull)
                                        : monotonic_ms();
 
@@ -2447,6 +2593,13 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
             (eff_mods & (GFX_MOD_CTRL | GFX_MOD_ALT)) == (GFX_MOD_CTRL | GFX_MOD_ALT)) {
             stop();
             break;
+        }
+        if (ev.value == 1) {
+            int target_vt = vt_target_for_shortcut(ev.code, eff_mods);
+            if (target_vt > 0 && vt_session_.active()) {
+                vt_session_.switch_to(target_vt);
+                break;
+            }
         }
         if (ev.value == 1 && handle_popup_key_press(ev.code)) {
             break;
@@ -2670,6 +2823,22 @@ int Compositor::on_signal(int sig, void *data) {
     (void)sig;
     auto *self = static_cast<Compositor *>(data);
     self->stop();
+    return 0;
+}
+
+int Compositor::on_vt_release(int sig, void *data) {
+    (void)sig;
+    auto *self = static_cast<Compositor *>(data);
+    self->suspend_session();
+    self->vt_session_.ack_release();
+    return 0;
+}
+
+int Compositor::on_vt_acquire(int sig, void *data) {
+    (void)sig;
+    auto *self = static_cast<Compositor *>(data);
+    self->vt_session_.ack_acquire();
+    self->resume_session();
     return 0;
 }
 

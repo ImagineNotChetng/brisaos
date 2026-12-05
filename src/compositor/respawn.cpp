@@ -1,6 +1,7 @@
 #include "respawn.hpp"
 
 #include "compositor.hpp"
+#include "vt.hpp"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -166,6 +167,8 @@ int run_respawning(const char *socket_name, InstanceMain instance, void *arg) {
             rc = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
             break;
         }
+        /* Restore VT text/keyboard mode if the crashed child left tty1 in KD_GRAPHICS/K_OFF. */
+        vt_restore_terminal(STDIN_FILENO);
 
         if (monotonic_ms() - started >= RESPAWN_STABLE_UPTIME_MS) {
             quick_crashes = 0;

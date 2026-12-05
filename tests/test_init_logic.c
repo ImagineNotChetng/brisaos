@@ -84,8 +84,34 @@ static void test_parse_valid_and_defaults(void) {
     assert(service_parse_file(path, &def) == 0);
     assert(strcmp(def.name, "custom_beta") == 0);
     assert(def.restart == RESTART_ALWAYS);
+    assert(def.condition == COND_ALWAYS);
     assert(def.tty[0] == '\0');
     assert(def.after_count == 0);
+
+    /* Explicit condition=graphics and condition=text */
+    write_unit(tmpdir, "gfx.conf",
+               "exec=/bin/compositor -R\n"
+               "tty=/dev/tty1\n"
+               "condition=graphics\n");
+    snprintf(path, sizeof(path), "%s/gfx.conf", tmpdir);
+    assert(service_parse_file(path, &def) == 0);
+    assert(def.condition == COND_GRAPHICS);
+    unlink(path);
+
+    write_unit(tmpdir, "txt.conf",
+               "exec=/bin/sh\n"
+               "tty=/dev/tty1\n"
+               "condition=text\n");
+    snprintf(path, sizeof(path), "%s/txt.conf", tmpdir);
+    assert(service_parse_file(path, &def) == 0);
+    assert(def.condition == COND_TEXT);
+    unlink(path);
+
+    write_unit(tmpdir, "any.conf", "exec=/bin/sh\ncondition=always\n");
+    snprintf(path, sizeof(path), "%s/any.conf", tmpdir);
+    assert(service_parse_file(path, &def) == 0);
+    assert(def.condition == COND_ALWAYS);
+    unlink(path);
 
     snprintf(path, sizeof(path), "%s/alpha.conf", tmpdir);
     unlink(path);
@@ -114,6 +140,12 @@ static void test_parse_invalid_cases(void) {
     /* Invalid restart policy */
     write_unit(tmpdir, "badrestart.conf", "exec=/bin/sh\nrestart=sometimes\n");
     snprintf(path, sizeof(path), "%s/badrestart.conf", tmpdir);
+    assert(service_parse_file(path, &def) == -1);
+    unlink(path);
+
+    /* Invalid condition value */
+    write_unit(tmpdir, "badcond.conf", "exec=/bin/sh\ncondition=maybe\n");
+    snprintf(path, sizeof(path), "%s/badcond.conf", tmpdir);
     assert(service_parse_file(path, &def) == -1);
     unlink(path);
 
@@ -205,6 +237,16 @@ static void test_dependencies_and_cycles(void) {
     snprintf(list[0].def.after[0], SVC_NAME_MAX, "web");
     list[0].def.after_count = 1;
     assert(service_has_cycle(list, 3) == 1);
+}
+
+static void test_service_conditions(void) {
+    assert(service_condition_matches(COND_ALWAYS, 0) == 1);
+    assert(service_condition_matches(COND_ALWAYS, 1) == 1);
+    assert(service_condition_matches(COND_GRAPHICS, 0) == 0);
+    assert(service_condition_matches(COND_GRAPHICS, 1) == 1);
+    assert(service_condition_matches(COND_TEXT, 0) == 1);
+    assert(service_condition_matches(COND_TEXT, 1) == 0);
+    assert(service_condition_matches((enum service_condition)99, 1) == 0);
 }
 
 static void test_restart_policy_and_backoff(void) {
@@ -485,6 +527,7 @@ int main(void) {
     RUN_TEST(test_load_dir_sorting_and_filtering);
     RUN_TEST(test_split_args);
     RUN_TEST(test_dependencies_and_cycles);
+    RUN_TEST(test_service_conditions);
     RUN_TEST(test_restart_policy_and_backoff);
     RUN_TEST(test_cmdline_and_ext4_super);
     RUN_TEST(test_cmdline_flag_and_fsck_status);

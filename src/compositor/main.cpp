@@ -102,14 +102,16 @@ int run_instance(int listen_fd, void *arg) {
         }
     }
 
+    compositor.attach_vt(STDIN_FILENO);
+
     comp::OutputInfo info = drm_mgr.output(0).info();
     comp::OutputLayoutInfo lay0 = compositor.output_layout(0);
     uint32_t pct0 = (lay0.scale_120 * 100u + 60u) / 120u;
     printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u scale=%u%% output=%s "
-           "outputs=%zu cursor=%s devs=%zu)\n",
+           "outputs=%zu cursor=%s devs=%zu vt=%d)\n",
            compositor.socket_name(), static_cast<int>(getpid()), compositor.runtime_dir(),
            info.width, info.height, info.refresh_hz, pct0, info.name, compositor.output_count(),
-           info.hw_cursor ? "hw" : "sw", compositor.input_device_count());
+           info.hw_cursor ? "hw" : "sw", compositor.input_device_count(), compositor.vt_number());
     for (size_t i = 0; i < compositor.output_count(); i++) {
         comp::OutputLayoutInfo lay = compositor.output_layout(i);
         uint32_t pct = (lay.scale_120 * 100u + 60u) / 120u;

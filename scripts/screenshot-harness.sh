@@ -54,11 +54,12 @@ ss_vm_start() {
         accel_args=(-enable-kvm)
     fi
 
+    local kernel_append="${SS_KERNEL_APPEND:-console=ttyS0 nogfx}"
     coproc SS_QEMU {
         exec qemu-system-x86_64 "${accel_args[@]}" -m 512M \
             -kernel "$SS_BUILD_DIR/bzImage" -initrd "$SS_BUILD_DIR/initramfs.cpio.gz" \
             -display none -vga virtio -serial mon:stdio \
-            -append "console=ttyS0" "$@" 2>&1
+            -append "$kernel_append" "$@" 2>&1
     }
     SS_VM_PID=$SS_QEMU_PID
     exec {SS_QOUT}<&"${SS_QEMU[0]}" {SS_QIN}>&"${SS_QEMU[1]}"

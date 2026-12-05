@@ -51,7 +51,7 @@ start_vm() {
             -initrd "$BUILD_DIR/initramfs.cpio.gz" \
             -drive "file=$DISK_COPY,format=raw,if=virtio" \
             "${EXTRA_ARGS[@]}" \
-            -nographic \
+            -nographic -vga none \
             -append "console=ttyS0 root=LABEL=winlinux-root rw" 2>&1
     }
     VM_PID=$QEMU_PID

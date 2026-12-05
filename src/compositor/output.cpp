@@ -351,6 +351,8 @@ HeadlessOutput::HeadlessOutput()
       last_blitted_pixels_(0),
       last_damage_area_(0),
       last_damage_count_(0),
+      suspend_count_(0),
+      resume_count_(0),
       in_frame_(false) {
     memset(name_, 0, sizeof(name_));
 }
@@ -384,6 +386,8 @@ bool HeadlessOutput::init(int32_t width, int32_t height, uint32_t refresh_hz, co
     last_blitted_pixels_ = 0;
     last_damage_area_ = 0;
     last_damage_count_ = 0;
+    suspend_count_ = 0;
+    resume_count_ = 0;
     in_frame_ = false;
     snprintf(name_, sizeof(name_), "%s", (name && name[0]) ? name : "HEADLESS-1");
     return true;
@@ -610,6 +614,18 @@ void HeadlessOutput::s_detach_cursor(void *ctx, gfx::Cursor *cursor) {
     }
 }
 
+void HeadlessOutput::s_suspend(void *ctx) {
+    auto *self = static_cast<HeadlessOutput *>(ctx);
+    self->in_frame_ = false;
+    self->suspend_count_++;
+}
+
+bool HeadlessOutput::s_resume(void *ctx) {
+    auto *self = static_cast<HeadlessOutput *>(ctx);
+    self->resume_count_++;
+    return true;
+}
+
 Output HeadlessOutput::output() {
     static const OutputBackend ops = {
         &HeadlessOutput::s_begin_frame,
@@ -628,6 +644,8 @@ Output HeadlessOutput::output() {
         &HeadlessOutput::s_info,
         &HeadlessOutput::s_attach_cursor,
         &HeadlessOutput::s_detach_cursor,
+        &HeadlessOutput::s_suspend,
+        &HeadlessOutput::s_resume,
     };
     return Output(&ops, this);
 }

@@ -4699,6 +4699,109 @@ void test_compositor_crash_restart_keeper() {
     rmdir(tmp_dir);
 }
 
+void test_vt_shortcuts_and_session_suspend_resume() {
+    /* Verify Ctrl+Alt+F1..F6 map to VT 1..6 and never hijack Alt+F4 or plain function keys. */
+    uint32_t ctrl_alt = GFX_MOD_CTRL | GFX_MOD_ALT;
+    assert(comp::vt_target_for_shortcut(KEY_F1, ctrl_alt) == 1);
+    assert(comp::vt_target_for_shortcut(KEY_F2, ctrl_alt) == 2);
+    assert(comp::vt_target_for_shortcut(KEY_F3, ctrl_alt) == 3);
+    assert(comp::vt_target_for_shortcut(KEY_F6, ctrl_alt) == 6);
+    assert(comp::vt_target_for_shortcut(KEY_F4, GFX_MOD_ALT) == 0);
+    assert(comp::vt_target_for_shortcut(KEY_F2, GFX_MOD_CTRL) == 0);
+    assert(comp::vt_target_for_shortcut(KEY_F2, ctrl_alt | GFX_MOD_SHIFT) == 0);
+    assert(comp::vt_target_for_shortcut(KEY_F12, ctrl_alt) == 0);
+    assert(comp::vt_target_for_shortcut(KEY_BACKSPACE, ctrl_alt) == 0);
+
+    char tmp_dir[] = "/tmp/winlinux-comp-vt-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput out1;
+    comp::HeadlessOutput out2;
+    assert(out1.init(320, 240, 60, "VT-1"));
+    assert(out2.init(320, 240, 60, "VT-2"));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-vt";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(out1.output(), cfg, 0, 0));
+    assert(compositor.add_output(out2.output(), 320, 0) != 0);
+    assert(!compositor.attach_vt(-1));
+    assert(!compositor.vt_attached());
+    assert(compositor.session_active());
+    assert(compositor.step(0) == 0);
+
+    /* Connect a client and map its surface before suspending the session (VT switch to tty2). */
+    int c_ctl = -1;
+    int c_ack = -1;
+    pid_t c_pid = spawn_crash_client("wayland-vt", 'S', &c_ctl, &c_ack);
+    assert(pump_until_token(compositor, c_ack) == '1');
+    assert(compositor.step(0) == 0);
+    uint32_t sid = compositor.mapped_surface_id_at(0);
+    assert(sid != 0 && compositor.keyboard_focus_surface_id() == sid);
+
+    /* Press Ctrl+Alt right before suspend to verify modifiers do not stick across VT switches. */
+    struct gfx_input_event kctrl{};
+    kctrl.type = GFX_INPUT_KEY;
+    kctrl.code = KEY_LEFTCTRL;
+    kctrl.value = 1;
+    compositor.feed_input_event(kctrl);
+    struct gfx_input_event kalt{};
+    kalt.type = GFX_INPUT_KEY;
+    kalt.code = KEY_LEFTALT;
+    kalt.value = 1;
+    compositor.feed_input_event(kalt);
+
+    uint64_t flips_before = out1.flip_count();
+    int32_t ptr_x_before = compositor.pointer_x();
+    compositor.suspend_session();
+    assert(!compositor.session_active());
+    assert(out1.suspend_count() == 1 && out2.suspend_count() == 1);
+    assert(compositor.keyboard_focus_surface_id() == 0);
+    assert(compositor.pointer_focus_surface_id() == 0);
+
+    /* Input and rendering are paused while suspended (other VT owns display and keyboard). */
+    struct gfx_input_event rel{};
+    rel.type = GFX_INPUT_POINTER_MOTION;
+    rel.dx = 40;
+    rel.dy = 25;
+    compositor.feed_input_event(rel);
+    assert(compositor.pointer_x() == ptr_x_before);
+    assert(compositor.step(0) == 0);
+    assert(out1.flip_count() == flips_before);
+
+    /* Returning to tty1 resumes both outputs, restores focus, and repaints the client surface. */
+    compositor.resume_session();
+    assert(compositor.session_active());
+    assert(out1.resume_count() == 1 && out2.resume_count() == 1);
+    assert(compositor.keyboard_focus_surface_id() == sid);
+    assert(compositor.step(0) == 0);
+    assert(out1.flip_count() > flips_before);
+
+    /* Pointer motion works again, and Backspace does not stop compositor (Ctrl+Alt were cleared). */
+    compositor.feed_input_event(rel);
+    assert(compositor.pointer_x() == ptr_x_before + 40);
+    struct gfx_input_event kbs{};
+    kbs.type = GFX_INPUT_KEY;
+    kbs.code = KEY_BACKSPACE;
+    kbs.value = 1;
+    compositor.feed_input_event(kbs);
+    assert(compositor.running());
+
+    /* Client survived the VT switch intact and disconnects cleanly on request. */
+    assert(send_token(c_ctl, 'Q'));
+    assert(pump_until_exit(compositor, c_pid) == 0);
+    close(c_ctl);
+    close(c_ack);
+
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -4718,6 +4821,7 @@ int main() {
     test_xdg_popups_menus_submenus_tooltips_and_grabs();
     test_client_crash_resilience();
     test_compositor_crash_restart_keeper();
+    test_vt_shortcuts_and_session_suspend_resume();
     test_custom_socket_name();
     printf("[OK] all compositor unit tests passed\n");
     return 0;

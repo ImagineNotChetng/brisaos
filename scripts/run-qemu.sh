@@ -17,7 +17,7 @@ case "$MODE" in
         CONSOLE="console=tty0"
         ;;
     serial)
-        DISPLAY_ARGS=(-nographic)
+        DISPLAY_ARGS=(-nographic -vga none)
         CONSOLE="console=ttyS0"
         ;;
     disk)
@@ -26,7 +26,7 @@ case "$MODE" in
         CONSOLE="console=tty0 root=LABEL=winlinux-root rw"
         ;;
     disk-serial)
-        DISPLAY_ARGS=(-nographic)
+        DISPLAY_ARGS=(-nographic -vga none)
         DISK_ARGS=(-drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio")
         CONSOLE="console=ttyS0 root=LABEL=winlinux-root rw"
         ;;

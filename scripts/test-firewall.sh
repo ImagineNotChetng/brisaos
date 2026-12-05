@@ -28,7 +28,7 @@ coproc QEMU {
         -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
         -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${FWD_PORT}-:18080" \
         -device virtio-net-pci,netdev=net0 \
-        -nographic -append "console=ttyS0" 2>&1
+        -nographic -vga none -append "console=ttyS0" 2>&1
 }
 VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"

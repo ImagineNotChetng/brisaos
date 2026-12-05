@@ -29,7 +29,7 @@ for run in $(seq "$RUNS"); do
     coproc QEMU {
         exec qemu-system-x86_64 "${ACCEL_ARGS[@]}" -m 512M \
             -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
-            -nographic -append "console=ttyS0" 2>&1
+            -nographic -vga none -append "console=ttyS0" 2>&1
     }
     pid=$QEMU_PID
     exec {qout}<&"${QEMU[0]}"
