@@ -1,6 +1,6 @@
 # 0016: Mesa GPU build, dynamic linking, and CI testing
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Roadmap task:** 8.14 (follow-up to [ADR 0012](0012-gpu-acceleration.md))
 

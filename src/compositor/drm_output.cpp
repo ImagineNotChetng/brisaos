@@ -564,6 +564,8 @@ Output DrmOutput::output() {
         &DrmOutput::s_detach_cursor,
         &DrmOutput::s_suspend,
         &DrmOutput::s_resume,
+        nullptr,
+        nullptr,
     };
     return Output(&ops, this);
 }

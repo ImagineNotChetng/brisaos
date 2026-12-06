@@ -344,6 +344,8 @@ class Compositor {
         struct wl_list pending_frame_callbacks;
 
         SurfaceTexture texture;
+        struct wl_resource *held_dmabuf_buffer;
+        struct wl_listener held_dmabuf_destroy;
         gfx::CursorSprite *cursor_sprite;
         int32_t buf_width;
         int32_t buf_height;
@@ -482,6 +484,20 @@ class Compositor {
         Region region;
     };
 
+    struct DmabufBuffer {
+        Compositor *comp;
+        DmabufParams params;
+        bool valid;
+    };
+
+    struct DmabufParamsRecord {
+        Compositor *comp;
+        struct wl_resource *resource;
+        DmabufParams params;
+        uint32_t plane_mask;
+        bool used;
+    };
+
     OutputSlot *first_active_output();
     const OutputSlot *first_active_output() const;
     OutputSlot *find_output_by_id(uint32_t id);
@@ -591,6 +607,7 @@ class Compositor {
     void place_surface_default(SurfaceRecord *surf);
     bool client_has_xdg_surface(struct wl_client *client) const;
     void detach_pending_buffer(SurfaceRecord *surf);
+    void release_held_dmabuf_buffer(SurfaceRecord *surf, bool send_release);
     void unmap_surface(SurfaceRecord *surf);
     bool import_surface_buffer(SurfaceRecord *surf, struct wl_resource *buf_res, int32_t dx,
                                int32_t dy, bool opaque_changed);
@@ -607,6 +624,7 @@ class Compositor {
     static void on_client_created(struct wl_listener *listener, void *data);
     static void on_client_destroyed(struct wl_listener *listener, void *data);
     static void on_pending_buffer_destroy(struct wl_listener *listener, void *data);
+    static void on_held_dmabuf_destroy(struct wl_listener *listener, void *data);
 
     static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id);
@@ -620,6 +638,29 @@ class Compositor {
     static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_fractional_scale_manager(struct wl_client *client, void *data,
                                               uint32_t version, uint32_t id);
+    static void bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version,
+                                  uint32_t id);
+    static void dmabuf_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void dmabuf_create_params(struct wl_client *client, struct wl_resource *resource,
+                                     uint32_t params_id);
+    static void dmabuf_params_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void dmabuf_params_add(struct wl_client *client, struct wl_resource *resource,
+                                  int32_t fd, uint32_t plane_idx, uint32_t offset, uint32_t stride,
+                                  uint32_t modifier_hi, uint32_t modifier_lo);
+    static void dmabuf_params_create(struct wl_client *client, struct wl_resource *resource,
+                                     int32_t width, int32_t height, uint32_t format,
+                                     uint32_t flags);
+    static void dmabuf_params_create_immed(struct wl_client *client, struct wl_resource *resource,
+                                           uint32_t buffer_id, int32_t width, int32_t height,
+                                           uint32_t format, uint32_t flags);
+    static void on_dmabuf_params_destroy(struct wl_resource *resource);
+    static void dmabuf_buffer_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void on_dmabuf_buffer_destroy(struct wl_resource *resource);
+    static const void *dmabuf_buffer_impl();
+    static bool finish_dmabuf_create(Compositor *comp, struct wl_client *client,
+                                     struct wl_resource *params_res, DmabufParamsRecord *rec,
+                                     uint32_t buffer_id, int32_t width, int32_t height,
+                                     uint32_t format, uint32_t flags, bool immed);
     static void on_resource_node_destroy(struct wl_resource *resource);
     static void on_output_resource_destroy(struct wl_resource *resource);
     static void on_xdg_output_destroy(struct wl_resource *resource);
@@ -781,6 +822,7 @@ class Compositor {
     struct wl_global *xdg_output_manager_global_;
     struct wl_global *viewporter_global_;
     struct wl_global *fractional_scale_manager_global_;
+    struct wl_global *dmabuf_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
     struct wl_list seat_resources_;

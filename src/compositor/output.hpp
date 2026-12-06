@@ -17,7 +17,20 @@ enum class BufferFormat : uint8_t {
     Xrgb8888 = 1, /* Opaque XRGB8888 (WL_SHM_FORMAT_XRGB8888; X byte ignored) */
 };
 
-/* Opaque backend-owned handle for an imported client buffer (SoftTexture or future GL texture). */
+/* Parameters for importing a client dma-buf into a GPU texture (zwp_linux_dmabuf_v1). */
+struct DmabufParams {
+    int32_t width;
+    int32_t height;
+    uint32_t format;   /* DRM_FORMAT_* fourcc */
+    uint64_t modifier; /* DRM_FORMAT_MOD_* */
+    uint32_t flags;
+    int plane_count;
+    int fds[4];
+    uint32_t offsets[4];
+    uint32_t strides[4];
+};
+
+/* Opaque backend-owned handle for an imported client buffer (SoftTexture or GPU GL texture). */
 using SurfaceTexture = void *;
 
 struct OutputInfo {
@@ -28,6 +41,7 @@ struct OutputInfo {
     uint32_t mm_height;
     uint64_t flip_count;
     bool hw_cursor;
+    bool gpu;
     char name[32];
 };
 
@@ -59,6 +73,11 @@ struct OutputBackend {
     void (*detach_cursor)(void *ctx, gfx::Cursor *cursor);
     void (*suspend)(void *ctx);
     bool (*resume)(void *ctx);
+    /* Optional GPU-only dma-buf texture import (NULL on software backends). */
+    SurfaceTexture (*import_dmabuf)(void *ctx, SurfaceTexture existing, const DmabufParams &params,
+                                    BufferFormat *out_format);
+    /* Optional query whether driver/surface buffer age requires a full-frame repaint. */
+    bool (*needs_full_repaint)(void *ctx);
 };
 
 class Output {
@@ -175,6 +194,20 @@ class Output {
             return true;
         }
         return ops_->resume(ctx_);
+    }
+
+    bool supports_dmabuf() const { return valid() && ops_->import_dmabuf != nullptr; }
+
+    SurfaceTexture import_dmabuf(SurfaceTexture existing, const DmabufParams &params,
+                                 BufferFormat *out_format) {
+        if (!valid() || !ops_->import_dmabuf) {
+            return nullptr;
+        }
+        return ops_->import_dmabuf(ctx_, existing, params, out_format);
+    }
+
+    bool needs_full_repaint() const {
+        return valid() && ops_->needs_full_repaint && ops_->needs_full_repaint(ctx_);
     }
 
   private:

@@ -646,6 +646,8 @@ Output HeadlessOutput::output() {
         &HeadlessOutput::s_detach_cursor,
         &HeadlessOutput::s_suspend,
         &HeadlessOutput::s_resume,
+        nullptr,
+        nullptr,
     };
     return Output(&ops, this);
 }

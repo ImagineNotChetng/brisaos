@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fractional-scale-v1-server-protocol.h>
 #include <limits.h>
+#include <linux-dmabuf-v1-server-protocol.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -306,6 +307,10 @@ const struct wl_touch_interface *get_touch_impl() {
     return &impl;
 }
 
+constexpr uint32_t DMABUF_FOURCC_ARGB8888 = 0x34325241u; /* 'AR24' */
+constexpr uint32_t DMABUF_FOURCC_XRGB8888 = 0x34325258u; /* 'XR24' */
+constexpr uint64_t DMABUF_MOD_INVALID = 0x00ffffffffffffffULL;
+
 bool mkdir_if_missing(const char *path, mode_t mode) {
     if (mkdir(path, mode) == 0) {
         return true;
@@ -390,6 +395,7 @@ Compositor::Compositor()
       xdg_output_manager_global_(nullptr),
       viewporter_global_(nullptr),
       fractional_scale_manager_global_(nullptr),
+      dmabuf_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
       hotplug_source_count_(0),
@@ -565,6 +571,15 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
+    }
+    if (output.supports_dmabuf()) {
+        dmabuf_global_ = wl_global_create(display_, &zwp_linux_dmabuf_v1_interface, 3, this,
+                                          &Compositor::bind_linux_dmabuf);
+        if (!dmabuf_global_) {
+            printf("[ERR] compositor: failed to register zwp_linux_dmabuf_v1 global\n");
+            destroy();
+            return false;
+        }
     }
 
     if (cfg.use_listen_fd) {
@@ -1961,6 +1976,10 @@ void Compositor::destroy() {
         }
         wl_display_destroy_clients(display_);
         destroy_xdg_globals();
+        if (dmabuf_global_) {
+            wl_global_destroy(dmabuf_global_);
+            dmabuf_global_ = nullptr;
+        }
         for (size_t i = 0; i < MAX_OUTPUTS; i++) {
             if (outputs_[i].global) {
                 wl_global_destroy(outputs_[i].global);
@@ -2108,18 +2127,19 @@ bool Compositor::render_output(OutputSlot *slot) {
     Region scene_damage = slot->pending_damage;
     scene_damage.intersect_rect(phys_full);
 
+    /* Begin frame before querying EGL_BUFFER_AGE_EXT so the output's EGLSurface is current. */
+    if (!slot->backend.begin_frame()) {
+        return false;
+    }
+
     /* Double-buffered swapchain (buffer age = 2): back buffer needs prev_damage U scene_damage. */
     Region repaint;
-    if (slot->full_repaint_remaining > 0) {
+    if (slot->full_repaint_remaining > 0 || slot->backend.needs_full_repaint()) {
         repaint.add(phys_full);
     } else {
         repaint = scene_damage;
         repaint.union_with(slot->prev_damage);
         repaint.intersect_rect(phys_full);
-    }
-
-    if (!slot->backend.begin_frame()) {
-        return false;
     }
 
     uint64_t backdrop_px = 0;
@@ -2936,6 +2956,19 @@ void Compositor::detach_pending_buffer(SurfaceRecord *surf) {
     }
 }
 
+void Compositor::release_held_dmabuf_buffer(SurfaceRecord *surf, bool send_release) {
+    if (!surf || !surf->held_dmabuf_buffer) {
+        return;
+    }
+    struct wl_resource *buf = surf->held_dmabuf_buffer;
+    wl_list_remove(&surf->held_dmabuf_destroy.link);
+    wl_list_init(&surf->held_dmabuf_destroy.link);
+    surf->held_dmabuf_buffer = nullptr;
+    if (send_release) {
+        wl_buffer_send_release(buf);
+    }
+}
+
 bool Compositor::client_has_xdg_surface(struct wl_client *client) const {
     const SurfaceRecord *s = nullptr;
     wl_list_for_each(s, &surfaces_, link) {
@@ -2976,6 +3009,7 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         }
         surf->texture = nullptr;
     }
+    release_held_dmabuf_buffer(surf, true);
     if (surf->cursor_sprite) {
         free(surf->cursor_sprite);
         surf->cursor_sprite = nullptr;
@@ -3031,10 +3065,94 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     struct wl_client *client = wl_resource_get_client(surf->resource);
     struct wl_shm_buffer *shm = wl_shm_buffer_get(buf_res);
     if (!shm) {
-        /* Future 8.14: import linux-dmabuf-v1 buffers via backend import_dmabuf() here. */
-        wl_client_post_implementation_error(client, "unsupported wl_buffer type");
-        return false;
+        if (!wl_resource_instance_of(buf_res, &wl_buffer_interface, dmabuf_buffer_impl())) {
+            wl_client_post_implementation_error(client, "unsupported wl_buffer type");
+            return false;
+        }
+        auto *dbuf = static_cast<DmabufBuffer *>(wl_resource_get_user_data(buf_res));
+        if (!dbuf || !dbuf->valid) {
+            wl_client_post_implementation_error(client, "invalid dmabuf wl_buffer");
+            return false;
+        }
+        OutputSlot *tex_out = first_active_output();
+        if (!tex_out || !tex_out->backend.supports_dmabuf()) {
+            wl_client_post_implementation_error(client, "dmabuf not supported on current backend");
+            return false;
+        }
+        bool was_mapped = surf->mapped;
+        int32_t old_w = surf->width;
+        int32_t old_h = surf->height;
+        gfx::Rect old_src_rect = surf->src_rect;
+        gfx::Rect old_rect = window_frame_rect(surf);
+        int32_t w = dbuf->params.width;
+        int32_t h = dbuf->params.height;
+        if (!apply_surface_geometry(surf, w, h)) {
+            return false;
+        }
+        BufferFormat fmt = BufferFormat::Argb8888;
+        SurfaceTexture new_tex = tex_out->backend.import_dmabuf(surf->texture, dbuf->params, &fmt);
+        if (!new_tex) {
+            wl_client_post_no_memory(client);
+            return false;
+        }
+        release_held_dmabuf_buffer(surf, surf->held_dmabuf_buffer != buf_res);
+        if (buf_res != surf->held_dmabuf_buffer) {
+            surf->held_dmabuf_buffer = buf_res;
+            surf->held_dmabuf_destroy.notify = &Compositor::on_held_dmabuf_destroy;
+            wl_resource_add_destroy_listener(buf_res, &surf->held_dmabuf_destroy);
+        }
+        surf->texture = new_tex;
+        surf->format = fmt;
+        bool is_popup = is_popup_surface(surf);
+        if (is_popup) {
+            sync_popup_global_position(surf);
+        } else if (!surf->placed) {
+            place_surface_default(surf);
+        }
+        if (!is_popup) {
+            surf->x += dx;
+            surf->y += dy;
+        }
+        if (!surf->mapped) {
+            surf->mapped = true;
+            mapped_surfaces_++;
+        }
+        committed_buffers_++;
+        on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+        if (is_popup && !was_mapped) {
+            raise_surface(surf);
+        }
+        update_surface_outputs(surf);
+        gfx::Rect new_rect = window_frame_rect(surf);
+        bool src_changed = (old_src_rect.x != surf->src_rect.x || old_src_rect.y != surf->src_rect.y ||
+                            old_src_rect.w != surf->src_rect.w || old_src_rect.h != surf->src_rect.h);
+        if (was_mapped && (old_rect.x != new_rect.x || old_rect.y != new_rect.y ||
+                           old_rect.w != new_rect.w || old_rect.h != new_rect.h || src_changed)) {
+            add_damage_rect(old_rect);
+        }
+        add_damage_rect(new_rect);
+        if (!was_mapped && is_surface_visible(surf)) {
+            if (!is_popup) {
+                set_keyboard_focus(surf);
+            } else if (surf->xdg_surface && surf->xdg_surface->popup &&
+                       surf->xdg_surface->popup->grabbed &&
+                       surf->xdg_surface->popup == topmost_grabbed_popup()) {
+                set_keyboard_focus(surf);
+            }
+        }
+        if (pressed_button_count_ == 0) {
+            update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
+        }
+        if (verbose_) {
+            printf("[COMP] dmabuf commit %dx%d fmt=%s pos=%d,%d mapped=%zu\n", w, h,
+                   fmt == BufferFormat::Argb8888 ? "argb8888" : "xrgb8888", surf->x, surf->y,
+                   mapped_surfaces_);
+            fflush(stdout);
+        }
+        return true;
     }
+
+    release_held_dmabuf_buffer(surf, true);
 
     int32_t w = wl_shm_buffer_get_width(shm);
     int32_t h = wl_shm_buffer_get_height(shm);
@@ -3285,6 +3403,14 @@ void Compositor::on_pending_buffer_destroy(struct wl_listener *listener, void *d
     wl_list_remove(&surf->pending_buffer_destroy.link);
     wl_list_init(&surf->pending_buffer_destroy.link);
     surf->pending_buffer = nullptr;
+}
+
+void Compositor::on_held_dmabuf_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    SurfaceRecord *surf = wl_container_of(listener, surf, held_dmabuf_destroy);
+    wl_list_remove(&surf->held_dmabuf_destroy.link);
+    wl_list_init(&surf->held_dmabuf_destroy.link);
+    surf->held_dmabuf_buffer = nullptr;
 }
 
 void Compositor::on_frame_callback_destroy(struct wl_resource *resource) {
@@ -3822,6 +3948,7 @@ void Compositor::on_surface_resource_destroy(struct wl_resource *resource) {
     }
     if (surf->comp) {
         surf->comp->detach_pending_buffer(surf);
+        surf->comp->release_held_dmabuf_buffer(surf, false);
         surf->comp->unmap_surface(surf);
         surf->comp->cleanup_surface_xdg(surf);
         if (surf->comp->active_surfaces_ > 0) {
@@ -3877,6 +4004,7 @@ void Compositor::compositor_create_surface(struct wl_client *client, struct wl_r
     surf->scale = 1;
     surf->transform = WL_OUTPUT_TRANSFORM_NORMAL;
     wl_list_init(&surf->pending_buffer_destroy.link);
+    wl_list_init(&surf->held_dmabuf_destroy.link);
     wl_list_init(&surf->pending_frame_callbacks);
     wl_list_init(&surf->committed_frame_callbacks);
     wl_list_insert(self->surfaces_.prev, &surf->link);
@@ -4031,6 +4159,272 @@ void Compositor::bind_seat(struct wl_client *client, void *data, uint32_t versio
     wl_seat_send_capabilities(res, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
     if (bound_ver >= WL_SEAT_NAME_SINCE_VERSION) {
         wl_seat_send_name(res, "seat0");
+    }
+}
+
+void Compositor::dmabuf_buffer_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_dmabuf_buffer_destroy(struct wl_resource *resource) {
+    auto *dbuf = static_cast<DmabufBuffer *>(wl_resource_get_user_data(resource));
+    if (!dbuf) {
+        return;
+    }
+    for (int i = 0; i < dbuf->params.plane_count && i < 4; i++) {
+        if (dbuf->params.fds[i] >= 0) {
+            close(dbuf->params.fds[i]);
+            dbuf->params.fds[i] = -1;
+        }
+    }
+    free(dbuf);
+}
+
+void Compositor::dmabuf_params_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::on_dmabuf_params_destroy(struct wl_resource *resource) {
+    auto *rec = static_cast<DmabufParamsRecord *>(wl_resource_get_user_data(resource));
+    if (!rec) {
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (rec->params.fds[i] >= 0) {
+            close(rec->params.fds[i]);
+            rec->params.fds[i] = -1;
+        }
+    }
+    free(rec);
+}
+
+void Compositor::dmabuf_params_add(struct wl_client *client, struct wl_resource *resource,
+                                   int32_t fd, uint32_t plane_idx, uint32_t offset, uint32_t stride,
+                                   uint32_t modifier_hi, uint32_t modifier_lo) {
+    (void)client;
+    auto *rec = static_cast<DmabufParamsRecord *>(wl_resource_get_user_data(resource));
+    if (!rec) {
+        close(fd);
+        return;
+    }
+    if (rec->used) {
+        close(fd);
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED,
+                               "params already used");
+        return;
+    }
+    if (plane_idx >= 4u) {
+        close(fd);
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX,
+                               "plane index %u out of range", plane_idx);
+        return;
+    }
+    if ((rec->plane_mask & (1u << plane_idx)) != 0u) {
+        close(fd);
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET,
+                               "plane %u already set", plane_idx);
+        return;
+    }
+    rec->plane_mask |= (1u << plane_idx);
+    rec->params.fds[plane_idx] = fd;
+    rec->params.offsets[plane_idx] = offset;
+    rec->params.strides[plane_idx] = stride;
+    uint64_t mod = (static_cast<uint64_t>(modifier_hi) << 32) | static_cast<uint64_t>(modifier_lo);
+    if (plane_idx == 0u) {
+        rec->params.modifier = mod;
+    }
+}
+
+const void *Compositor::dmabuf_buffer_impl() {
+    static struct wl_buffer_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::dmabuf_buffer_destroy;
+        ready = true;
+    }
+    return &impl;
+}
+
+bool Compositor::finish_dmabuf_create(Compositor *comp, struct wl_client *client,
+                                      struct wl_resource *params_res, DmabufParamsRecord *rec,
+                                      uint32_t buffer_id, int32_t width, int32_t height,
+                                      uint32_t format, uint32_t flags, bool immed) {
+    if (rec->used) {
+        wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED,
+                               "params already used");
+        return false;
+    }
+    rec->used = true;
+
+    if (width <= 0 || height <= 0 || width > MAX_SURFACE_DIM || height > MAX_SURFACE_DIM ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > MAX_SURFACE_PIXELS) {
+        wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS,
+                               "invalid dmabuf dimensions %dx%d", width, height);
+        return false;
+    }
+    if (format != DMABUF_FOURCC_ARGB8888 && format != DMABUF_FOURCC_XRGB8888) {
+        wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT,
+                               "unsupported dmabuf format 0x%x", format);
+        return false;
+    }
+    if (rec->plane_mask == 0u) {
+        wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE,
+                               "no planes added");
+        return false;
+    }
+    int plane_count = 0;
+    for (int i = 0; i < 4; i++) {
+        if ((rec->plane_mask & (1u << i)) != 0u) {
+            if (i != plane_count || rec->params.strides[i] == 0u) {
+                wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE,
+                                       "non-contiguous or invalid dmabuf planes");
+                return false;
+            }
+            plane_count++;
+        }
+    }
+    if ((flags & (ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_Y_INVERT |
+                  ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_INTERLACED |
+                  ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_BOTTOM_FIRST)) != 0u) {
+        if (immed) {
+            wl_resource_post_error(params_res, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER,
+                                   "unsupported dmabuf flags 0x%x", flags);
+        } else {
+            zwp_linux_buffer_params_v1_send_failed(params_res);
+        }
+        return false;
+    }
+
+    auto *dbuf = static_cast<DmabufBuffer *>(calloc(1, sizeof(DmabufBuffer)));
+    if (!dbuf) {
+        wl_client_post_no_memory(client);
+        return false;
+    }
+    dbuf->comp = comp;
+    dbuf->params = rec->params;
+    dbuf->params.width = width;
+    dbuf->params.height = height;
+    dbuf->params.format = format;
+    dbuf->params.flags = flags;
+    dbuf->params.plane_count = plane_count;
+    dbuf->valid = true;
+    for (int i = 0; i < 4; i++) {
+        rec->params.fds[i] = -1;
+    }
+
+    struct wl_resource *buf_res =
+        wl_resource_create(client, &wl_buffer_interface, 1, immed ? buffer_id : 0);
+    if (!buf_res) {
+        for (int i = 0; i < plane_count; i++) {
+            if (dbuf->params.fds[i] >= 0) close(dbuf->params.fds[i]);
+        }
+        free(dbuf);
+        wl_client_post_no_memory(client);
+        return false;
+    }
+    wl_resource_set_implementation(buf_res, dmabuf_buffer_impl(), dbuf,
+                                   &Compositor::on_dmabuf_buffer_destroy);
+    if (!immed) {
+        zwp_linux_buffer_params_v1_send_created(params_res, buf_res);
+    }
+    return true;
+}
+
+void Compositor::dmabuf_params_create(struct wl_client *client, struct wl_resource *resource,
+                                      int32_t width, int32_t height, uint32_t format,
+                                      uint32_t flags) {
+    auto *rec = static_cast<DmabufParamsRecord *>(wl_resource_get_user_data(resource));
+    if (!rec || !rec->comp) {
+        return;
+    }
+    finish_dmabuf_create(rec->comp, client, resource, rec, 0, width, height, format, flags, false);
+}
+
+void Compositor::dmabuf_params_create_immed(struct wl_client *client, struct wl_resource *resource,
+                                            uint32_t buffer_id, int32_t width, int32_t height,
+                                            uint32_t format, uint32_t flags) {
+    auto *rec = static_cast<DmabufParamsRecord *>(wl_resource_get_user_data(resource));
+    if (!rec || !rec->comp) {
+        return;
+    }
+    finish_dmabuf_create(rec->comp, client, resource, rec, buffer_id, width, height, format, flags,
+                         true);
+}
+
+void Compositor::dmabuf_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+void Compositor::dmabuf_create_params(struct wl_client *client, struct wl_resource *resource,
+                                      uint32_t params_id) {
+    auto *self = static_cast<Compositor *>(wl_resource_get_user_data(resource));
+    int ver = wl_resource_get_version(resource);
+    struct wl_resource *pres =
+        wl_resource_create(client, &zwp_linux_buffer_params_v1_interface, ver, params_id);
+    if (!pres) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    auto *rec = static_cast<DmabufParamsRecord *>(calloc(1, sizeof(DmabufParamsRecord)));
+    if (!rec) {
+        wl_resource_destroy(pres);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    rec->comp = self;
+    rec->resource = pres;
+    rec->params.modifier = DMABUF_MOD_INVALID;
+    for (int i = 0; i < 4; i++) {
+        rec->params.fds[i] = -1;
+    }
+
+    static struct zwp_linux_buffer_params_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::dmabuf_params_destroy;
+        impl.add = &Compositor::dmabuf_params_add;
+        impl.create = &Compositor::dmabuf_params_create;
+        impl.create_immed = &Compositor::dmabuf_params_create_immed;
+        ready = true;
+    }
+    wl_resource_set_implementation(pres, &impl, rec, &Compositor::on_dmabuf_params_destroy);
+}
+
+void Compositor::bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version,
+                                   uint32_t id) {
+    auto *self = static_cast<Compositor *>(data);
+    uint32_t bound_ver = version < 3u ? version : 3u;
+    struct wl_resource *res = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface,
+                                                 static_cast<int>(bound_ver), id);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+
+    static struct zwp_linux_dmabuf_v1_interface impl;
+    static bool ready = false;
+    if (!ready) {
+        memset(&impl, 0, sizeof(impl));
+        impl.destroy = &Compositor::dmabuf_destroy;
+        impl.create_params = &Compositor::dmabuf_create_params;
+        ready = true;
+    }
+    wl_resource_set_implementation(res, &impl, self, nullptr);
+
+    static const uint32_t formats[2] = {DMABUF_FOURCC_ARGB8888, DMABUF_FOURCC_XRGB8888};
+    for (size_t i = 0; i < 2; i++) {
+        zwp_linux_dmabuf_v1_send_format(res, formats[i]);
+        if (bound_ver >= ZWP_LINUX_DMABUF_V1_MODIFIER_SINCE_VERSION) {
+            zwp_linux_dmabuf_v1_send_modifier(
+                res, formats[i], static_cast<uint32_t>(DMABUF_MOD_INVALID >> 32),
+                static_cast<uint32_t>(DMABUF_MOD_INVALID & 0xffffffffu));
+            zwp_linux_dmabuf_v1_send_modifier(res, formats[i], 0u, 0u);
+        }
     }
 }
 

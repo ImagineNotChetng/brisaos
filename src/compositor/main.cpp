@@ -1,5 +1,6 @@
 #include "compositor.hpp"
 #include "drm_output.hpp"
+#include "gbm_output.hpp"
 #include "respawn.hpp"
 
 #include <stdio.h>
@@ -11,11 +12,13 @@ namespace {
 
 void usage() {
     printf("Usage: compositor [-d DEV] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-S [NAME:]SCALE] "
-           "[-P auto|sw|hw] [-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] [-R] [-v]\n");
+           "[-B auto|gpu|sw] [-P auto|sw|hw] [-k KEYMAP] [-r RATE,DELAY] [-s SOCKET] [-t SECONDS] "
+           "[-R] [-v]\n");
     printf("  -d DEV                   DRM device path (default: %s)\n", DRM_DEFAULT_DEVICE);
     printf("  -m WxH[@HZ]              Select primary display mode (default: native/preferred)\n");
     printf("  -o [NAME:]WxH[@HZ][+X+Y] Per-output mode and/or position (repeatable)\n");
     printf("  -S [NAME:]SCALE          Per-output HiDPI scale: 1/1.25/1.5/2 or 100%%..200%%\n");
+    printf("  -B BACKEND               Composition backend: auto (default), gpu (Mesa GBM/GLES2), or sw\n");
     printf("  -P MODE                  Cursor mode: auto (default), sw (software), or hw\n");
     printf("  -k KEYMAP                Keymap name or path (default: /etc/keymap)\n");
     printf("  -r RATE,DELAY            Key repeat rate (keys/s) and delay (ms) (default: 25,400)\n");
@@ -51,11 +54,18 @@ bool parse_repeat_arg(const char *s, int32_t *out_rate, int32_t *out_delay) {
     return true;
 }
 
+enum class BackendMode : uint8_t {
+    Auto = 0,
+    Gpu = 1,
+    Sw = 2,
+};
+
 struct Options {
     const char *dev_path = DRM_DEFAULT_DEVICE;
     const char *mode_spec = nullptr;
     const char *keymap_name = nullptr;
     const char *socket_name = nullptr;
+    BackendMode backend_mode = BackendMode::Auto;
     gfx::CursorMode cursor_mode = gfx::CursorMode::Auto;
     int32_t duration_sec = 0;
     int32_t repeat_rate = 0;
@@ -69,10 +79,43 @@ struct Options {
 /* Runs one compositor instance; listen_fd >= 0 is the socket inherited from the keeper. */
 int run_instance(int listen_fd, void *arg) {
     const Options &opt = *static_cast<const Options *>(arg);
+    comp::GbmOutputManager gbm_mgr;
     comp::DrmOutputManager drm_mgr;
-    if (!drm_mgr.init(opt.dev_path, opt.mode_spec, opt.out_specs, opt.out_spec_count)) {
+    bool using_gpu = false;
+
+    if (opt.backend_mode != BackendMode::Sw) {
+        if (gbm_mgr.init(opt.dev_path, opt.mode_spec, opt.out_specs, opt.out_spec_count)) {
+            using_gpu = true;
+        } else if (opt.backend_mode == BackendMode::Gpu) {
+            printf("[ERR] compositor: GPU backend requested (-B gpu) but Mesa GBM/EGL/GLES2 is unavailable\n");
+            return 1;
+        }
+    }
+    if (!using_gpu &&
+        !drm_mgr.init(opt.dev_path, opt.mode_spec, opt.out_specs, opt.out_spec_count)) {
         return 1;
     }
+
+    size_t out_count = using_gpu ? gbm_mgr.count() : drm_mgr.count();
+    auto get_output = [&](size_t i) -> comp::Output {
+        return using_gpu ? gbm_mgr.output(i) : drm_mgr.output(i);
+    };
+    auto get_init_x = [&](size_t i) -> int32_t {
+        return using_gpu ? gbm_mgr.initial_x(i) : drm_mgr.initial_x(i);
+    };
+    auto get_init_y = [&](size_t i) -> int32_t {
+        return using_gpu ? gbm_mgr.initial_y(i) : drm_mgr.initial_y(i);
+    };
+    auto get_init_scale = [&](size_t i) -> uint32_t {
+        return using_gpu ? gbm_mgr.initial_scale_120(i) : drm_mgr.initial_scale_120(i);
+    };
+    auto destroy_managers = [&]() {
+        if (using_gpu) {
+            gbm_mgr.destroy();
+        } else {
+            drm_mgr.destroy();
+        }
+    };
 
     comp::CompositorConfig cfg{};
     cfg.socket_name = opt.socket_name;
@@ -88,30 +131,34 @@ int run_instance(int listen_fd, void *arg) {
     cfg.listen_fd = listen_fd;
 
     comp::Compositor compositor;
-    if (!compositor.init(drm_mgr.output(0), cfg, drm_mgr.initial_x(0), drm_mgr.initial_y(0),
-                         drm_mgr.initial_scale_120(0))) {
+    if (!compositor.init(get_output(0), cfg, get_init_x(0), get_init_y(0), get_init_scale(0))) {
+        destroy_managers();
         return 1;
     }
-    for (size_t i = 1; i < drm_mgr.count(); i++) {
-        if (compositor.add_output(drm_mgr.output(i), drm_mgr.initial_x(i), drm_mgr.initial_y(i),
-                                  drm_mgr.initial_scale_120(i)) == 0) {
+    for (size_t i = 1; i < out_count; i++) {
+        if (compositor.add_output(get_output(i), get_init_x(i), get_init_y(i),
+                                  get_init_scale(i)) == 0) {
             printf("[ERR] compositor: failed to attach secondary output %zu\n", i);
             compositor.destroy();
-            drm_mgr.destroy();
+            destroy_managers();
             return 1;
         }
     }
 
     compositor.attach_vt(STDIN_FILENO);
 
-    comp::OutputInfo info = drm_mgr.output(0).info();
+    comp::OutputInfo info = get_output(0).info();
     comp::OutputLayoutInfo lay0 = compositor.output_layout(0);
     uint32_t pct0 = (lay0.scale_120 * 100u + 60u) / 120u;
+    const char *backend_tag = using_gpu ? "gpu" : "sw";
     printf("[OK] compositor: listening on %s (pid=%d dir=%s mode=%dx%d@%u scale=%u%% output=%s "
-           "outputs=%zu cursor=%s devs=%zu vt=%d)\n",
+           "outputs=%zu backend=%s%s%s%s cursor=%s devs=%zu vt=%d)\n",
            compositor.socket_name(), static_cast<int>(getpid()), compositor.runtime_dir(),
            info.width, info.height, info.refresh_hz, pct0, info.name, compositor.output_count(),
-           info.hw_cursor ? "hw" : "sw", compositor.input_device_count(), compositor.vt_number());
+           backend_tag, using_gpu && gbm_mgr.renderer_name()[0] ? "(" : "",
+           using_gpu && gbm_mgr.renderer_name()[0] ? gbm_mgr.renderer_name() : "",
+           using_gpu && gbm_mgr.renderer_name()[0] ? ")" : "", info.hw_cursor ? "hw" : "sw",
+           compositor.input_device_count(), compositor.vt_number());
     for (size_t i = 0; i < compositor.output_count(); i++) {
         comp::OutputLayoutInfo lay = compositor.output_layout(i);
         uint32_t pct = (lay.scale_120 * 100u + 60u) / 120u;
@@ -132,7 +179,7 @@ int run_instance(int listen_fd, void *arg) {
     fflush(stdout);
 
     compositor.destroy();
-    drm_mgr.destroy();
+    destroy_managers();
     return rc;
 }
 
@@ -174,6 +221,18 @@ int main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             opt.socket_name = argv[++i];
+        } else if (strcmp(argv[i], "-B") == 0 && i + 1 < argc) {
+            const char *b = argv[++i];
+            if (strcmp(b, "auto") == 0) {
+                opt.backend_mode = BackendMode::Auto;
+            } else if (strcmp(b, "gpu") == 0) {
+                opt.backend_mode = BackendMode::Gpu;
+            } else if (strcmp(b, "sw") == 0) {
+                opt.backend_mode = BackendMode::Sw;
+            } else {
+                printf("[ERR] compositor: invalid backend '%s' (expected auto, gpu, or sw)\n", b);
+                return 1;
+            }
         } else if (strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
             const char *m = argv[++i];
             if (strcmp(m, "auto") == 0) {

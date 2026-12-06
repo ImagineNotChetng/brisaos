@@ -19,12 +19,14 @@ bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
 bash "$PROJECT_ROOT/scripts/build-wayland.sh"
 bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
 bash "$PROJECT_ROOT/scripts/build-havoc.sh"
+bash "$PROJECT_ROOT/scripts/build-mesa.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
 TEXT_INC=(-isystem "$BUILD_DIR/freetype/include" -isystem "$BUILD_DIR/harfbuzz/include")
 TEXT_LIBS=("$BUILD_DIR/freetype/lib/libfreetype.a" "$BUILD_DIR/harfbuzz/lib/libharfbuzz.a")
 WAYLAND_INC=(-isystem "$BUILD_DIR/wayland/include" -isystem "$BUILD_DIR/protocols")
+MESA_INC=(-isystem "$BUILD_DIR/mesa/include")
 WAYLAND_SERVER_LIBS=("$BUILD_DIR/protocols/libwl_protocols.a" "$BUILD_DIR/wayland/lib/libwayland-server.a" "$BUILD_DIR/wayland/lib/libffi.a")
 CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections)
 
@@ -60,14 +62,33 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${
     "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/text.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
     "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/gfxdemo"
-REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${TEXT_INC[@]}" "${WAYLAND_INC[@]}" \
-    -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/compositor" \
-    "$PROJECT_ROOT/src/compositor/main.cpp" "$PROJECT_ROOT/src/compositor/compositor.cpp" \
-    "$PROJECT_ROOT/src/compositor/respawn.cpp" "$PROJECT_ROOT/src/compositor/vt.cpp" \
-    "$PROJECT_ROOT/src/compositor/xdg_wm.cpp" "$PROJECT_ROOT/src/compositor/decoration.cpp" \
-    "$PROJECT_ROOT/src/compositor/output.cpp" "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
-    "$PROJECT_ROOT/src/compositor/region.cpp" "$PROJECT_ROOT/src/compositor/xkb_keymap.cpp" \
-    "$PROJECT_ROOT/src/gfx/canvas.cpp" "$PROJECT_ROOT/src/gfx/text.cpp" "$PROJECT_ROOT/src/gfx/cursor.cpp" \
+COMP_OBJ_DIR="$BUILD_DIR/comp_obj"
+rm -rf "$COMP_OBJ_DIR"
+mkdir -p "$COMP_OBJ_DIR"
+COMP_OBJS=()
+for src in \
+    "$PROJECT_ROOT/src/compositor/main.cpp" \
+    "$PROJECT_ROOT/src/compositor/compositor.cpp" \
+    "$PROJECT_ROOT/src/compositor/respawn.cpp" \
+    "$PROJECT_ROOT/src/compositor/vt.cpp" \
+    "$PROJECT_ROOT/src/compositor/xdg_wm.cpp" \
+    "$PROJECT_ROOT/src/compositor/decoration.cpp" \
+    "$PROJECT_ROOT/src/compositor/output.cpp" \
+    "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
+    "$PROJECT_ROOT/src/compositor/gbm_output.cpp" \
+    "$PROJECT_ROOT/src/compositor/region.cpp" \
+    "$PROJECT_ROOT/src/compositor/xkb_keymap.cpp" \
+    "$PROJECT_ROOT/src/gfx/canvas.cpp" \
+    "$PROJECT_ROOT/src/gfx/text.cpp" \
+    "$PROJECT_ROOT/src/gfx/cursor.cpp"; do
+    obj="$COMP_OBJ_DIR/$(basename "${src%.cpp}").o"
+    REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${WAYLAND_INC[@]}" \
+        "${MESA_INC[@]}" -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/compositor" \
+        -c "$src" -o "$obj"
+    COMP_OBJS+=("$obj")
+done
+musl-gcc -no-pie -Wl,-rpath,/lib -Wl,--gc-sections \
+    "${COMP_OBJS[@]}" \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
     "${WAYLAND_SERVER_LIBS[@]}" "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/compositor"
 
@@ -90,6 +111,17 @@ chmod 1777 "$STAGE_DIR/tmp" "$STAGE_DIR/var/tmp"
 ln -s ../bin "$STAGE_DIR/usr/bin"
 ln -s ../sbin "$STAGE_DIR/usr/sbin"
 ln -s ../lib "$STAGE_DIR/usr/lib"
+MUSL_LIBC="/usr/lib/x86_64-linux-musl/libc.so"
+if [ ! -f "$MUSL_LIBC" ]; then
+    MUSL_LIBC="/lib/ld-musl-x86_64.so.1"
+fi
+cp -L "$MUSL_LIBC" "$STAGE_DIR/lib/ld-musl-x86_64.so.1"
+chmod 0755 "$STAGE_DIR/lib/ld-musl-x86_64.so.1"
+ln -s ld-musl-x86_64.so.1 "$STAGE_DIR/lib/libc.so"
+cp -a "$BUILD_DIR/mesa/lib"/libz.so* "$BUILD_DIR/mesa/lib"/libdrm.so* \
+    "$BUILD_DIR/mesa/lib"/libgbm.so* "$BUILD_DIR/mesa/lib"/libEGL.so* \
+    "$BUILD_DIR/mesa/lib"/libGLESv2.so* "$BUILD_DIR/mesa/lib"/libgallium-*.so \
+    "$BUILD_DIR/mesa/lib/gbm" "$STAGE_DIR/lib/"
 cp "$BUILD_DIR/init" "$STAGE_DIR/init"
 cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
 chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"
