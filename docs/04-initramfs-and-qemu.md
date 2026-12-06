@@ -95,7 +95,7 @@ The complete serial output is saved to `build/boot-test.log` for debugging failu
 
 ## Continuous Integration ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 
-GitHub Actions runs the same commands on every push and pull request, on an `ubuntu-24.04` runner:
+GitHub Actions runs the same commands on every push and pull request that touches non-documentation files (changes limited to `docs/**` or `*.md` are skipped via `paths-ignore`), on an `ubuntu-24.04` runner:
 
 1. Installs the build tools (`build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86`).
 2. Opens `/dev/kvm` to the runner user when it exists, so the boot test uses KVM (otherwise `run-qemu.sh` falls back to software emulation).
