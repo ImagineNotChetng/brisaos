@@ -1,6 +1,6 @@
 # 0017: UI toolkit for native apps and the desktop
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Roadmap task:** 9.1
 
