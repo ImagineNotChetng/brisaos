@@ -30,3 +30,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0013](0013-client-protocol.md) | Compositor client protocol (Wayland on `libwayland-server`, own compositor) | Accepted |
 | [0014](0014-window-decorations.md) | Window decorations (SSD by default via `xdg-decoration`, with full CSD support) | Accepted |
 | [0015](0015-third-party-wayland-client.md) | Third-party Wayland client (`havoc` + `libxkbcommon`, static `musl`) | Accepted |
+| [0016](0016-mesa-gpu-build.md) | Mesa GPU build, dynamic linking, and CI testing (follow-up to 0012 for 8.14) | Proposed |
