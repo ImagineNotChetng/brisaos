@@ -3,6 +3,7 @@
 
 #include "font_manager.hpp"
 #include "layout.hpp"
+#include "text_edit.hpp"
 
 #include <stdint.h>
 
@@ -110,13 +111,15 @@ class Button : public Widget {
     bool pressed_;
 };
 
-/* 3. TextBox: single-line or multi-line editable text box (selection/undo/IME extended in 9.5). */
-class TextBox : public Widget {
+/* 3. TextBox: single- or multi-line UTF-8 text box with selection, clipboard, undo, and IME. */
+class TextBox : public Widget, public ImeClient {
   public:
     explicit TextBox(const char *placeholder = "", bool multiline = false);
 
     void set_text(const char *text);
-    const String &text() const { return text_; }
+    const String &text() const { return doc_.text(); }
+    TextDocument &document() { return doc_; }
+    const TextDocument &document() const { return doc_; }
 
     void set_placeholder(const char *placeholder);
     const String &placeholder() const { return placeholder_; }
@@ -130,8 +133,24 @@ class TextBox : public Widget {
     void set_read_only(bool read_only);
     bool read_only() const { return read_only_; }
 
-    size_t caret_pos() const { return caret_; }
+    size_t caret_pos() const { return doc_.caret(); }
     void set_caret_pos(size_t pos);
+    bool has_selection() const { return doc_.has_selection(); }
+    String selected_text() const { return doc_.selected_text(); }
+    void select_all();
+    bool copy();
+    bool cut();
+    bool paste();
+    bool undo();
+    bool redo();
+
+    /* ImeClient interface (zwp_text_input_v3-ready). */
+    void ime_set_preedit(const char *utf8, int32_t cursor_begin, int32_t cursor_end) override;
+    void ime_commit_text(const char *utf8) override;
+    void ime_delete_surrounding(size_t before_bytes, size_t after_bytes) override;
+    void ime_surrounding_text(String *out_text, size_t *out_cursor,
+                              size_t *out_anchor) const override;
+    gfx::Rect ime_cursor_rect() const override;
 
     Size measure(Size available) override;
     void paint(PaintContext &ctx) override;
@@ -144,16 +163,19 @@ class TextBox : public Widget {
     Callback<void(const String &)> on_submit;
 
   private:
-    void insert_text(const char *utf8, size_t len);
-    void delete_backward();
-    void delete_forward();
+    size_t offset_from_point(int32_t x, int32_t y) const;
+    int32_t measure_prefix_logical(const gfx::Font *f, const char *s, size_t len,
+                                   uint32_t scale_120) const;
+    void ensure_caret_visible();
+    void notify_changed();
 
-    String text_;
+    TextDocument doc_;
     String placeholder_;
-    size_t caret_;
+    int32_t scroll_x_;
     bool multiline_;
     bool password_;
     bool read_only_;
+    bool selecting_;
 };
 
 /* 4. CheckBox: unchecked, checked, or indeterminate toggle with label. */

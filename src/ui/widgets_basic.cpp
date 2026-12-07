@@ -26,26 +26,18 @@ void draw_checkmark(PaintContext &ctx, int32_t x, int32_t y, int32_t size, gfx::
     ctx.draw_line_thick(x1, y1, x2, y2, 2, c);
 }
 
-size_t utf8_prev_boundary(const char *s, size_t pos) {
-    if (pos == 0) {
-        return 0;
+String mask_password(const String &s) {
+    String out;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        out.append("*");
+        pos = utf8_next(s.c_str(), s.size(), pos);
     }
-    pos--;
-    while (pos > 0 && (static_cast<uint8_t>(s[pos]) & 0xc0u) == 0x80u) {
-        pos--;
-    }
-    return pos;
+    return out;
 }
 
-size_t utf8_next_boundary(const char *s, size_t len, size_t pos) {
-    if (pos >= len) {
-        return len;
-    }
-    pos++;
-    while (pos < len && (static_cast<uint8_t>(s[pos]) & 0xc0u) == 0x80u) {
-        pos++;
-    }
-    return pos;
+size_t map_byte_to_masked(const String &s, size_t byte_pos) {
+    return utf8_codepoint_count(s.c_str(), ui::min(byte_pos, s.size()));
 }
 
 } // namespace
@@ -292,15 +284,16 @@ void Button::on_hover_changed(bool) {
 /* ---------------- 3. TextBox ---------------- */
 
 TextBox::TextBox(const char *placeholder, bool multiline)
-    : placeholder_(placeholder ? placeholder : ""), caret_(0), multiline_(multiline),
-      password_(false), read_only_(false) {
+    : placeholder_(placeholder ? placeholder : ""), scroll_x_(0), multiline_(multiline),
+      password_(false), read_only_(false), selecting_(false) {
     focusable_ = true;
     padding_ = Insets{6, 10, 6, 10};
 }
 
 void TextBox::set_text(const char *text) {
-    text_ = text ? text : "";
-    caret_ = text_.size();
+    doc_.set_text(text ? text : "", true);
+    scroll_x_ = 0;
+    ensure_caret_visible();
     invalidate();
 }
 
@@ -325,46 +318,219 @@ void TextBox::set_read_only(bool read_only) {
 }
 
 void TextBox::set_caret_pos(size_t pos) {
-    caret_ = ui::min(pos, text_.size());
+    doc_.set_caret(pos, false);
+    ensure_caret_visible();
     invalidate();
 }
 
-void TextBox::insert_text(const char *utf8, size_t len) {
-    if (read_only_ || !utf8 || len == 0) {
+void TextBox::select_all() {
+    doc_.select_all();
+    invalidate();
+}
+
+bool TextBox::copy() {
+    return doc_.copy(!password_);
+}
+
+bool TextBox::cut() {
+    if (read_only_ || password_) {
+        return false;
+    }
+    if (doc_.cut(true)) {
+        notify_changed();
+        return true;
+    }
+    return false;
+}
+
+bool TextBox::paste() {
+    if (read_only_) {
+        return false;
+    }
+    if (doc_.paste(multiline_)) {
+        notify_changed();
+        return true;
+    }
+    return false;
+}
+
+bool TextBox::undo() {
+    if (read_only_) {
+        return false;
+    }
+    if (doc_.undo()) {
+        notify_changed();
+        return true;
+    }
+    return false;
+}
+
+bool TextBox::redo() {
+    if (read_only_) {
+        return false;
+    }
+    if (doc_.redo()) {
+        notify_changed();
+        return true;
+    }
+    return false;
+}
+
+void TextBox::ime_set_preedit(const char *utf8, int32_t cursor_begin, int32_t cursor_end) {
+    if (read_only_) {
         return;
     }
-    if (text_.insert(caret_, utf8, len)) {
-        caret_ += len;
+    doc_.set_preedit(utf8, cursor_begin, cursor_end);
+    ensure_caret_visible();
+    invalidate();
+}
+
+void TextBox::ime_commit_text(const char *utf8) {
+    if (read_only_) {
+        return;
+    }
+    if (doc_.commit_ime(utf8)) {
+        notify_changed();
+    } else {
         invalidate();
-        if (on_change) {
-            on_change(text_);
+    }
+}
+
+void TextBox::ime_delete_surrounding(size_t before_bytes, size_t after_bytes) {
+    if (read_only_) {
+        return;
+    }
+    if (doc_.delete_surrounding(before_bytes, after_bytes)) {
+        notify_changed();
+    }
+}
+
+void TextBox::ime_surrounding_text(String *out_text, size_t *out_cursor, size_t *out_anchor) const {
+    if (password_) {
+        if (out_text) out_text->clear();
+        if (out_cursor) *out_cursor = 0;
+        if (out_anchor) *out_anchor = 0;
+        return;
+    }
+    doc_.surrounding_text(out_text, out_cursor, out_anchor);
+}
+
+int32_t TextBox::measure_prefix_logical(const gfx::Font *f, const char *s, size_t len,
+                                        uint32_t scale_120) const {
+    if (!f || !s || len == 0) {
+        return 0;
+    }
+    gfx::TextMetrics pm = f->measure_text(s, len);
+    return phys_to_logical(pm.width, scale_120);
+}
+
+gfx::Rect TextBox::ime_cursor_rect() const {
+    gfx::Rect cb = content_bounds();
+    const gfx::Font *f = fonts().get_style(TextStyle::Body, 120u);
+    int32_t lh = f ? f->line_height() : 18;
+    int32_t cx = cb.x - scroll_x_;
+    int32_t cy = multiline_ ? cb.y : cb.y + ui::max(0, (cb.h - lh) / 2);
+
+    if (multiline_) {
+        size_t line = 0, col_b = 0;
+        doc_.line_col_from_offset(doc_.caret(), &line, &col_b);
+        size_t ls = doc_.line_start(doc_.caret());
+        cx = cb.x + measure_prefix_logical(f, doc_.text().c_str() + ls, col_b, 120u);
+        cy = cb.y + static_cast<int32_t>(line) * lh;
+    } else if (!doc_.empty()) {
+        if (password_) {
+            String masked = mask_password(doc_.text());
+            size_t mc = map_byte_to_masked(doc_.text(), doc_.caret());
+            cx += measure_prefix_logical(f, masked.c_str(), mc, 120u);
+        } else {
+            cx += measure_prefix_logical(f, doc_.text().c_str(), doc_.caret(), 120u);
         }
     }
+    return gfx::Rect{cx, cy, 2, ui::max(14, lh)};
 }
 
-void TextBox::delete_backward() {
-    if (read_only_ || caret_ == 0) {
+void TextBox::ensure_caret_visible() {
+    if (multiline_) {
+        scroll_x_ = 0;
         return;
     }
-    size_t prev = utf8_prev_boundary(text_.c_str(), caret_);
-    text_.erase(prev, caret_ - prev);
-    caret_ = prev;
-    invalidate();
-    if (on_change) {
-        on_change(text_);
+    gfx::Rect cb = content_bounds();
+    if (cb.w <= 8) {
+        return;
+    }
+    const gfx::Font *f = fonts().get_style(TextStyle::Body, 120u);
+    int32_t caret_px = 0;
+    if (!doc_.empty()) {
+        if (password_) {
+            String masked = mask_password(doc_.text());
+            caret_px = measure_prefix_logical(
+                f, masked.c_str(), map_byte_to_masked(doc_.text(), doc_.caret()), 120u);
+        } else {
+            caret_px = measure_prefix_logical(f, doc_.text().c_str(), doc_.caret(), 120u);
+        }
+    }
+    if (caret_px - scroll_x_ < 0) {
+        scroll_x_ = ui::max(0, caret_px - 8);
+    } else if (caret_px - scroll_x_ > cb.w - 4) {
+        scroll_x_ = caret_px - cb.w + 12;
     }
 }
 
-void TextBox::delete_forward() {
-    if (read_only_ || caret_ >= text_.size()) {
-        return;
-    }
-    size_t next = utf8_next_boundary(text_.c_str(), text_.size(), caret_);
-    text_.erase(caret_, next - caret_);
+void TextBox::notify_changed() {
+    ensure_caret_visible();
     invalidate();
     if (on_change) {
-        on_change(text_);
+        on_change(doc_.text());
     }
+}
+
+size_t TextBox::offset_from_point(int32_t x, int32_t y) const {
+    gfx::Rect cb = content_bounds();
+    const gfx::Font *f = fonts().get_style(TextStyle::Body, 120u);
+    const String &src = doc_.text();
+    if (!f || src.empty()) {
+        return 0;
+    }
+
+    size_t line_begin = 0;
+    size_t line_finish = src.size();
+    if (multiline_) {
+        int32_t lh = ui::max(14, f->line_height());
+        int32_t target_line = ui::max(0, (y - cb.y) / lh);
+        int32_t cur_line = 0;
+        size_t pos = 0;
+        while (pos < src.size() && cur_line < target_line) {
+            if (src[pos] == '\n') {
+                cur_line++;
+            }
+            pos++;
+        }
+        line_begin = pos;
+        line_finish = doc_.line_end(line_begin);
+    }
+
+    int32_t rel_x = x - (cb.x - (multiline_ ? 0 : scroll_x_));
+    if (rel_x <= 0) {
+        return line_begin;
+    }
+
+    String seg = password_ ? mask_password(src.substr(line_begin, line_finish - line_begin))
+                           : src.substr(line_begin, line_finish - line_begin);
+    int32_t prev_w = 0;
+    size_t raw_pos = line_begin;
+    size_t seg_pos = 0;
+    while (raw_pos < line_finish) {
+        size_t next_raw = utf8_next(src.c_str(), line_finish, raw_pos);
+        size_t next_seg = utf8_next(seg.c_str(), seg.size(), seg_pos);
+        int32_t w = f->measure_text(seg.c_str(), next_seg).width;
+        if (rel_x < (prev_w + w) / 2) {
+            return raw_pos;
+        }
+        prev_w = w;
+        raw_pos = next_raw;
+        seg_pos = next_seg;
+    }
+    return line_finish;
 }
 
 Size TextBox::measure(Size available) {
@@ -384,7 +550,6 @@ void TextBox::paint(PaintContext &ctx) {
     ctx.fill_rounded_rect(bounds_, pal.radius_ctrl, bg);
     ctx.stroke_rounded_rect(bounds_, pal.radius_ctrl, pal.border_width, border);
 
-    /* Signature Windows 11 bottom accent focus line on text boxes. */
     if (focused_) {
         ctx.fill_rect(gfx::Rect{bounds_.x + 2, bounds_.y + bounds_.h - 2,
                                 ui::max(0, bounds_.w - 4), 2},
@@ -394,36 +559,102 @@ void TextBox::paint(PaintContext &ctx) {
     gfx::Rect cb = content_bounds();
     const gfx::Font *f = fonts().get_style(TextStyle::Body, ctx.scale_120());
     if (f && ctx.push_clip(cb)) {
-        int32_t lh = phys_to_logical(f->line_height(), ctx.scale_120());
-        int32_t ty = multiline_ ? cb.y : cb.y + ui::max(0, (cb.h - lh) / 2);
+        int32_t lh = ui::max(14, phys_to_logical(f->line_height(), ctx.scale_120()));
+        bool has_ime = doc_.ime().active && !doc_.ime().preedit.empty();
+        bool showing_placeholder = doc_.empty() && !has_ime;
 
-        String display;
-        bool showing_placeholder = text_.empty();
         if (showing_placeholder) {
-            display = placeholder_;
-        } else if (password_) {
-            for (size_t i = 0; i < text_.size();) {
-                display.append("*");
-                i = utf8_next_boundary(text_.c_str(), text_.size(), i);
+            int32_t ty = multiline_ ? cb.y : cb.y + ui::max(0, (cb.h - lh) / 2);
+            if (!placeholder_.empty()) {
+                ctx.draw_text(*f, cb.x, ty, placeholder_.c_str(),
+                              en ? pal.text_secondary : pal.text_disabled);
+            }
+            if (focused_ && !read_only_) {
+                ctx.fill_rect(gfx::Rect{cb.x, ty, 1, lh}, pal.text_primary);
             }
         } else {
-            display = text_;
-        }
-
-        if (!display.empty()) {
-            gfx::Color tc = !en ? pal.text_disabled
-                                : (showing_placeholder ? pal.text_secondary : pal.text_primary);
-            ctx.draw_text(*f, cb.x, ty, display.c_str(), tc);
-        }
-
-        if (focused_ && !read_only_) {
-            int32_t caret_x = cb.x;
-            int32_t caret_y = ty;
-            if (!showing_placeholder && caret_ > 0) {
-                gfx::TextMetrics pm = f->measure_text(display.c_str(), ui::min(caret_, display.size()));
-                caret_x = cb.x + phys_to_logical(pm.width, ctx.scale_120());
+            /* Build visual string with active IME preedit spliced at caret. */
+            String visual = password_ ? mask_password(doc_.text()) : doc_.text();
+            size_t caret_vis =
+                password_ ? map_byte_to_masked(doc_.text(), doc_.caret()) : doc_.caret();
+            size_t sel_s =
+                password_ ? map_byte_to_masked(doc_.text(), doc_.sel_start()) : doc_.sel_start();
+            size_t sel_e =
+                password_ ? map_byte_to_masked(doc_.text(), doc_.sel_end()) : doc_.sel_end();
+            size_t preedit_start = caret_vis;
+            size_t preedit_len = 0;
+            if (has_ime && !password_) {
+                visual.insert(caret_vis, doc_.ime().preedit.c_str(), doc_.ime().preedit.size());
+                preedit_len = doc_.ime().preedit.size();
+                sel_s = sel_e = caret_vis;
             }
-            ctx.fill_rect(gfx::Rect{caret_x, caret_y, 1, ui::max(12, lh)}, pal.text_primary);
+
+            gfx::Color tc = en ? pal.text_primary : pal.text_disabled;
+            int32_t base_x = cb.x - (multiline_ ? 0 : scroll_x_);
+            int32_t line_y = multiline_ ? cb.y : cb.y + ui::max(0, (cb.h - lh) / 2);
+
+            size_t pos = 0;
+            while (pos <= visual.size()) {
+                size_t nl = pos;
+                while (nl < visual.size() && visual[nl] != '\n') {
+                    nl++;
+                }
+                size_t line_len = nl - pos;
+
+                /* Draw selection highlight on this line. */
+                if (sel_e > sel_s && sel_e > pos && sel_s < nl) {
+                    size_t hs = ui::max(sel_s, pos) - pos;
+                    size_t he = ui::min(sel_e, nl) - pos;
+                    int32_t x0 = base_x + measure_prefix_logical(f, visual.c_str() + pos, hs,
+                                                                 ctx.scale_120());
+                    int32_t x1 = base_x + measure_prefix_logical(f, visual.c_str() + pos, he,
+                                                                 ctx.scale_120());
+                    if (x1 > x0) {
+                        ctx.fill_rounded_rect(gfx::Rect{x0, line_y, x1 - x0, lh}, 2,
+                                              pal.selection_bg);
+                    }
+                }
+
+                /* Draw line text. */
+                if (line_len > 0) {
+                    ctx.draw_text_len(*f, base_x, line_y, visual.c_str() + pos, line_len, tc);
+                }
+
+                /* Draw IME preedit underline if preedit spans this line. */
+                if (preedit_len > 0 && preedit_start >= pos && preedit_start <= nl) {
+                    size_t ps = preedit_start - pos;
+                    size_t pe = ui::min(preedit_start + preedit_len, nl) - pos;
+                    int32_t ux0 = base_x + measure_prefix_logical(f, visual.c_str() + pos, ps,
+                                                                  ctx.scale_120());
+                    int32_t ux1 = base_x + measure_prefix_logical(f, visual.c_str() + pos, pe,
+                                                                  ctx.scale_120());
+                    if (ux1 > ux0) {
+                        ctx.fill_rect(gfx::Rect{ux0, line_y + lh - 1, ux1 - ux0, 2}, pal.accent);
+                    }
+                }
+
+                /* Draw caret on this line. */
+                size_t draw_caret = caret_vis;
+                bool show_caret = focused_ && !read_only_;
+                if (has_ime) {
+                    if (doc_.ime().cursor_begin < 0) {
+                        show_caret = false;
+                    } else {
+                        draw_caret = preedit_start + static_cast<size_t>(doc_.ime().cursor_begin);
+                    }
+                }
+                if (show_caret && draw_caret >= pos && draw_caret <= nl) {
+                    int32_t cx = base_x + measure_prefix_logical(f, visual.c_str() + pos,
+                                                                 draw_caret - pos, ctx.scale_120());
+                    ctx.fill_rect(gfx::Rect{cx, line_y, 1, lh}, pal.text_primary);
+                }
+
+                if (!multiline_ || nl >= visual.size()) {
+                    break;
+                }
+                pos = nl + 1;
+                line_y += lh;
+            }
         }
         ctx.pop_clip();
     }
@@ -438,28 +669,35 @@ bool TextBox::on_pointer(const PointerEvent &ev) {
         return false;
     }
     if (ev.kind == PointerEventKind::Down && ev.button == MouseButton::Left) {
-        /* Place caret at click x by measuring UTF-8 prefixes. */
-        gfx::Rect cb = content_bounds();
-        int32_t rel_x = ev.x - cb.x;
-        size_t best = 0;
-        const gfx::Font *f = fonts().get_style(TextStyle::Body, 120u);
-        if (f && !text_.empty()) {
-            int32_t prev_w = 0;
-            size_t pos = 0;
-            while (pos < text_.size()) {
-                size_t next = utf8_next_boundary(text_.c_str(), text_.size(), pos);
-                int32_t w = f->measure_text(text_.c_str(), next).width;
-                if (rel_x < (prev_w + w) / 2) {
-                    best = pos;
-                    break;
-                }
-                prev_w = w;
-                pos = next;
-                best = next;
+        size_t off = offset_from_point(ev.x, ev.y);
+        if (ev.click_count == 2) {
+            doc_.select_word_at(off);
+            selecting_ = false;
+        } else if (ev.click_count >= 3) {
+            if (multiline_) {
+                doc_.select_line_at(off);
+            } else {
+                doc_.select_all();
             }
+            selecting_ = false;
+        } else {
+            bool extend = (ev.modifiers & MOD_SHIFT) != 0;
+            doc_.set_caret(off, extend);
+            selecting_ = true;
         }
-        caret_ = best;
+        ensure_caret_visible();
         invalidate();
+        return true;
+    }
+    if (ev.kind == PointerEventKind::Motion && selecting_) {
+        size_t off = offset_from_point(ev.x, ev.y);
+        doc_.set_caret(off, true);
+        ensure_caret_visible();
+        invalidate();
+        return true;
+    }
+    if (ev.kind == PointerEventKind::Up && ev.button == MouseButton::Left && selecting_) {
+        selecting_ = false;
         return true;
     }
     return false;
@@ -469,50 +707,110 @@ bool TextBox::on_key(const KeyEvent &ev) {
     if (!effectively_enabled() || ev.kind != KeyEventKind::Down) {
         return false;
     }
+    bool shift = (ev.modifiers & MOD_SHIFT) != 0;
+    bool ctrl = (ev.modifiers & MOD_CTRL) != 0;
+
+    if (ctrl) {
+        if (ev.keycode == KEY_A) {
+            select_all();
+            return true;
+        }
+        if (ev.keycode == KEY_C) {
+            copy();
+            return true;
+        }
+        if (ev.keycode == KEY_X) {
+            cut();
+            return true;
+        }
+        if (ev.keycode == KEY_V) {
+            paste();
+            return true;
+        }
+        if (ev.keycode == KEY_Z) {
+            if (shift) {
+                redo();
+            } else {
+                undo();
+            }
+            return true;
+        }
+        if (ev.keycode == KEY_Y) {
+            redo();
+            return true;
+        }
+    }
+
     if (ev.keycode == KEY_LEFT) {
-        caret_ = utf8_prev_boundary(text_.c_str(), caret_);
+        doc_.move_left(shift, ctrl);
+        ensure_caret_visible();
         invalidate();
         return true;
     }
     if (ev.keycode == KEY_RIGHT) {
-        caret_ = utf8_next_boundary(text_.c_str(), text_.size(), caret_);
+        doc_.move_right(shift, ctrl);
+        ensure_caret_visible();
+        invalidate();
+        return true;
+    }
+    if (ev.keycode == KEY_UP && multiline_) {
+        doc_.move_up(shift);
+        invalidate();
+        return true;
+    }
+    if (ev.keycode == KEY_DOWN && multiline_) {
+        doc_.move_down(shift);
         invalidate();
         return true;
     }
     if (ev.keycode == KEY_HOME) {
-        caret_ = 0;
+        doc_.move_home(shift, ctrl);
+        ensure_caret_visible();
         invalidate();
         return true;
     }
     if (ev.keycode == KEY_END) {
-        caret_ = text_.size();
+        doc_.move_end(shift, ctrl);
+        ensure_caret_visible();
         invalidate();
         return true;
     }
     if (ev.keycode == KEY_BACKSPACE) {
-        delete_backward();
+        if (!read_only_ && doc_.delete_backward(ctrl)) {
+            notify_changed();
+        }
         return true;
     }
     if (ev.keycode == KEY_DELETE) {
-        delete_forward();
+        if (!read_only_ && doc_.delete_forward(ctrl)) {
+            notify_changed();
+        }
         return true;
     }
     if (ev.keycode == KEY_ENTER || ev.keycode == KEY_KPENTER) {
         if (multiline_) {
-            insert_text("\n", 1);
+            if (!read_only_ && doc_.insert("\n", 1, false)) {
+                notify_changed();
+            }
         } else if (on_submit) {
-            on_submit(text_);
+            on_submit(doc_.text());
         }
         return true;
     }
-    if (ev.utf8_len > 0) {
-        insert_text(ev.utf8, ev.utf8_len);
+    if (!ctrl && ev.utf8_len > 0) {
+        if (!read_only_ && doc_.insert(ev.utf8, ev.utf8_len, true)) {
+            notify_changed();
+        }
         return true;
     }
     return false;
 }
 
-void TextBox::on_focus_changed(bool) {
+void TextBox::on_focus_changed(bool focused) {
+    if (!focused) {
+        doc_.cancel_preedit();
+        selecting_ = false;
+    }
     invalidate();
 }
 
