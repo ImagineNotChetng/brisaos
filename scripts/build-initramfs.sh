@@ -103,6 +103,7 @@ for src in \
     "$PROJECT_ROOT/src/ui/widget.cpp" \
     "$PROJECT_ROOT/src/ui/layout.cpp" \
     "$PROJECT_ROOT/src/ui/font_manager.cpp" \
+    "$PROJECT_ROOT/src/ui/text_edit.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_basic.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_views.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_overlay.cpp"; do
