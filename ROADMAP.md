@@ -237,7 +237,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 - [x] **9.1** **[DECISION]** Build our own toolkit or base it on an existing one. Record decision. See [ADR 0017](docs/decisions/0017-ui-toolkit.md).
 - [x] **9.2** Event loop, timers, and client connection to the compositor.
 - [x] **9.3** Layout system: rows, columns, grids, padding, alignment, scrolling.
-- [ ] **9.4** Basic widgets: label, button, text box, checkbox, radio, toggle switch, slider, combo box, list, tree, tabs, progress bar, scroll bar, menu, context menu, dialog.
+- [x] **9.4** Basic widgets: label, button, text box, checkbox, radio, toggle switch, slider, combo box, list, tree, tabs, progress bar, scroll bar, menu, context menu, dialog.
 - [ ] **9.5** Text input: selection, copy/paste, undo, IME-ready design, Unicode.
 - [ ] **9.6** Theme engine with Windows 11-inspired design tokens: rounded corners, Mica/Acrylic-like translucency, light and dark modes, accent color, a Fluent-like icon set with redistributable licensing (original icons, not copied from Windows).
 - [ ] **9.7** Animations: easing curves, transitions for open/close/minimize.

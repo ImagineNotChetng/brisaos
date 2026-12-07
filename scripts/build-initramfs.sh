@@ -101,7 +101,11 @@ for src in \
     "$PROJECT_ROOT/src/ui/loop.cpp" \
     "$PROJECT_ROOT/src/ui/app.cpp" \
     "$PROJECT_ROOT/src/ui/widget.cpp" \
-    "$PROJECT_ROOT/src/ui/layout.cpp"; do
+    "$PROJECT_ROOT/src/ui/layout.cpp" \
+    "$PROJECT_ROOT/src/ui/font_manager.cpp" \
+    "$PROJECT_ROOT/src/ui/widgets_basic.cpp" \
+    "$PROJECT_ROOT/src/ui/widgets_views.cpp" \
+    "$PROJECT_ROOT/src/ui/widgets_overlay.cpp"; do
     obj="$UI_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${WAYLAND_INC[@]}" \
         -isystem "$BUILD_DIR/xkbcommon/include" -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/ui" \

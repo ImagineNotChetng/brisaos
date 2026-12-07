@@ -683,7 +683,32 @@ bool WidgetHost::dispatch_wheel(const WheelEvent &ev) {
 }
 
 bool WidgetHost::dispatch_key(const KeyEvent &ev) {
-    /* Route key events to focused widget, bubbling up to ancestors and active overlay. */
+    /* If a modal overlay is active, trap keyboard dispatch inside the topmost modal overlay. */
+    Widget *modal_ov = nullptr;
+    for (size_t i = overlays_.size(); i > 0; i--) {
+        Widget *ov = overlays_[i - 1].widget;
+        if (ov && ov->visible() && overlays_[i - 1].modal) {
+            modal_ov = ov;
+            break;
+        }
+    }
+    if (modal_ov) {
+        if (focused_ && is_descendant_of(focused_, modal_ov)) {
+            Widget *cur = focused_;
+            while (cur) {
+                if (cur->effectively_enabled() && cur->on_key(ev)) {
+                    return true;
+                }
+                if (cur == modal_ov) {
+                    return false;
+                }
+                cur = cur->parent();
+            }
+        }
+        return modal_ov->effectively_enabled() ? modal_ov->on_key(ev) : false;
+    }
+
+    /* Route key events to focused widget, bubbling up to ancestors and non-modal overlays. */
     Widget *cur = focused_;
     while (cur) {
         if (cur->effectively_enabled() && cur->on_key(ev)) {
@@ -695,9 +720,6 @@ bool WidgetHost::dispatch_key(const KeyEvent &ev) {
         Widget *ov = overlays_[i - 1].widget;
         if (ov && ov->visible() && ov->effectively_enabled() && ov->on_key(ev)) {
             return true;
-        }
-        if (overlays_[i - 1].modal) {
-            return false;
         }
     }
     if (root_ && root_->visible() && root_->effectively_enabled() && root_ != focused_) {
