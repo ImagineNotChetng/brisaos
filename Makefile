@@ -4,11 +4,11 @@ DISK_IMG  := $(BUILD_DIR)/winlinux.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/gfx/drm.c src/gfx/drmtest.c src/gfx/keymap.c src/gfx/input.c src/gfx/inputtest.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
-UI_SOURCES   := src/ui/base.cpp src/ui/loop.cpp src/ui/app.cpp src/ui/widget.cpp src/ui/layout.cpp src/ui/font_manager.cpp src/ui/text_edit.cpp src/ui/theme.cpp src/ui/icons.cpp src/ui/widgets_basic.cpp src/ui/widgets_views.cpp src/ui/widgets_overlay.cpp
-UI_HEADERS   := src/ui/base.hpp src/ui/event.hpp src/ui/loop.hpp src/ui/app.hpp src/ui/widget.hpp src/ui/layout.hpp src/ui/font_manager.hpp src/ui/text_edit.hpp src/ui/theme.hpp src/ui/icons.hpp src/ui/widgets.hpp
+UI_SOURCES   := src/ui/base.cpp src/ui/loop.cpp src/ui/app.cpp src/ui/widget.cpp src/ui/layout.cpp src/ui/font_manager.cpp src/ui/text_edit.cpp src/ui/theme.cpp src/ui/icons.cpp src/ui/animation.cpp src/ui/widgets_basic.cpp src/ui/widgets_views.cpp src/ui/widgets_overlay.cpp
+UI_HEADERS   := src/ui/base.hpp src/ui/event.hpp src/ui/loop.hpp src/ui/app.hpp src/ui/widget.hpp src/ui/layout.hpp src/ui/font_manager.hpp src/ui/text_edit.hpp src/ui/theme.hpp src/ui/icons.hpp src/ui/animation.hpp src/ui/widgets.hpp
 CXX_SOURCES  := src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp src/gfx/cursor.cpp src/gfx/demo_scene.cpp src/gfx/gfxdemo.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/gbm_output.cpp src/compositor/vt.cpp src/compositor/compositor.cpp src/compositor/xdg_wm.cpp src/compositor/respawn.cpp src/compositor/main.cpp $(UI_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c tests/test_net.c tests/test_dns.c tests/test_gfx.c tests/test_gfx_input.c tests/test_wl_client.c
-CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp tests/test_cursor.cpp tests/test_gfxdemo.cpp tests/test_compositor.cpp tests/test_ui_core.cpp tests/test_ui_layout.cpp tests/test_ui_widgets.cpp tests/test_ui_text_input.cpp tests/test_ui_theme.cpp
+CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp tests/test_cursor.cpp tests/test_gfxdemo.cpp tests/test_compositor.cpp tests/test_ui_core.cpp tests/test_ui_layout.cpp tests/test_ui_widgets.cpp tests/test_ui_text_input.cpp tests/test_ui_theme.cpp tests/test_ui_animation.cpp
 MUSL_CXX     := REALGCC=g++ musl-gcc
 CXXFLAGS     := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2
 TEXT_INC     := -isystem $(BUILD_DIR)/freetype/include -isystem $(BUILD_DIR)/harfbuzz/include
@@ -106,6 +106,8 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_ui_text_input
 	$(MUSL_CXX) -static $(CXXFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) -Isrc/gfx -Isrc/ui tests/test_ui_theme.cpp $(BUILD_DIR)/libui.a src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp $(WAYLAND_CLIENT_LIBS) $(XKB_LIBS) $(TEXT_LIBS) $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_ui_theme
 	./$(BUILD_DIR)/test_ui_theme
+	$(MUSL_CXX) -static $(CXXFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) -Isrc/gfx -Isrc/ui tests/test_ui_animation.cpp $(BUILD_DIR)/libui.a src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp $(WAYLAND_CLIENT_LIBS) $(XKB_LIBS) $(TEXT_LIBS) $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_ui_animation
+	./$(BUILD_DIR)/test_ui_animation
 	python3 tests/test_screenshot_harness.py
 
 # Headless QEMU screenshot regression tests against tests/screenshots/*.png.

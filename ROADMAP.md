@@ -240,7 +240,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 - [x] **9.4** Basic widgets: label, button, text box, checkbox, radio, toggle switch, slider, combo box, list, tree, tabs, progress bar, scroll bar, menu, context menu, dialog.
 - [x] **9.5** Text input: selection, copy/paste, undo, IME-ready design, Unicode.
 - [x] **9.6** Theme engine with Windows 11-inspired design tokens: rounded corners, Mica/Acrylic-like translucency, light and dark modes, accent color, a Fluent-like icon set with redistributable licensing (original icons, not copied from Windows).
-- [ ] **9.7** Animations: easing curves, transitions for open/close/minimize.
+- [x] **9.7** Animations: easing curves, transitions for open/close/minimize.
 - [ ] **9.8** Accessibility basics: keyboard navigation everywhere, focus indicators, high contrast mode, text scaling.
 - [ ] **9.9** Localization: translatable strings; ship English and Spanish.
 - [ ] **9.10** Widget gallery app to view every widget in both themes; used for screenshot tests.
