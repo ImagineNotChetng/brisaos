@@ -1,0 +1,69 @@
+# WinLinux UI Toolkit — English (en) string catalog
+
+common.ok = OK
+common.cancel = Cancel
+common.yes = Yes
+common.no = No
+common.close = Close
+common.apply = Apply
+common.save = Save
+common.open = Open
+common.delete = Delete
+common.search = Search
+common.settings = Settings
+common.help = Help
+common.on = On
+common.off = Off
+
+edit.cut = Cut
+edit.copy = Copy
+edit.paste = Paste
+edit.select_all = Select All
+edit.undo = Undo
+edit.redo = Redo
+
+menu.file = File
+menu.edit = Edit
+menu.view = View
+menu.help = Help
+menu.new = New
+menu.exit = Exit
+menu.about = About WinLinux
+
+theme.light = Light
+theme.dark = Dark
+theme.high_contrast = High Contrast
+theme.accent = Accent color
+
+a11y.text_scale = Text scale
+lang.label = Language
+lang.en = English
+lang.es = Spanish
+
+items.one = {0} item
+items.other = {0} items
+status.selected = Selected {0} in {1}
+
+gallery.title = WinLinux UI Gallery
+gallery.subtitle = Fluent-inspired native C++ widget toolkit
+gallery.section.buttons = Buttons & Toggles
+gallery.section.inputs = Text & Selection
+gallery.section.views = Lists, Trees & Tabs
+gallery.btn.primary = Primary Action
+gallery.btn.standard = Standard
+gallery.btn.subtle = Subtle
+gallery.btn.disabled = Disabled
+gallery.btn.dialog = Open Dialog
+gallery.textbox.placeholder = Type UTF-8 text here...
+gallery.checkbox.checked = Enable Mica surface
+gallery.checkbox.indeterminate = Sync optional data
+gallery.radio.a = Balanced power
+gallery.radio.b = High performance
+gallery.toggle.label = Notifications
+gallery.slider.label = Volume: {0}%
+gallery.tab.general = General
+gallery.tab.details = Details
+gallery.tab.content.general = Interactive controls with keyboard focus and HiDPI scaling.
+gallery.tab.content.details = Zero external runtime dependencies, ~0% idle CPU.
+gallery.dialog.title = Save Changes
+gallery.dialog.message = Do you want to apply the current theme and layout preferences?

@@ -109,6 +109,7 @@ for src in \
     "$PROJECT_ROOT/src/ui/icons.cpp" \
     "$PROJECT_ROOT/src/ui/animation.cpp" \
     "$PROJECT_ROOT/src/ui/a11y.cpp" \
+    "$PROJECT_ROOT/src/ui/i18n.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_basic.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_views.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_overlay.cpp"; do
@@ -194,6 +195,9 @@ chmod 0644 "$STAGE_DIR/usr/share/fonts/"*
 mkdir -p "$STAGE_DIR/usr/share/icons"
 cp "$PROJECT_ROOT/share/icons/"*.svg "$PROJECT_ROOT/share/icons/LICENSE.txt" "$STAGE_DIR/usr/share/icons/"
 chmod 0644 "$STAGE_DIR/usr/share/icons/"*
+mkdir -p "$STAGE_DIR/usr/share/locale"
+cp "$PROJECT_ROOT/share/locale/"*.lang "$STAGE_DIR/usr/share/locale/"
+chmod 0644 "$STAGE_DIR/usr/share/locale/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do
