@@ -1,4 +1,6 @@
 #include "widgets.hpp"
+#include "icons.hpp"
+#include "theme.hpp"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -228,16 +230,29 @@ void Button::paint(PaintContext &ctx) {
     }
 
     const gfx::Font *f = fonts().get_style(TextStyle::Body, ctx.scale_120());
+    bool has_icon = !icon_name_.empty();
+    int32_t icon_sz = 16;
+    int32_t lw = 0;
+    int32_t lh = f ? phys_to_logical(f->line_height(), ctx.scale_120()) : 16;
     if (f && !label_.empty()) {
         gfx::TextMetrics pm = f->measure_text(label_.c_str());
-        int32_t lw = phys_to_logical(pm.width, ctx.scale_120());
-        int32_t lh = phys_to_logical(f->line_height(), ctx.scale_120());
-        int32_t tx = bounds_.x + ui::max(padding_.left, (bounds_.w - lw) / 2);
-        int32_t ty = bounds_.y + ui::max(0, (bounds_.h - lh) / 2);
-        if (ctx.push_clip(bounds_)) {
-            ctx.draw_text(*f, tx, ty, label_.c_str(), fg);
-            ctx.pop_clip();
+        lw = phys_to_logical(pm.width, ctx.scale_120());
+    }
+    int32_t gap = (has_icon && !label_.empty()) ? 6 : 0;
+    int32_t total_w = (has_icon ? icon_sz : 0) + gap + lw;
+    int32_t start_x = bounds_.x + ui::max(padding_.left, (bounds_.w - total_w) / 2);
+
+    if (ctx.push_clip(bounds_)) {
+        if (has_icon) {
+            int32_t iy = bounds_.y + ui::max(0, (bounds_.h - icon_sz) / 2);
+            icons().draw(ctx, icon_name_.c_str(), start_x, iy, icon_sz, fg);
+            start_x += icon_sz + gap;
         }
+        if (f && !label_.empty()) {
+            int32_t ty = bounds_.y + ui::max(0, (bounds_.h - lh) / 2);
+            ctx.draw_text(*f, start_x, ty, label_.c_str(), fg);
+        }
+        ctx.pop_clip();
     }
 
     if (focus_visible_) {

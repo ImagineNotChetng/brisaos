@@ -1,4 +1,5 @@
 #include "widgets.hpp"
+#include "theme.hpp"
 
 #include <linux/input-event-codes.h>
 
@@ -156,11 +157,11 @@ void ContextMenu::paint(PaintContext &ctx) {
         return;
     }
     const WidgetPalette &pal = active_palette();
-    ctx.fill_rounded_rect(
-        gfx::Rect{panel_rect_.x + 2, panel_rect_.y + 3, panel_rect_.w, panel_rect_.h},
-        pal.radius_overlay, gfx::Color::rgba(0, 0, 0, 32));
-    ctx.fill_rounded_rect(panel_rect_, pal.radius_overlay, pal.flyout_bg);
-    ctx.stroke_rounded_rect(panel_rect_, pal.radius_overlay, pal.border_width, pal.ctrl_border);
+    const ThemeTokens &th = active_theme();
+    draw_elevation_shadow(ctx.canvas(), ctx.to_phys_rect(panel_rect_),
+                          ctx.to_phys(pal.radius_overlay), 3);
+    draw_acrylic_surface(ctx.canvas(), ctx.to_phys_rect(panel_rect_),
+                         ctx.to_phys(pal.radius_overlay), th);
 
     const gfx::Font *f = fonts().get_style(TextStyle::Body, ctx.scale_120());
     const gfx::Font *fc = fonts().get_style(TextStyle::Caption, ctx.scale_120());
@@ -541,9 +542,8 @@ void Dialog::paint(PaintContext &ctx) {
     ctx.fill_rect(bounds_, pal.scrim);
 
     /* Elevated card with footer band. */
-    ctx.fill_rounded_rect(
-        gfx::Rect{card_rect_.x + 2, card_rect_.y + 4, card_rect_.w, card_rect_.h},
-        pal.radius_overlay, gfx::Color::rgba(0, 0, 0, 48));
+    draw_elevation_shadow(ctx.canvas(), ctx.to_phys_rect(card_rect_),
+                          ctx.to_phys(pal.radius_overlay), 4);
     ctx.fill_rounded_rect(card_rect_, pal.radius_overlay, pal.surface_bg);
     ctx.stroke_rounded_rect(card_rect_, pal.radius_overlay, pal.border_width, pal.ctrl_border);
 
