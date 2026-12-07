@@ -244,7 +244,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 - [x] **9.8** Accessibility basics: keyboard navigation everywhere, focus indicators, high contrast mode, text scaling.
 - [x] **9.9** Localization: translatable strings; ship English and Spanish.
 - [x] **9.10** Widget gallery app to view every widget in both themes; used for screenshot tests.
-- [ ] **9.11** Document the toolkit API in `docs/14-ui-toolkit.md`.
+- [x] **9.11** Document the toolkit API in `docs/14-ui-toolkit.md`.
 
 ---
 
