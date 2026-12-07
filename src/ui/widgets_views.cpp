@@ -1,4 +1,6 @@
 #include "widgets.hpp"
+#include "icons.hpp"
+#include "theme.hpp"
 
 #include <linux/input-event-codes.h>
 
@@ -59,11 +61,11 @@ class ComboBox::DropdownOverlay : public Widget {
 
     void paint(PaintContext &ctx) override {
         const WidgetPalette &pal = active_palette();
-        ctx.fill_rounded_rect(
-            gfx::Rect{panel_.x + 1, panel_.y + 2, panel_.w, panel_.h}, pal.radius_overlay,
-            gfx::Color::rgba(0, 0, 0, 28));
-        ctx.fill_rounded_rect(panel_, pal.radius_overlay, pal.flyout_bg);
-        ctx.stroke_rounded_rect(panel_, pal.radius_overlay, pal.border_width, pal.ctrl_border);
+        const ThemeTokens &th = active_theme();
+        draw_elevation_shadow(ctx.canvas(), ctx.to_phys_rect(panel_),
+                              ctx.to_phys(pal.radius_overlay), 2);
+        draw_acrylic_surface(ctx.canvas(), ctx.to_phys_rect(panel_),
+                             ctx.to_phys(pal.radius_overlay), th);
 
         const gfx::Font *f = fonts().get_style(TextStyle::Body, ctx.scale_120());
         int32_t row_h = 30;
@@ -407,10 +409,16 @@ void ListView::paint(PaintContext &ctx) {
             } else if (idx == hovered_row_) {
                 ctx.fill_rounded_rect(row, 4, pal.ctrl_hover);
             }
+            int32_t text_x = row.x + 12;
+            gfx::Color fg = effectively_enabled() ? pal.text_primary : pal.text_disabled;
+            if (!items_[i].icon.empty()) {
+                icons().draw(ctx, items_[i].icon.c_str(), text_x,
+                             row.y + ui::max(0, (row.h - 16) / 2), 16, fg);
+                text_x += 22;
+            }
             if (f) {
-                ctx.draw_text(*f, row.x + 12, row.y + ui::max(0, (row.h - lh) / 2),
-                              items_[i].text.c_str(),
-                              effectively_enabled() ? pal.text_primary : pal.text_disabled);
+                ctx.draw_text(*f, text_x, row.y + ui::max(0, (row.h - lh) / 2),
+                              items_[i].text.c_str(), fg);
             }
         }
         ctx.pop_clip();
@@ -650,8 +658,14 @@ void TreeView::paint(PaintContext &ctx) {
                     draw_chevron_right(ctx, cx, cy, 6, pal.text_secondary);
                 }
             }
+            int32_t label_x = row.x + indent + 16;
+            if (!fr.node->icon.empty()) {
+                icons().draw(ctx, fr.node->icon.c_str(), label_x,
+                             row.y + ui::max(0, (row.h - 16) / 2), 16, pal.text_secondary);
+                label_x += 20;
+            }
             if (f) {
-                ctx.draw_text(*f, row.x + indent + 16, row.y + ui::max(0, (row.h - lh) / 2),
+                ctx.draw_text(*f, label_x, row.y + ui::max(0, (row.h - lh) / 2),
                               fr.node->label.c_str(), pal.text_primary);
             }
         }

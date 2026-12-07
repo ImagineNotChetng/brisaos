@@ -16,6 +16,7 @@ mkdir -p "$BUILD_DIR"
 bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
 bash "$PROJECT_ROOT/scripts/build-mbedtls.sh"
 bash "$PROJECT_ROOT/scripts/build-text-deps.sh"
+bash "$PROJECT_ROOT/scripts/build-image-libs.sh"
 bash "$PROJECT_ROOT/scripts/build-wayland.sh"
 bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
 bash "$PROJECT_ROOT/scripts/build-havoc.sh"
@@ -104,6 +105,8 @@ for src in \
     "$PROJECT_ROOT/src/ui/layout.cpp" \
     "$PROJECT_ROOT/src/ui/font_manager.cpp" \
     "$PROJECT_ROOT/src/ui/text_edit.cpp" \
+    "$PROJECT_ROOT/src/ui/theme.cpp" \
+    "$PROJECT_ROOT/src/ui/icons.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_basic.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_views.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_overlay.cpp"; do
@@ -186,6 +189,9 @@ chmod 0644 "$STAGE_DIR/usr/share/keymaps/"*.map "$STAGE_DIR/etc/keymap"
 mkdir -p "$STAGE_DIR/usr/share/fonts"
 cp "$BUILD_DIR/fonts/"* "$STAGE_DIR/usr/share/fonts/"
 chmod 0644 "$STAGE_DIR/usr/share/fonts/"*
+mkdir -p "$STAGE_DIR/usr/share/icons"
+cp "$PROJECT_ROOT/share/icons/"*.svg "$PROJECT_ROOT/share/icons/LICENSE.txt" "$STAGE_DIR/usr/share/icons/"
+chmod 0644 "$STAGE_DIR/usr/share/icons/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do
