@@ -92,6 +92,22 @@ musl-gcc -no-pie -Wl,-rpath,/lib -Wl,--gc-sections \
     "$BUILD_DIR/gfx_drm.o" "$BUILD_DIR/gfx_input.o" "$BUILD_DIR/gfx_keymap.o" \
     "${WAYLAND_SERVER_LIBS[@]}" "${TEXT_LIBS[@]}" -lm -o "$BUILD_DIR/compositor"
 
+UI_OBJ_DIR="$BUILD_DIR/ui_obj"
+rm -rf "$UI_OBJ_DIR" "$BUILD_DIR/libui.a"
+mkdir -p "$UI_OBJ_DIR"
+UI_OBJS=()
+for src in \
+    "$PROJECT_ROOT/src/ui/base.cpp" \
+    "$PROJECT_ROOT/src/ui/loop.cpp" \
+    "$PROJECT_ROOT/src/ui/app.cpp"; do
+    obj="$UI_OBJ_DIR/$(basename "${src%.cpp}").o"
+    REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${WAYLAND_INC[@]}" \
+        -isystem "$BUILD_DIR/xkbcommon/include" -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/ui" \
+        -c "$src" -o "$obj"
+    UI_OBJS+=("$obj")
+done
+ar rcs "$BUILD_DIR/libui.a" "${UI_OBJS[@]}"
+
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
