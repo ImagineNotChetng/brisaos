@@ -188,6 +188,7 @@ class ScrollView : public Widget {
 
     /* Scrolls just enough to bring target_rect (window-logical coords) into the viewport. */
     void scroll_into_view(gfx::Rect target_rect);
+    void ensure_child_visible(gfx::Rect child_rect) override { scroll_into_view(child_rect); }
 
     Size measure(Size available) override;
     void arrange(gfx::Rect bounds) override;

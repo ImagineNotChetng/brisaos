@@ -108,6 +108,7 @@ for src in \
     "$PROJECT_ROOT/src/ui/theme.cpp" \
     "$PROJECT_ROOT/src/ui/icons.cpp" \
     "$PROJECT_ROOT/src/ui/animation.cpp" \
+    "$PROJECT_ROOT/src/ui/a11y.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_basic.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_views.cpp" \
     "$PROJECT_ROOT/src/ui/widgets_overlay.cpp"; do

@@ -1,6 +1,8 @@
 #include "widget.hpp"
+#include "a11y.hpp"
 #include "app.hpp"
 
+#include <linux/input-event-codes.h>
 #include <string.h>
 
 namespace ui {
@@ -463,14 +465,19 @@ void Widget::on_focus_changed(bool) {}
 
 void Widget::on_hover_changed(bool) {}
 
+void Widget::ensure_child_visible(gfx::Rect) {}
+
 /* ---------------- WidgetHost ---------------- */
 
 WidgetHost::WidgetHost()
     : window_(nullptr), root_(nullptr), owns_root_(false), bg_color_(gfx::Color::rgba(0, 0, 0, 0)),
       width_(0), height_(0), layout_dirty_(true), hovered_(nullptr), captured_(nullptr),
-      focused_(nullptr) {}
+      focused_(nullptr) {
+    a11y().register_host(this);
+}
 
 WidgetHost::~WidgetHost() {
+    a11y().unregister_host(this);
     overlays_.clear();
     if (root_) {
         root_->set_host_recursive(nullptr);
@@ -683,6 +690,15 @@ bool WidgetHost::dispatch_wheel(const WheelEvent &ev) {
 }
 
 bool WidgetHost::dispatch_key(const KeyEvent &ev) {
+    /* Tab / Shift+Tab moves keyboard focus within the active modal scope or root tree. */
+    if (ev.kind == KeyEventKind::Down && ev.keycode == KEY_TAB &&
+        (ev.modifiers & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0) {
+        bool reverse = (ev.modifiers & MOD_SHIFT) != 0;
+        if (move_focus_tab(this, reverse) != nullptr) {
+            return true;
+        }
+    }
+
     /* If a modal overlay is active, trap keyboard dispatch inside the topmost modal overlay. */
     Widget *modal_ov = nullptr;
     for (size_t i = overlays_.size(); i > 0; i--) {
@@ -732,9 +748,10 @@ void WidgetHost::set_focus(Widget *w, bool via_keyboard) {
     if (w && (!w->focusable() || !w->effectively_enabled())) {
         w = nullptr;
     }
+    bool show_ring = via_keyboard || a11y().always_show_focus_ring();
     if (focused_ == w) {
-        if (focused_ && focused_->focus_visible_ != via_keyboard) {
-            focused_->focus_visible_ = via_keyboard;
+        if (focused_ && focused_->focus_visible_ != show_ring) {
+            focused_->focus_visible_ = show_ring;
             focused_->invalidate();
         }
         return;
@@ -749,7 +766,7 @@ void WidgetHost::set_focus(Widget *w, bool via_keyboard) {
     }
     if (focused_) {
         focused_->focused_ = true;
-        focused_->focus_visible_ = via_keyboard;
+        focused_->focus_visible_ = show_ring;
         focused_->on_focus_changed(true);
         focused_->invalidate();
     }
@@ -793,6 +810,16 @@ bool WidgetHost::has_modal_overlay() const {
         }
     }
     return false;
+}
+
+Widget *WidgetHost::focus_scope_root() const {
+    for (size_t i = overlays_.size(); i > 0; i--) {
+        if (overlays_[i - 1].modal && overlays_[i - 1].widget &&
+            overlays_[i - 1].widget->visible()) {
+            return overlays_[i - 1].widget;
+        }
+    }
+    return root_;
 }
 
 void WidgetHost::notify_widget_destroyed(Widget *w) {

@@ -201,6 +201,7 @@ class Widget {
     virtual bool on_key(const KeyEvent &ev);
     virtual void on_focus_changed(bool focused);
     virtual void on_hover_changed(bool hovered);
+    virtual void ensure_child_visible(gfx::Rect child_rect);
 
     /* Clamps a desired size to fixed/min/max constraints. */
     Size apply_constraints(Size desired) const;
@@ -300,6 +301,7 @@ class WidgetHost {
     void push_overlay(Widget *overlay, bool modal = false);
     void remove_overlay(Widget *overlay);
     bool has_modal_overlay() const;
+    Widget *focus_scope_root() const;
 
     /* Called when a widget is destroyed to clear dangling hover/focus/capture references. */
     void notify_widget_destroyed(Widget *w);
