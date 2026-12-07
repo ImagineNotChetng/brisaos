@@ -350,6 +350,9 @@ void MenuBar::paint(PaintContext &ctx) {
                           menus_[i].title.c_str(), pal.text_primary);
         }
     }
+    if (focus_visible_) {
+        draw_focus_indicator(ctx, bounds_, 2);
+    }
 }
 
 bool MenuBar::on_pointer(const PointerEvent &ev) {
