@@ -235,7 +235,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 Goal: one C++ toolkit that all native apps and the desktop use, with the Windows 11 look.
 
 - [x] **9.1** **[DECISION]** Build our own toolkit or base it on an existing one. Record decision. See [ADR 0017](docs/decisions/0017-ui-toolkit.md).
-- [ ] **9.2** Event loop, timers, and client connection to the compositor.
+- [x] **9.2** Event loop, timers, and client connection to the compositor.
 - [ ] **9.3** Layout system: rows, columns, grids, padding, alignment, scrolling.
 - [ ] **9.4** Basic widgets: label, button, text box, checkbox, radio, toggle switch, slider, combo box, list, tree, tabs, progress bar, scroll bar, menu, context menu, dialog.
 - [ ] **9.5** Text input: selection, copy/paste, undo, IME-ready design, Unicode.

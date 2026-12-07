@@ -1,0 +1,1746 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "app.hpp"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <fractional-scale-v1-client-protocol.h>
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <viewporter-client-protocol.h>
+#include <wayland-client.h>
+#include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-shell-client-protocol.h>
+#include <xkbcommon/xkbcommon.h>
+
+namespace ui {
+
+namespace {
+
+constexpr uint32_t DOUBLE_CLICK_MS = 400u;
+constexpr int32_t DOUBLE_CLICK_DIST = 4;
+
+int create_shm_file(size_t size) {
+    int fd = memfd_create("winlinux-ui-shm", MFD_CLOEXEC);
+    if (fd < 0) {
+        char tmpl[] = "/tmp/winlinux-ui-shm-XXXXXX";
+        fd = mkostemp(tmpl, O_CLOEXEC);
+        if (fd >= 0) {
+            unlink(tmpl);
+        }
+    }
+    if (fd < 0) {
+        return -1;
+    }
+    if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+uint32_t premultiply_pixel(uint32_t px) {
+    uint32_t a = (px >> 24) & 0xffu;
+    if (a == 255u) {
+        return px;
+    }
+    if (a == 0u) {
+        return 0u;
+    }
+    uint32_t r = (((px >> 16) & 0xffu) * a + 127u) / 255u;
+    uint32_t g = (((px >> 8) & 0xffu) * a + 127u) / 255u;
+    uint32_t b = ((px & 0xffu) * a + 127u) / 255u;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+void premultiply_rect(uint32_t *pixels, int32_t stride_px, gfx::Rect r) {
+    if (r.empty()) {
+        return;
+    }
+    for (int32_t y = r.y; y < r.y + r.h; y++) {
+        uint32_t *row = pixels + static_cast<size_t>(y) * static_cast<size_t>(stride_px);
+        for (int32_t x = r.x; x < r.x + r.w; x++) {
+            row[x] = premultiply_pixel(row[x]);
+        }
+    }
+}
+
+void clear_rect_zero(uint32_t *pixels, int32_t stride_px, gfx::Rect r) {
+    if (r.empty()) {
+        return;
+    }
+    for (int32_t y = r.y; y < r.y + r.h; y++) {
+        uint32_t *row = pixels + static_cast<size_t>(y) * static_cast<size_t>(stride_px);
+        memset(row + r.x, 0, static_cast<size_t>(r.w) * sizeof(uint32_t));
+    }
+}
+
+gfx::Rect logical_damage_to_phys_rect(gfx::Rect r, uint32_t scale_120, int32_t phys_w,
+                                      int32_t phys_h) {
+    if (r.empty() || phys_w <= 0 || phys_h <= 0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    if (scale_120 <= 120u) {
+        return r.intersect(gfx::Rect{0, 0, phys_w, phys_h});
+    }
+    int64_t x0 = (static_cast<int64_t>(r.x) * scale_120) / 120 - 1;
+    int64_t y0 = (static_cast<int64_t>(r.y) * scale_120) / 120 - 1;
+    int64_t x1 = (static_cast<int64_t>(r.x + r.w) * scale_120 + 119) / 120 + 1;
+    int64_t y1 = (static_cast<int64_t>(r.y + r.h) * scale_120 + 119) / 120 + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > phys_w) x1 = phys_w;
+    if (y1 > phys_h) y1 = phys_h;
+    if (x1 <= x0 || y1 <= y0) {
+        return gfx::Rect{0, 0, 0, 0};
+    }
+    return gfx::Rect{static_cast<int32_t>(x0), static_cast<int32_t>(y0),
+                     static_cast<int32_t>(x1 - x0), static_cast<int32_t>(y1 - y0)};
+}
+
+MouseButton linux_button_to_mouse(uint32_t button) {
+    switch (button) {
+    case BTN_LEFT:
+        return MouseButton::Left;
+    case BTN_RIGHT:
+        return MouseButton::Right;
+    case BTN_MIDDLE:
+        return MouseButton::Middle;
+    default:
+        return MouseButton::None;
+    }
+}
+
+void on_shm_buffer_release(void *data, struct wl_buffer *buffer) {
+    static_cast<ShmSurface *>(data)->on_buffer_released(buffer);
+}
+
+const struct wl_buffer_listener SHM_BUFFER_LISTENER = {
+    on_shm_buffer_release,
+};
+
+void on_output_geometry(void *, struct wl_output *, int32_t, int32_t, int32_t, int32_t, int32_t,
+                        const char *, const char *, int32_t) {}
+void on_output_mode(void *, struct wl_output *, uint32_t, int32_t, int32_t, int32_t) {}
+void on_output_done(void *, struct wl_output *) {}
+void on_output_scale(void *data, struct wl_output *, int32_t factor) {
+    if (data && factor > 0) {
+        *static_cast<int32_t *>(data) = factor;
+    }
+}
+void on_output_name(void *, struct wl_output *, const char *) {}
+void on_output_description(void *, struct wl_output *, const char *) {}
+
+const struct wl_output_listener *output_listener() {
+    static struct wl_output_listener l;
+    l.geometry = on_output_geometry;
+    l.mode = on_output_mode;
+    l.done = on_output_done;
+    l.scale = on_output_scale;
+    l.name = on_output_name;
+    l.description = on_output_description;
+    return &l;
+}
+
+void on_toplevel_configure_bounds(void *, struct xdg_toplevel *, int32_t, int32_t) {}
+void on_toplevel_wm_capabilities(void *, struct xdg_toplevel *, struct wl_array *) {}
+void on_popup_repositioned(void *, struct xdg_popup *, uint32_t) {}
+
+} // namespace
+
+/* ---------------- ShmSurface ---------------- */
+
+ShmSurface::ShmSurface() : last_logical_w_(0), last_logical_h_(0), last_scale_120_(120u) {
+    for (int i = 0; i < 2; i++) {
+        slots_[i].pool = nullptr;
+        slots_[i].buffer = nullptr;
+        slots_[i].fd = -1;
+        slots_[i].pixels = nullptr;
+        slots_[i].byte_size = 0;
+        slots_[i].phys_w = 0;
+        slots_[i].phys_h = 0;
+        slots_[i].transparent = false;
+        slots_[i].busy = false;
+        slots_[i].stale_damage.clear();
+    }
+}
+
+ShmSurface::~ShmSurface() {
+    reset();
+}
+
+void ShmSurface::destroy_slot(Slot &s) {
+    if (s.buffer) {
+        wl_buffer_destroy(s.buffer);
+        s.buffer = nullptr;
+    }
+    if (s.pool) {
+        wl_shm_pool_destroy(s.pool);
+        s.pool = nullptr;
+    }
+    if (s.pixels) {
+        munmap(s.pixels, s.byte_size);
+        s.pixels = nullptr;
+    }
+    if (s.fd >= 0) {
+        close(s.fd);
+        s.fd = -1;
+    }
+    s.byte_size = 0;
+    s.phys_w = 0;
+    s.phys_h = 0;
+    s.transparent = false;
+    s.busy = false;
+    s.stale_damage.clear();
+}
+
+void ShmSurface::reset() {
+    destroy_slot(slots_[0]);
+    destroy_slot(slots_[1]);
+    pending_damage_.clear();
+    last_logical_w_ = 0;
+    last_logical_h_ = 0;
+    last_scale_120_ = 120u;
+}
+
+void ShmSurface::invalidate_all() {
+    pending_damage_.add_all();
+}
+
+void ShmSurface::invalidate_rect(gfx::Rect logical_rect) {
+    pending_damage_.add(logical_rect);
+}
+
+bool ShmSurface::ensure_slot(Slot &s, struct wl_shm *shm, int32_t phys_w, int32_t phys_h,
+                             bool transparent) {
+    if (s.buffer && s.phys_w == phys_w && s.phys_h == phys_h && s.transparent == transparent) {
+        return true;
+    }
+    destroy_slot(s);
+    if (phys_w <= 0 || phys_h <= 0 || !shm) {
+        return false;
+    }
+    uint64_t stride = static_cast<uint64_t>(phys_w) * 4ull;
+    uint64_t bytes = stride * static_cast<uint64_t>(phys_h);
+    if (bytes == 0 || bytes > (256ull * 1024ull * 1024ull)) {
+        return false;
+    }
+    int fd = create_shm_file(static_cast<size_t>(bytes));
+    if (fd < 0) {
+        return false;
+    }
+    void *mem = mmap(nullptr, static_cast<size_t>(bytes), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, static_cast<int32_t>(bytes));
+    if (!pool) {
+        munmap(mem, static_cast<size_t>(bytes));
+        close(fd);
+        return false;
+    }
+    uint32_t fmt = transparent ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
+    struct wl_buffer *buf =
+        wl_shm_pool_create_buffer(pool, 0, phys_w, phys_h, static_cast<int32_t>(stride), fmt);
+    if (!buf) {
+        wl_shm_pool_destroy(pool);
+        munmap(mem, static_cast<size_t>(bytes));
+        close(fd);
+        return false;
+    }
+    wl_buffer_add_listener(buf, &SHM_BUFFER_LISTENER, this);
+
+    s.pool = pool;
+    s.buffer = buf;
+    s.fd = fd;
+    s.pixels = static_cast<uint32_t *>(mem);
+    s.byte_size = static_cast<size_t>(bytes);
+    s.phys_w = phys_w;
+    s.phys_h = phys_h;
+    s.transparent = transparent;
+    s.busy = false;
+    s.stale_damage.add_all();
+    return true;
+}
+
+void ShmSurface::on_buffer_released(struct wl_buffer *buf) {
+    for (int i = 0; i < 2; i++) {
+        if (slots_[i].buffer == buf) {
+            slots_[i].busy = false;
+            break;
+        }
+    }
+}
+
+bool ShmSurface::commit(struct wl_compositor *compositor, struct wl_shm *shm,
+                        struct wp_viewporter *viewporter, struct wl_surface *surface,
+                        struct wp_viewport **viewport_io, int32_t logical_w, int32_t logical_h,
+                        uint32_t scale_120, bool transparent,
+                        const Callback<void(gfx::Canvas &, gfx::Rect, uint32_t)> &paint_cb,
+                        struct wl_callback **frame_cb_out, const void *frame_listener,
+                        void *frame_data) {
+    if (!surface || !shm || logical_w <= 0 || logical_h <= 0 || pending_damage_.empty()) {
+        return false;
+    }
+    if (scale_120 == 0) {
+        scale_120 = 120u;
+    }
+    int32_t phys_w = scale_to_phys(logical_w, scale_120);
+    int32_t phys_h = scale_to_phys(logical_h, scale_120);
+    if (phys_w < 1) phys_w = 1;
+    if (phys_h < 1) phys_h = 1;
+
+    if (logical_w != last_logical_w_ || logical_h != last_logical_h_ ||
+        scale_120 != last_scale_120_) {
+        pending_damage_.add_all();
+        slots_[0].stale_damage.add_all();
+        slots_[1].stale_damage.add_all();
+        last_logical_w_ = logical_w;
+        last_logical_h_ = logical_h;
+        last_scale_120_ = scale_120;
+    }
+
+    int chosen = -1;
+    if (!slots_[0].busy) {
+        chosen = 0;
+    } else if (!slots_[1].busy) {
+        chosen = 1;
+    } else {
+        return false;
+    }
+    int other = 1 - chosen;
+    Slot &slot = slots_[chosen];
+
+    if (!ensure_slot(slot, shm, phys_w, phys_h, transparent)) {
+        return false;
+    }
+
+    DamageTracker paint_damage;
+    paint_damage.union_with(pending_damage_);
+    paint_damage.union_with(slot.stale_damage);
+
+    gfx::Rect logical_bounds{0, 0, logical_w, logical_h};
+    gfx::Rect phys_bounds{0, 0, phys_w, phys_h};
+    gfx::Rect paint_logical = paint_damage.bounding_rect(logical_bounds);
+    gfx::Rect paint_phys =
+        paint_damage.full() ? phys_bounds
+                            : logical_damage_to_phys_rect(paint_logical, scale_120, phys_w, phys_h);
+
+    if (!paint_phys.empty()) {
+        if (transparent) {
+            clear_rect_zero(slot.pixels, phys_w, paint_phys);
+        }
+        gfx::Canvas canvas(slot.pixels, phys_w, phys_h, static_cast<uint32_t>(phys_w) * 4u);
+        canvas.set_clip(paint_phys);
+        if (paint_cb) {
+            paint_cb(canvas, paint_phys, scale_120);
+        }
+        if (transparent) {
+            premultiply_rect(slot.pixels, phys_w, paint_phys);
+        }
+    }
+
+    if (viewporter && viewport_io) {
+        if (!*viewport_io) {
+            *viewport_io = wp_viewporter_get_viewport(viewporter, surface);
+        }
+        if (*viewport_io) {
+            wl_surface_set_buffer_scale(surface, 1);
+            wp_viewport_set_destination(*viewport_io, logical_w, logical_h);
+        }
+    } else {
+        int32_t int_scale = static_cast<int32_t>((scale_120 + 60u) / 120u);
+        if (int_scale < 1) int_scale = 1;
+        wl_surface_set_buffer_scale(surface, int_scale);
+    }
+
+    if (compositor) {
+        if (!transparent) {
+            struct wl_region *opaque = wl_compositor_create_region(compositor);
+            if (opaque) {
+                wl_region_add(opaque, 0, 0, logical_w, logical_h);
+                wl_surface_set_opaque_region(surface, opaque);
+                wl_region_destroy(opaque);
+            }
+        } else {
+            wl_surface_set_opaque_region(surface, nullptr);
+        }
+    }
+
+    wl_surface_attach(surface, slot.buffer, 0, 0);
+
+    if (pending_damage_.full()) {
+        wl_surface_damage_buffer(surface, 0, 0, phys_w, phys_h);
+    } else {
+        for (size_t i = 0; i < pending_damage_.count(); i++) {
+            gfx::Rect dp =
+                logical_damage_to_phys_rect(pending_damage_.rects()[i], scale_120, phys_w, phys_h);
+            if (!dp.empty()) {
+                wl_surface_damage_buffer(surface, dp.x, dp.y, dp.w, dp.h);
+            }
+        }
+    }
+
+    if (frame_cb_out && frame_listener && !*frame_cb_out) {
+        *frame_cb_out = wl_surface_frame(surface);
+        if (*frame_cb_out) {
+            wl_callback_add_listener(
+                *frame_cb_out, static_cast<const struct wl_callback_listener *>(frame_listener),
+                frame_data);
+        }
+    }
+
+    wl_surface_commit(surface);
+
+    slot.busy = true;
+    slot.stale_damage.clear();
+    slots_[other].stale_damage.union_with(pending_damage_);
+    pending_damage_.clear();
+    return true;
+}
+
+/* ---------------- Window ---------------- */
+
+void Window::cb_xdg_configure(void *data, struct xdg_surface *, uint32_t serial) {
+    static_cast<Window *>(data)->handle_xdg_configure(serial);
+}
+
+void Window::cb_toplevel_configure(void *data, struct xdg_toplevel *, int32_t w, int32_t h,
+                                   struct wl_array *states) {
+    bool active = false, maxd = false, full = false, resz = false;
+    if (states && states->data) {
+        const uint32_t *s = static_cast<const uint32_t *>(states->data);
+        size_t n = states->size / sizeof(uint32_t);
+        for (size_t i = 0; i < n; i++) {
+            if (s[i] == XDG_TOPLEVEL_STATE_ACTIVATED) active = true;
+            if (s[i] == XDG_TOPLEVEL_STATE_MAXIMIZED) maxd = true;
+            if (s[i] == XDG_TOPLEVEL_STATE_FULLSCREEN) full = true;
+            if (s[i] == XDG_TOPLEVEL_STATE_RESIZING) resz = true;
+        }
+    }
+    static_cast<Window *>(data)->handle_toplevel_configure(w, h, active, maxd, full, resz);
+}
+
+void Window::cb_toplevel_close(void *data, struct xdg_toplevel *) {
+    static_cast<Window *>(data)->handle_toplevel_close();
+}
+
+void Window::cb_deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *, uint32_t mode) {
+    static_cast<Window *>(data)->handle_deco_configure(mode);
+}
+
+void Window::cb_frac_scale(void *data, struct wp_fractional_scale_v1 *, uint32_t scale) {
+    static_cast<Window *>(data)->handle_preferred_scale(scale);
+}
+
+void Window::cb_frame_done(void *data, struct wl_callback *, uint32_t) {
+    static_cast<Window *>(data)->handle_frame_done();
+}
+
+Window::Window(App *app, const WindowOptions &opts)
+    : app_(app), surface_(nullptr), xdg_surface_(nullptr), xdg_toplevel_(nullptr),
+      xdg_deco_(nullptr), viewport_(nullptr), frac_scale_(nullptr), frame_cb_(nullptr),
+      width_(opts.width > 0 ? opts.width : 640), height_(opts.height > 0 ? opts.height : 480),
+      pending_w_(0), pending_h_(0), scale_120_(120u), transparent_(opts.transparent),
+      configured_(false), activated_(false), maximized_(false), fullscreen_(false),
+      resizing_(false), pending_activated_(false), pending_maximized_(false),
+      pending_fullscreen_(false), pending_resizing_(false), ssd_(!opts.client_side_decorations),
+      closed_(false), frame_pending_(false), frames_committed_(0) {}
+
+Window::~Window() {
+    destroy_wayland_objects();
+}
+
+bool Window::create_wayland_objects(const WindowOptions &opts) {
+    if (!app_ || !app_->compositor_ || !app_->wm_base_) {
+        return false;
+    }
+
+    static struct xdg_surface_listener xdg_surf_listener;
+    xdg_surf_listener.configure = &Window::cb_xdg_configure;
+
+    static struct xdg_toplevel_listener toplevel_listener;
+    toplevel_listener.configure = &Window::cb_toplevel_configure;
+    toplevel_listener.close = &Window::cb_toplevel_close;
+    toplevel_listener.configure_bounds = on_toplevel_configure_bounds;
+    toplevel_listener.wm_capabilities = on_toplevel_wm_capabilities;
+
+    static struct zxdg_toplevel_decoration_v1_listener deco_listener;
+    deco_listener.configure = &Window::cb_deco_configure;
+
+    static struct wp_fractional_scale_v1_listener frac_listener;
+    frac_listener.preferred_scale = &Window::cb_frac_scale;
+
+    surface_ = wl_compositor_create_surface(app_->compositor_);
+    if (!surface_) {
+        return false;
+    }
+    xdg_surface_ = xdg_wm_base_get_xdg_surface(app_->wm_base_, surface_);
+    if (!xdg_surface_) {
+        destroy_wayland_objects();
+        return false;
+    }
+    xdg_surface_add_listener(xdg_surface_, &xdg_surf_listener, this);
+
+    xdg_toplevel_ = xdg_surface_get_toplevel(xdg_surface_);
+    if (!xdg_toplevel_) {
+        destroy_wayland_objects();
+        return false;
+    }
+    xdg_toplevel_add_listener(xdg_toplevel_, &toplevel_listener, this);
+
+    if (opts.title) {
+        xdg_toplevel_set_title(xdg_toplevel_, opts.title);
+    }
+    if (opts.app_id) {
+        xdg_toplevel_set_app_id(xdg_toplevel_, opts.app_id);
+    }
+    if (opts.min_width > 0 || opts.min_height > 0) {
+        xdg_toplevel_set_min_size(xdg_toplevel_, opts.min_width, opts.min_height);
+    }
+
+    if (app_->deco_mgr_) {
+        xdg_deco_ =
+            zxdg_decoration_manager_v1_get_toplevel_decoration(app_->deco_mgr_, xdg_toplevel_);
+        if (xdg_deco_) {
+            zxdg_toplevel_decoration_v1_add_listener(xdg_deco_, &deco_listener, this);
+            uint32_t mode = opts.client_side_decorations
+                                ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                                : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+            zxdg_toplevel_decoration_v1_set_mode(xdg_deco_, mode);
+        }
+    }
+
+    if (app_->frac_scale_mgr_) {
+        frac_scale_ =
+            wp_fractional_scale_manager_v1_get_fractional_scale(app_->frac_scale_mgr_, surface_);
+        if (frac_scale_) {
+            wp_fractional_scale_v1_add_listener(frac_scale_, &frac_listener, this);
+        }
+    }
+
+    wl_surface_commit(surface_);
+    return true;
+}
+
+void Window::destroy_wayland_objects() {
+    if (frame_cb_) {
+        wl_callback_destroy(frame_cb_);
+        frame_cb_ = nullptr;
+    }
+    frame_pending_ = false;
+    shm_.reset();
+    if (frac_scale_) {
+        wp_fractional_scale_v1_destroy(frac_scale_);
+        frac_scale_ = nullptr;
+    }
+    if (viewport_) {
+        wp_viewport_destroy(viewport_);
+        viewport_ = nullptr;
+    }
+    if (xdg_deco_) {
+        zxdg_toplevel_decoration_v1_destroy(xdg_deco_);
+        xdg_deco_ = nullptr;
+    }
+    if (xdg_toplevel_) {
+        xdg_toplevel_destroy(xdg_toplevel_);
+        xdg_toplevel_ = nullptr;
+    }
+    if (xdg_surface_) {
+        xdg_surface_destroy(xdg_surface_);
+        xdg_surface_ = nullptr;
+    }
+    if (surface_) {
+        wl_surface_destroy(surface_);
+        surface_ = nullptr;
+    }
+}
+
+void Window::set_title(const char *title) {
+    if (xdg_toplevel_ && title) {
+        xdg_toplevel_set_title(xdg_toplevel_, title);
+    }
+}
+
+void Window::set_app_id(const char *app_id) {
+    if (xdg_toplevel_ && app_id) {
+        xdg_toplevel_set_app_id(xdg_toplevel_, app_id);
+    }
+}
+
+void Window::set_min_size(int32_t w, int32_t h) {
+    if (xdg_toplevel_) {
+        xdg_toplevel_set_min_size(xdg_toplevel_, w, h);
+    }
+}
+
+void Window::set_max_size(int32_t w, int32_t h) {
+    if (xdg_toplevel_) {
+        xdg_toplevel_set_max_size(xdg_toplevel_, w, h);
+    }
+}
+
+void Window::set_maximized(bool maximized) {
+    if (!xdg_toplevel_) {
+        return;
+    }
+    if (maximized) {
+        xdg_toplevel_set_maximized(xdg_toplevel_);
+    } else {
+        xdg_toplevel_unset_maximized(xdg_toplevel_);
+    }
+}
+
+void Window::set_fullscreen(bool fullscreen) {
+    if (!xdg_toplevel_) {
+        return;
+    }
+    if (fullscreen) {
+        xdg_toplevel_set_fullscreen(xdg_toplevel_, nullptr);
+    } else {
+        xdg_toplevel_unset_fullscreen(xdg_toplevel_);
+    }
+}
+
+void Window::set_minimized() {
+    if (xdg_toplevel_) {
+        xdg_toplevel_set_minimized(xdg_toplevel_);
+    }
+}
+
+void Window::start_interactive_move(uint32_t serial) {
+    if (xdg_toplevel_ && app_ && app_->seat_) {
+        xdg_toplevel_move(xdg_toplevel_, app_->seat_, serial);
+    }
+}
+
+void Window::start_interactive_resize(uint32_t serial, uint32_t edges) {
+    if (xdg_toplevel_ && app_ && app_->seat_) {
+        xdg_toplevel_resize(xdg_toplevel_, app_->seat_, serial, edges);
+    }
+}
+
+void Window::invalidate() {
+    shm_.invalidate_all();
+}
+
+void Window::invalidate_rect(gfx::Rect logical_rect) {
+    shm_.invalidate_rect(logical_rect);
+}
+
+void Window::present_if_needed() {
+    if (!configured_ || closed_ || frame_pending_ || !shm_.has_damage() || !app_) {
+        return;
+    }
+    static struct wl_callback_listener frame_listener;
+    frame_listener.done = &Window::cb_frame_done;
+
+    if (shm_.commit(app_->compositor_, app_->shm_, app_->viewporter_, surface_, &viewport_, width_,
+                    height_, scale_120_, transparent_, on_paint, &frame_cb_, &frame_listener,
+                    this)) {
+        frame_pending_ = (frame_cb_ != nullptr);
+        frames_committed_++;
+    }
+}
+
+void Window::handle_xdg_configure(uint32_t serial) {
+    xdg_surface_ack_configure(xdg_surface_, serial);
+    bool resized = false;
+    if (pending_w_ > 0 && pending_h_ > 0 && (pending_w_ != width_ || pending_h_ != height_)) {
+        width_ = pending_w_;
+        height_ = pending_h_;
+        resized = true;
+    }
+    bool focus_changed = (pending_activated_ != activated_);
+    activated_ = pending_activated_;
+    maximized_ = pending_maximized_;
+    fullscreen_ = pending_fullscreen_;
+    resizing_ = pending_resizing_;
+    bool first_cfg = !configured_;
+    configured_ = true;
+
+    if ((resized || first_cfg) && on_resize) {
+        on_resize(ResizeEvent{width_, height_, scale_120_});
+    }
+    if (focus_changed && on_focus) {
+        on_focus(activated_);
+    }
+    if (first_cfg || resized) {
+        shm_.invalidate_all();
+    }
+}
+
+void Window::handle_toplevel_configure(int32_t w, int32_t h, bool active, bool maxd, bool full,
+                                       bool resz) {
+    pending_w_ = w;
+    pending_h_ = h;
+    pending_activated_ = active;
+    pending_maximized_ = maxd;
+    pending_fullscreen_ = full;
+    pending_resizing_ = resz;
+}
+
+void Window::handle_toplevel_close() {
+    closed_ = true;
+    if (on_close) {
+        on_close();
+    }
+}
+
+void Window::handle_deco_configure(uint32_t mode) {
+    ssd_ = (mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+void Window::handle_preferred_scale(uint32_t scale_120) {
+    if (scale_120 == 0 || scale_120 == scale_120_) {
+        return;
+    }
+    scale_120_ = scale_120;
+    shm_.invalidate_all();
+    if (configured_ && on_resize) {
+        on_resize(ResizeEvent{width_, height_, scale_120_});
+    }
+}
+
+void Window::handle_frame_done() {
+    if (frame_cb_) {
+        wl_callback_destroy(frame_cb_);
+        frame_cb_ = nullptr;
+    }
+    frame_pending_ = false;
+    if (on_frame) {
+        on_frame();
+    }
+}
+
+/* ---------------- Popup ---------------- */
+
+void Popup::cb_xdg_configure(void *data, struct xdg_surface *, uint32_t serial) {
+    static_cast<Popup *>(data)->handle_xdg_configure(serial);
+}
+
+void Popup::cb_popup_configure(void *data, struct xdg_popup *, int32_t x, int32_t y, int32_t w,
+                               int32_t h) {
+    static_cast<Popup *>(data)->handle_popup_configure(x, y, w, h);
+}
+
+void Popup::cb_popup_done(void *data, struct xdg_popup *) {
+    static_cast<Popup *>(data)->handle_popup_done();
+}
+
+void Popup::cb_frac_scale(void *data, struct wp_fractional_scale_v1 *, uint32_t scale) {
+    static_cast<Popup *>(data)->handle_preferred_scale(scale);
+}
+
+void Popup::cb_frame_done(void *data, struct wl_callback *, uint32_t) {
+    static_cast<Popup *>(data)->handle_frame_done();
+}
+
+Popup::Popup(App *app, const PopupOptions &opts)
+    : app_(app), surface_(nullptr), xdg_surface_(nullptr), xdg_popup_(nullptr), viewport_(nullptr),
+      frac_scale_(nullptr), frame_cb_(nullptr), x_(0), y_(0),
+      width_(opts.width > 0 ? opts.width : 120), height_(opts.height > 0 ? opts.height : 80),
+      pending_x_(0), pending_y_(0), pending_w_(0), pending_h_(0), scale_120_(120u),
+      transparent_(opts.transparent), configured_(false), dismissed_(false), frame_pending_(false) {
+    if (opts.parent_window) {
+        scale_120_ = opts.parent_window->scale_120();
+    } else if (opts.parent_popup) {
+        scale_120_ = opts.parent_popup->scale_120();
+    }
+}
+
+Popup::~Popup() {
+    destroy_wayland_objects();
+}
+
+bool Popup::create_wayland_objects(const PopupOptions &opts) {
+    if (!app_ || !app_->compositor_ || !app_->wm_base_) {
+        return false;
+    }
+    struct xdg_surface *parent_xdg = nullptr;
+    if (opts.parent_popup) {
+        parent_xdg = opts.parent_popup->xdg_surface_;
+    } else if (opts.parent_window) {
+        parent_xdg = opts.parent_window->xdg_surface_;
+    }
+    if (!parent_xdg) {
+        return false;
+    }
+
+    static struct xdg_surface_listener xdg_surf_listener;
+    xdg_surf_listener.configure = &Popup::cb_xdg_configure;
+
+    static struct xdg_popup_listener popup_listener;
+    popup_listener.configure = &Popup::cb_popup_configure;
+    popup_listener.popup_done = &Popup::cb_popup_done;
+    popup_listener.repositioned = on_popup_repositioned;
+
+    static struct wp_fractional_scale_v1_listener frac_listener;
+    frac_listener.preferred_scale = &Popup::cb_frac_scale;
+
+    surface_ = wl_compositor_create_surface(app_->compositor_);
+    if (!surface_) {
+        return false;
+    }
+    xdg_surface_ = xdg_wm_base_get_xdg_surface(app_->wm_base_, surface_);
+    if (!xdg_surface_) {
+        destroy_wayland_objects();
+        return false;
+    }
+    xdg_surface_add_listener(xdg_surface_, &xdg_surf_listener, this);
+
+    struct xdg_positioner *pos = xdg_wm_base_create_positioner(app_->wm_base_);
+    if (!pos) {
+        destroy_wayland_objects();
+        return false;
+    }
+    xdg_positioner_set_size(pos, width_, height_);
+    int32_t aw = opts.anchor_rect.w > 0 ? opts.anchor_rect.w : 1;
+    int32_t ah = opts.anchor_rect.h > 0 ? opts.anchor_rect.h : 1;
+    xdg_positioner_set_anchor_rect(pos, opts.anchor_rect.x, opts.anchor_rect.y, aw, ah);
+    xdg_positioner_set_anchor(pos, opts.anchor);
+    xdg_positioner_set_gravity(pos, opts.gravity);
+    xdg_positioner_set_constraint_adjustment(pos, opts.constraint_adjustment);
+    xdg_positioner_set_offset(pos, opts.offset_x, opts.offset_y);
+
+    xdg_popup_ = xdg_surface_get_popup(xdg_surface_, parent_xdg, pos);
+    xdg_positioner_destroy(pos);
+    if (!xdg_popup_) {
+        destroy_wayland_objects();
+        return false;
+    }
+    xdg_popup_add_listener(xdg_popup_, &popup_listener, this);
+
+    if (opts.grab && app_->seat_ && app_->last_input_serial_ != 0) {
+        xdg_popup_grab(xdg_popup_, app_->seat_, app_->last_input_serial_);
+    }
+
+    if (app_->frac_scale_mgr_) {
+        frac_scale_ =
+            wp_fractional_scale_manager_v1_get_fractional_scale(app_->frac_scale_mgr_, surface_);
+        if (frac_scale_) {
+            wp_fractional_scale_v1_add_listener(frac_scale_, &frac_listener, this);
+        }
+    }
+
+    wl_surface_commit(surface_);
+    return true;
+}
+
+void Popup::destroy_wayland_objects() {
+    if (frame_cb_) {
+        wl_callback_destroy(frame_cb_);
+        frame_cb_ = nullptr;
+    }
+    frame_pending_ = false;
+    shm_.reset();
+    if (frac_scale_) {
+        wp_fractional_scale_v1_destroy(frac_scale_);
+        frac_scale_ = nullptr;
+    }
+    if (viewport_) {
+        wp_viewport_destroy(viewport_);
+        viewport_ = nullptr;
+    }
+    if (xdg_popup_) {
+        xdg_popup_destroy(xdg_popup_);
+        xdg_popup_ = nullptr;
+    }
+    if (xdg_surface_) {
+        xdg_surface_destroy(xdg_surface_);
+        xdg_surface_ = nullptr;
+    }
+    if (surface_) {
+        wl_surface_destroy(surface_);
+        surface_ = nullptr;
+    }
+}
+
+void Popup::invalidate() {
+    shm_.invalidate_all();
+}
+
+void Popup::invalidate_rect(gfx::Rect logical_rect) {
+    shm_.invalidate_rect(logical_rect);
+}
+
+void Popup::present_if_needed() {
+    if (!configured_ || dismissed_ || frame_pending_ || !shm_.has_damage() || !app_) {
+        return;
+    }
+    static struct wl_callback_listener frame_listener;
+    frame_listener.done = &Popup::cb_frame_done;
+
+    if (shm_.commit(app_->compositor_, app_->shm_, app_->viewporter_, surface_, &viewport_, width_,
+                    height_, scale_120_, transparent_, on_paint, &frame_cb_, &frame_listener,
+                    this)) {
+        frame_pending_ = (frame_cb_ != nullptr);
+    }
+}
+
+void Popup::handle_xdg_configure(uint32_t serial) {
+    xdg_surface_ack_configure(xdg_surface_, serial);
+    x_ = pending_x_;
+    y_ = pending_y_;
+    if (pending_w_ > 0 && pending_h_ > 0) {
+        width_ = pending_w_;
+        height_ = pending_h_;
+    }
+    configured_ = true;
+    shm_.invalidate_all();
+}
+
+void Popup::handle_popup_configure(int32_t x, int32_t y, int32_t w, int32_t h) {
+    pending_x_ = x;
+    pending_y_ = y;
+    pending_w_ = w;
+    pending_h_ = h;
+}
+
+void Popup::handle_popup_done() {
+    dismissed_ = true;
+    if (on_dismiss) {
+        on_dismiss();
+    }
+}
+
+void Popup::handle_preferred_scale(uint32_t scale_120) {
+    if (scale_120 == 0 || scale_120 == scale_120_) {
+        return;
+    }
+    scale_120_ = scale_120;
+    shm_.invalidate_all();
+}
+
+void Popup::handle_frame_done() {
+    if (frame_cb_) {
+        wl_callback_destroy(frame_cb_);
+        frame_cb_ = nullptr;
+    }
+    frame_pending_ = false;
+}
+
+/* ---------------- App ---------------- */
+
+App::App()
+    : display_(nullptr), registry_(nullptr), compositor_(nullptr), shm_(nullptr), seat_(nullptr),
+      pointer_(nullptr), keyboard_(nullptr), wm_base_(nullptr), deco_mgr_(nullptr),
+      viewporter_(nullptr), frac_scale_mgr_(nullptr), compositor_ver_(0), seat_ver_(0),
+      disconnected_(false), xkb_ctx_(nullptr), xkb_keymap_(nullptr), xkb_state_(nullptr),
+      modifiers_(MOD_NONE), repeat_rate_(25), repeat_delay_(400), repeat_timer_id_(0),
+      repeat_keycode_(0), repeat_serial_(0), pointer_focus_(nullptr), keyboard_focus_(nullptr),
+      pointer_x_(0), pointer_y_(0), last_input_serial_(0), last_click_time_(0), last_click_btn_(0),
+      last_click_x_(0), last_click_y_(0), click_count_(0) {}
+
+App::~App() {
+    disconnect();
+}
+
+bool App::connect(const char *socket_name) {
+    if (display_) {
+        return true;
+    }
+    disconnected_ = false;
+    display_ = wl_display_connect(socket_name);
+    if (!display_) {
+        return false;
+    }
+    xkb_ctx_ = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!xkb_ctx_) {
+        disconnect();
+        return false;
+    }
+
+    registry_ = wl_display_get_registry(display_);
+    if (!registry_) {
+        disconnect();
+        return false;
+    }
+    static struct wl_registry_listener reg_listener;
+    reg_listener.global = &App::on_registry_global;
+    reg_listener.global_remove = &App::on_registry_remove;
+    wl_registry_add_listener(registry_, &reg_listener, this);
+
+    /* Roundtrips: 1) discover globals & bind seat, 2) receive seat caps & get kbd/ptr,
+     * 3) receive initial keymap and repeat_info from wl_keyboard.
+     */
+    if (wl_display_roundtrip(display_) < 0 || wl_display_roundtrip(display_) < 0) {
+        disconnect();
+        return false;
+    }
+    if (keyboard_ && wl_display_roundtrip(display_) < 0) {
+        disconnect();
+        return false;
+    }
+    if (!compositor_ || !shm_ || !wm_base_) {
+        disconnect();
+        return false;
+    }
+
+    int wl_fd = wl_display_get_fd(display_);
+    loop_.set_external_fd(
+        wl_fd, [this](short *out_events) { return on_before_poll(out_events); },
+        [this](short revents) { on_after_poll(revents); });
+    return true;
+}
+
+void App::disconnect() {
+    cancel_key_repeat();
+    loop_.clear_external_fd();
+
+    while (!popups_.empty()) {
+        Popup *p = popups_.back();
+        popups_.pop_back();
+        delete p;
+    }
+    while (!windows_.empty()) {
+        Window *w = windows_.back();
+        windows_.pop_back();
+        delete w;
+    }
+    for (size_t i = 0; i < outputs_.size(); i++) {
+        if (outputs_[i]) {
+            if (outputs_[i]->output) {
+                wl_output_destroy(outputs_[i]->output);
+            }
+            delete outputs_[i];
+        }
+    }
+    outputs_.clear();
+
+    if (pointer_) {
+        if (seat_ver_ >= WL_POINTER_RELEASE_SINCE_VERSION) {
+            wl_pointer_release(pointer_);
+        } else {
+            wl_pointer_destroy(pointer_);
+        }
+        pointer_ = nullptr;
+    }
+    if (keyboard_) {
+        if (seat_ver_ >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
+            wl_keyboard_release(keyboard_);
+        } else {
+            wl_keyboard_destroy(keyboard_);
+        }
+        keyboard_ = nullptr;
+    }
+    if (seat_) {
+        if (seat_ver_ >= WL_SEAT_RELEASE_SINCE_VERSION) {
+            wl_seat_release(seat_);
+        } else {
+            wl_seat_destroy(seat_);
+        }
+        seat_ = nullptr;
+    }
+    if (frac_scale_mgr_) {
+        wp_fractional_scale_manager_v1_destroy(frac_scale_mgr_);
+        frac_scale_mgr_ = nullptr;
+    }
+    if (viewporter_) {
+        wp_viewporter_destroy(viewporter_);
+        viewporter_ = nullptr;
+    }
+    if (deco_mgr_) {
+        zxdg_decoration_manager_v1_destroy(deco_mgr_);
+        deco_mgr_ = nullptr;
+    }
+    if (wm_base_) {
+        xdg_wm_base_destroy(wm_base_);
+        wm_base_ = nullptr;
+    }
+    if (shm_) {
+        wl_shm_destroy(shm_);
+        shm_ = nullptr;
+    }
+    if (compositor_) {
+        wl_compositor_destroy(compositor_);
+        compositor_ = nullptr;
+    }
+    if (registry_) {
+        wl_registry_destroy(registry_);
+        registry_ = nullptr;
+    }
+    if (display_) {
+        wl_display_disconnect(display_);
+        display_ = nullptr;
+    }
+    if (xkb_state_) {
+        xkb_state_unref(xkb_state_);
+        xkb_state_ = nullptr;
+    }
+    if (xkb_keymap_) {
+        xkb_keymap_unref(xkb_keymap_);
+        xkb_keymap_ = nullptr;
+    }
+    if (xkb_ctx_) {
+        xkb_context_unref(xkb_ctx_);
+        xkb_ctx_ = nullptr;
+    }
+    pointer_focus_ = nullptr;
+    keyboard_focus_ = nullptr;
+    modifiers_ = MOD_NONE;
+    disconnected_ = false;
+}
+
+bool App::roundtrip() {
+    if (!display_ || disconnected_) {
+        return false;
+    }
+    present_all();
+    if (wl_display_roundtrip(display_) < 0) {
+        handle_disconnect();
+        return false;
+    }
+    present_all();
+    if (wl_display_flush(display_) < 0 && errno != EAGAIN) {
+        handle_disconnect();
+        return false;
+    }
+    return true;
+}
+
+int App::run() {
+    return loop_.run();
+}
+
+int App::step(int timeout_ms) {
+    int rc = loop_.step(timeout_ms);
+    if (display_ && !disconnected_) {
+        present_all();
+        if (wl_display_flush(display_) < 0 && errno != EAGAIN) {
+            handle_disconnect();
+        }
+    }
+    return rc;
+}
+
+void App::quit(int exit_code) {
+    loop_.quit(exit_code);
+}
+
+Window *App::create_window(const WindowOptions &opts) {
+    if (!display_ || disconnected_) {
+        return nullptr;
+    }
+    Window *win = new Window(this, opts);
+    if (!win) {
+        return nullptr;
+    }
+    if (!win->create_wayland_objects(opts)) {
+        delete win;
+        return nullptr;
+    }
+    if (!windows_.push_back(win)) {
+        delete win;
+        return nullptr;
+    }
+    wl_display_flush(display_);
+    return win;
+}
+
+void App::destroy_window(Window *win) {
+    if (!win) {
+        return;
+    }
+    if (pointer_focus_ == win->surface_) {
+        pointer_focus_ = nullptr;
+    }
+    if (keyboard_focus_ == win->surface_) {
+        keyboard_focus_ = nullptr;
+        cancel_key_repeat();
+    }
+    for (size_t i = 0; i < windows_.size(); i++) {
+        if (windows_[i] == win) {
+            windows_.erase(i);
+            break;
+        }
+    }
+    delete win;
+    if (display_ && !disconnected_) {
+        wl_display_flush(display_);
+    }
+}
+
+Popup *App::create_popup(const PopupOptions &opts) {
+    if (!display_ || disconnected_) {
+        return nullptr;
+    }
+    Popup *pop = new Popup(this, opts);
+    if (!pop) {
+        return nullptr;
+    }
+    if (!pop->create_wayland_objects(opts)) {
+        delete pop;
+        return nullptr;
+    }
+    if (!popups_.push_back(pop)) {
+        delete pop;
+        return nullptr;
+    }
+    wl_display_flush(display_);
+    return pop;
+}
+
+void App::destroy_popup(Popup *popup) {
+    if (!popup) {
+        return;
+    }
+    if (pointer_focus_ == popup->surface_) {
+        pointer_focus_ = nullptr;
+    }
+    if (keyboard_focus_ == popup->surface_) {
+        keyboard_focus_ = nullptr;
+        cancel_key_repeat();
+    }
+    for (size_t i = 0; i < popups_.size(); i++) {
+        if (popups_[i] == popup) {
+            popups_.erase(i);
+            break;
+        }
+    }
+    delete popup;
+    if (display_ && !disconnected_) {
+        wl_display_flush(display_);
+    }
+}
+
+App::SurfaceTarget App::find_surface_target(struct wl_surface *surf) const {
+    SurfaceTarget t{nullptr, nullptr};
+    if (!surf) {
+        return t;
+    }
+    for (size_t i = 0; i < popups_.size(); i++) {
+        if (popups_[i]->surface_ == surf) {
+            t.popup = popups_[i];
+            return t;
+        }
+    }
+    for (size_t i = 0; i < windows_.size(); i++) {
+        if (windows_[i]->surface_ == surf) {
+            t.win = windows_[i];
+            return t;
+        }
+    }
+    return t;
+}
+
+void App::present_all() {
+    for (size_t i = 0; i < windows_.size(); i++) {
+        windows_[i]->present_if_needed();
+    }
+    for (size_t i = 0; i < popups_.size(); i++) {
+        popups_[i]->present_if_needed();
+    }
+}
+
+bool App::on_before_poll(short *out_events) {
+    if (!display_ || disconnected_) {
+        return false;
+    }
+    present_all();
+    while (wl_display_prepare_read(display_) != 0) {
+        if (wl_display_dispatch_pending(display_) < 0) {
+            handle_disconnect();
+            return false;
+        }
+        present_all();
+    }
+    *out_events = POLLIN;
+    if (wl_display_flush(display_) < 0) {
+        if (errno == EAGAIN) {
+            *out_events = static_cast<short>(POLLIN | POLLOUT);
+        } else {
+            wl_display_cancel_read(display_);
+            handle_disconnect();
+            return false;
+        }
+    }
+    return true;
+}
+
+void App::on_after_poll(short revents) {
+    if (!display_ || disconnected_) {
+        return;
+    }
+    if (revents & POLLIN) {
+        if (wl_display_read_events(display_) < 0) {
+            handle_disconnect();
+            return;
+        }
+        if (wl_display_dispatch_pending(display_) < 0) {
+            handle_disconnect();
+            return;
+        }
+    } else {
+        wl_display_cancel_read(display_);
+    }
+    if (revents & POLLOUT) {
+        if (wl_display_flush(display_) < 0 && errno != EAGAIN) {
+            handle_disconnect();
+            return;
+        }
+    }
+    if (revents & (POLLHUP | POLLERR)) {
+        handle_disconnect();
+    }
+}
+
+void App::handle_disconnect() {
+    if (disconnected_) {
+        return;
+    }
+    disconnected_ = true;
+    cancel_key_repeat();
+    loop_.clear_external_fd();
+    if (on_disconnect) {
+        on_disconnect();
+    } else {
+        loop_.quit(0);
+    }
+}
+
+void App::update_modifier_bits() {
+    if (!xkb_state_) {
+        modifiers_ = MOD_NONE;
+        return;
+    }
+    uint32_t m = MOD_NONE;
+    if (xkb_state_mod_name_is_active(xkb_state_, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        m |= MOD_SHIFT;
+    }
+    if (xkb_state_mod_name_is_active(xkb_state_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        m |= MOD_CTRL;
+    }
+    if (xkb_state_mod_name_is_active(xkb_state_, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        m |= MOD_ALT;
+    }
+    if (xkb_state_mod_name_is_active(xkb_state_, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        m |= MOD_SUPER;
+    }
+    if (xkb_state_mod_name_is_active(xkb_state_, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        m |= MOD_CAPS;
+    }
+    modifiers_ = m;
+}
+
+void App::cancel_key_repeat() {
+    if (repeat_timer_id_ != 0) {
+        loop_.cancel_timer(repeat_timer_id_);
+        repeat_timer_id_ = 0;
+    }
+    repeat_keycode_ = 0;
+}
+
+void App::arm_key_repeat(uint32_t keycode, uint32_t serial) {
+    cancel_key_repeat();
+    if (repeat_rate_ <= 0 || repeat_delay_ <= 0) {
+        return;
+    }
+    if (xkb_keymap_ && !xkb_keymap_key_repeats(xkb_keymap_, keycode + 8u)) {
+        return;
+    }
+    repeat_keycode_ = keycode;
+    repeat_serial_ = serial;
+    uint32_t interval_ms = static_cast<uint32_t>(1000 / repeat_rate_);
+    if (interval_ms == 0) {
+        interval_ms = 1;
+    }
+    repeat_timer_id_ = loop_.add_timer(static_cast<uint32_t>(repeat_delay_), interval_ms, [this]() {
+        if (!keyboard_focus_ || repeat_keycode_ == 0) {
+            cancel_key_repeat();
+            return;
+        }
+        emit_key_event(KeyEventKind::Down, repeat_keycode_, true, repeat_serial_,
+                       static_cast<uint32_t>(monotonic_ms()));
+    });
+}
+
+void App::emit_key_event(KeyEventKind kind, uint32_t keycode, bool repeat, uint32_t serial,
+                         uint32_t time_ms) {
+    SurfaceTarget target = find_surface_target(keyboard_focus_);
+    if (!target.win && !target.popup) {
+        return;
+    }
+    KeyEvent ev;
+    ev.kind = kind;
+    ev.keycode = keycode;
+    ev.modifiers = modifiers_;
+    ev.repeat = repeat;
+    ev.serial = serial;
+    ev.time_ms = time_ms;
+
+    if (xkb_state_) {
+        xkb_keycode_t xkb_code = keycode + 8u;
+        ev.keysym = static_cast<uint32_t>(xkb_state_key_get_one_sym(xkb_state_, xkb_code));
+        if (kind == KeyEventKind::Down && (modifiers_ & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0) {
+            char buf[16];
+            int n = xkb_state_key_get_utf8(xkb_state_, xkb_code, buf, sizeof(buf));
+            if (n > 0 && n < static_cast<int>(sizeof(buf))) {
+                uint8_t first = static_cast<uint8_t>(buf[0]);
+                /* Suppress non-printable ASCII control bytes (Enter/Tab/Esc/Backspace/DEL). */
+                if (first >= 0x20u && first != 0x7fu) {
+                    memcpy(ev.utf8, buf, static_cast<size_t>(n));
+                    ev.utf8[n] = '\0';
+                    ev.utf8_len = static_cast<uint8_t>(n);
+                }
+            }
+        }
+    }
+
+    if (target.popup && target.popup->on_key) {
+        target.popup->on_key(ev);
+    } else if (target.win && target.win->on_key) {
+        target.win->on_key(ev);
+    }
+}
+
+/* ---------------- Wayland Global & Input Callbacks ---------------- */
+
+void App::on_registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
+                             uint32_t version) {
+    auto *app = static_cast<App *>(data);
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        app->compositor_ver_ = ui::min(version, 4u);
+        app->compositor_ = static_cast<struct wl_compositor *>(
+            wl_registry_bind(reg, name, &wl_compositor_interface, app->compositor_ver_));
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        app->shm_ = static_cast<struct wl_shm *>(
+            wl_registry_bind(reg, name, &wl_shm_interface, 1u));
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        uint32_t v = ui::min(version, 6u);
+        app->wm_base_ = static_cast<struct xdg_wm_base *>(
+            wl_registry_bind(reg, name, &xdg_wm_base_interface, v));
+        static struct xdg_wm_base_listener wm_listener;
+        wm_listener.ping = &App::on_wm_base_ping;
+        xdg_wm_base_add_listener(app->wm_base_, &wm_listener, app);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        app->deco_mgr_ = static_cast<struct zxdg_decoration_manager_v1 *>(
+            wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1u));
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+        app->viewporter_ = static_cast<struct wp_viewporter *>(
+            wl_registry_bind(reg, name, &wp_viewporter_interface, 1u));
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+        app->frac_scale_mgr_ = static_cast<struct wp_fractional_scale_manager_v1 *>(
+            wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1u));
+    } else if (strcmp(iface, wl_seat_interface.name) == 0 && !app->seat_) {
+        app->seat_ver_ = ui::min(version, 7u);
+        app->seat_ = static_cast<struct wl_seat *>(
+            wl_registry_bind(reg, name, &wl_seat_interface, app->seat_ver_));
+        static struct wl_seat_listener seat_listener;
+        seat_listener.capabilities = &App::on_seat_capabilities;
+        seat_listener.name = &App::on_seat_name;
+        wl_seat_add_listener(app->seat_, &seat_listener, app);
+    } else if (strcmp(iface, wl_output_interface.name) == 0) {
+        uint32_t v = ui::min(version, 4u);
+        struct wl_output *out = static_cast<struct wl_output *>(
+            wl_registry_bind(reg, name, &wl_output_interface, v));
+        if (out) {
+            OutputInfo *info = new OutputInfo{name, out, 1};
+            if (info && app->outputs_.push_back(info)) {
+                wl_output_add_listener(out, output_listener(), &info->scale);
+            } else {
+                delete info;
+                wl_output_destroy(out);
+            }
+        }
+    }
+}
+
+void App::on_registry_remove(void *data, struct wl_registry *, uint32_t name) {
+    auto *app = static_cast<App *>(data);
+    for (size_t i = 0; i < app->outputs_.size(); i++) {
+        if (app->outputs_[i] && app->outputs_[i]->name == name) {
+            if (app->outputs_[i]->output) {
+                wl_output_destroy(app->outputs_[i]->output);
+            }
+            delete app->outputs_[i];
+            app->outputs_.erase(i);
+            break;
+        }
+    }
+}
+
+void App::on_wm_base_ping(void *, struct xdg_wm_base *wm_base, uint32_t serial) {
+    xdg_wm_base_pong(wm_base, serial);
+}
+
+void App::on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+    auto *app = static_cast<App *>(data);
+    bool has_ptr = (caps & WL_SEAT_CAPABILITY_POINTER) != 0;
+    bool has_kbd = (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+
+    if (has_ptr && !app->pointer_) {
+        app->pointer_ = wl_seat_get_pointer(seat);
+        static struct wl_pointer_listener ptr_listener;
+        ptr_listener.enter = &App::on_pointer_enter;
+        ptr_listener.leave = &App::on_pointer_leave;
+        ptr_listener.motion = &App::on_pointer_motion;
+        ptr_listener.button = &App::on_pointer_button;
+        ptr_listener.axis = &App::on_pointer_axis;
+        ptr_listener.frame = &App::on_pointer_frame;
+        ptr_listener.axis_source = &App::on_pointer_axis_source;
+        ptr_listener.axis_stop = &App::on_pointer_axis_stop;
+        ptr_listener.axis_discrete = &App::on_pointer_axis_discrete;
+        wl_pointer_add_listener(app->pointer_, &ptr_listener, app);
+    } else if (!has_ptr && app->pointer_) {
+        if (app->seat_ver_ >= WL_POINTER_RELEASE_SINCE_VERSION) {
+            wl_pointer_release(app->pointer_);
+        } else {
+            wl_pointer_destroy(app->pointer_);
+        }
+        app->pointer_ = nullptr;
+        app->pointer_focus_ = nullptr;
+    }
+
+    if (has_kbd && !app->keyboard_) {
+        app->keyboard_ = wl_seat_get_keyboard(seat);
+        static struct wl_keyboard_listener kbd_listener;
+        kbd_listener.keymap = &App::on_keyboard_keymap;
+        kbd_listener.enter = &App::on_keyboard_enter;
+        kbd_listener.leave = &App::on_keyboard_leave;
+        kbd_listener.key = &App::on_keyboard_key;
+        kbd_listener.modifiers = &App::on_keyboard_modifiers;
+        kbd_listener.repeat_info = &App::on_keyboard_repeat_info;
+        wl_keyboard_add_listener(app->keyboard_, &kbd_listener, app);
+    } else if (!has_kbd && app->keyboard_) {
+        app->cancel_key_repeat();
+        if (app->seat_ver_ >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
+            wl_keyboard_release(app->keyboard_);
+        } else {
+            wl_keyboard_destroy(app->keyboard_);
+        }
+        app->keyboard_ = nullptr;
+        app->keyboard_focus_ = nullptr;
+    }
+}
+
+void App::on_seat_name(void *, struct wl_seat *, const char *) {}
+
+void App::on_pointer_enter(void *data, struct wl_pointer *, uint32_t serial,
+                           struct wl_surface *surf, int32_t sx, int32_t sy) {
+    auto *app = static_cast<App *>(data);
+    app->pointer_focus_ = surf;
+    app->pointer_x_ = wl_fixed_to_int(sx);
+    app->pointer_y_ = wl_fixed_to_int(sy);
+    app->last_input_serial_ = serial;
+
+    PointerEvent ev;
+    ev.kind = PointerEventKind::Enter;
+    ev.x = app->pointer_x_;
+    ev.y = app->pointer_y_;
+    ev.modifiers = app->modifiers_;
+    ev.serial = serial;
+
+    SurfaceTarget t = app->find_surface_target(surf);
+    if (t.popup && t.popup->on_pointer) {
+        t.popup->on_pointer(ev);
+    } else if (t.win && t.win->on_pointer) {
+        t.win->on_pointer(ev);
+    }
+}
+
+void App::on_pointer_leave(void *data, struct wl_pointer *, uint32_t serial,
+                           struct wl_surface *surf) {
+    auto *app = static_cast<App *>(data);
+    PointerEvent ev;
+    ev.kind = PointerEventKind::Leave;
+    ev.x = app->pointer_x_;
+    ev.y = app->pointer_y_;
+    ev.modifiers = app->modifiers_;
+    ev.serial = serial;
+
+    if (app->pointer_focus_ == surf) {
+        app->pointer_focus_ = nullptr;
+    }
+    SurfaceTarget t = app->find_surface_target(surf);
+    if (t.popup && t.popup->on_pointer) {
+        t.popup->on_pointer(ev);
+    } else if (t.win && t.win->on_pointer) {
+        t.win->on_pointer(ev);
+    }
+}
+
+void App::on_pointer_motion(void *data, struct wl_pointer *, uint32_t time_ms, int32_t sx,
+                            int32_t sy) {
+    auto *app = static_cast<App *>(data);
+    app->pointer_x_ = wl_fixed_to_int(sx);
+    app->pointer_y_ = wl_fixed_to_int(sy);
+
+    PointerEvent ev;
+    ev.kind = PointerEventKind::Motion;
+    ev.x = app->pointer_x_;
+    ev.y = app->pointer_y_;
+    ev.modifiers = app->modifiers_;
+    ev.time_ms = time_ms;
+
+    SurfaceTarget t = app->find_surface_target(app->pointer_focus_);
+    if (t.popup && t.popup->on_pointer) {
+        t.popup->on_pointer(ev);
+    } else if (t.win && t.win->on_pointer) {
+        t.win->on_pointer(ev);
+    }
+}
+
+void App::on_pointer_button(void *data, struct wl_pointer *, uint32_t serial, uint32_t time_ms,
+                            uint32_t button, uint32_t state) {
+    auto *app = static_cast<App *>(data);
+    app->last_input_serial_ = serial;
+
+    bool pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
+    uint8_t clicks = 1;
+    if (pressed) {
+        int32_t dx = app->pointer_x_ - app->last_click_x_;
+        int32_t dy = app->pointer_y_ - app->last_click_y_;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (button == app->last_click_btn_ && (time_ms - app->last_click_time_) <= DOUBLE_CLICK_MS &&
+            dx <= DOUBLE_CLICK_DIST && dy <= DOUBLE_CLICK_DIST) {
+            app->click_count_ = static_cast<uint8_t>(app->click_count_ < 3 ? app->click_count_ + 1 : 1);
+        } else {
+            app->click_count_ = 1;
+        }
+        app->last_click_btn_ = button;
+        app->last_click_time_ = time_ms;
+        app->last_click_x_ = app->pointer_x_;
+        app->last_click_y_ = app->pointer_y_;
+        clicks = app->click_count_;
+    }
+
+    PointerEvent ev;
+    ev.kind = pressed ? PointerEventKind::Down : PointerEventKind::Up;
+    ev.x = app->pointer_x_;
+    ev.y = app->pointer_y_;
+    ev.button = linux_button_to_mouse(button);
+    ev.modifiers = app->modifiers_;
+    ev.serial = serial;
+    ev.time_ms = time_ms;
+    ev.click_count = clicks;
+
+    SurfaceTarget t = app->find_surface_target(app->pointer_focus_);
+    if (t.popup && t.popup->on_pointer) {
+        t.popup->on_pointer(ev);
+    } else if (t.win && t.win->on_pointer) {
+        t.win->on_pointer(ev);
+    }
+}
+
+void App::on_pointer_axis(void *data, struct wl_pointer *, uint32_t time_ms, uint32_t axis,
+                          int32_t value) {
+    auto *app = static_cast<App *>(data);
+    int32_t delta = wl_fixed_to_int(value);
+    if (delta == 0 && value != 0) {
+        delta = (value > 0) ? 1 : -1;
+    }
+
+    WheelEvent ev;
+    ev.x = app->pointer_x_;
+    ev.y = app->pointer_y_;
+    ev.dx = (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) ? delta : 0;
+    ev.dy = (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ? delta : 0;
+    ev.modifiers = app->modifiers_;
+    ev.time_ms = time_ms;
+
+    SurfaceTarget t = app->find_surface_target(app->pointer_focus_);
+    if (t.popup && t.popup->on_wheel) {
+        t.popup->on_wheel(ev);
+    } else if (t.win && t.win->on_wheel) {
+        t.win->on_wheel(ev);
+    }
+}
+
+void App::on_pointer_frame(void *, struct wl_pointer *) {}
+void App::on_pointer_axis_source(void *, struct wl_pointer *, uint32_t) {}
+void App::on_pointer_axis_stop(void *, struct wl_pointer *, uint32_t, uint32_t) {}
+void App::on_pointer_axis_discrete(void *, struct wl_pointer *, uint32_t, int32_t) {}
+
+void App::on_keyboard_keymap(void *data, struct wl_keyboard *, uint32_t format, int fd,
+                             uint32_t size) {
+    auto *app = static_cast<App *>(data);
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0 || !app->xkb_ctx_) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        return;
+    }
+    void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) {
+        return;
+    }
+    struct xkb_keymap *km = xkb_keymap_new_from_string(
+        app->xkb_ctx_, static_cast<const char *>(map), XKB_KEYMAP_FORMAT_TEXT_V1,
+        XKB_KEYMAP_COMPILE_NO_FLAGS);
+    munmap(map, size);
+    if (!km) {
+        return;
+    }
+    struct xkb_state *st = xkb_state_new(km);
+    if (!st) {
+        xkb_keymap_unref(km);
+        return;
+    }
+    if (app->xkb_state_) {
+        xkb_state_unref(app->xkb_state_);
+    }
+    if (app->xkb_keymap_) {
+        xkb_keymap_unref(app->xkb_keymap_);
+    }
+    app->xkb_keymap_ = km;
+    app->xkb_state_ = st;
+    app->update_modifier_bits();
+}
+
+void App::on_keyboard_enter(void *data, struct wl_keyboard *, uint32_t serial,
+                            struct wl_surface *surf, struct wl_array *) {
+    auto *app = static_cast<App *>(data);
+    app->keyboard_focus_ = surf;
+    app->last_input_serial_ = serial;
+    app->cancel_key_repeat();
+}
+
+void App::on_keyboard_leave(void *data, struct wl_keyboard *, uint32_t, struct wl_surface *surf) {
+    auto *app = static_cast<App *>(data);
+    if (app->keyboard_focus_ == surf) {
+        app->keyboard_focus_ = nullptr;
+    }
+    app->cancel_key_repeat();
+}
+
+void App::on_keyboard_key(void *data, struct wl_keyboard *, uint32_t serial, uint32_t time_ms,
+                          uint32_t key, uint32_t state) {
+    auto *app = static_cast<App *>(data);
+    app->last_input_serial_ = serial;
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        app->emit_key_event(KeyEventKind::Down, key, false, serial, time_ms);
+        app->arm_key_repeat(key, serial);
+    } else if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        if (app->repeat_keycode_ == key) {
+            app->cancel_key_repeat();
+        }
+        app->emit_key_event(KeyEventKind::Up, key, false, serial, time_ms);
+    }
+}
+
+void App::on_keyboard_modifiers(void *data, struct wl_keyboard *, uint32_t, uint32_t depressed,
+                                uint32_t latched, uint32_t locked, uint32_t group) {
+    auto *app = static_cast<App *>(data);
+    if (app->xkb_state_) {
+        xkb_state_update_mask(app->xkb_state_, depressed, latched, locked, 0, 0, group);
+    }
+    app->update_modifier_bits();
+}
+
+void App::on_keyboard_repeat_info(void *data, struct wl_keyboard *, int32_t rate, int32_t delay) {
+    auto *app = static_cast<App *>(data);
+    app->repeat_rate_ = rate;
+    app->repeat_delay_ = delay;
+}
+
+} // namespace ui
