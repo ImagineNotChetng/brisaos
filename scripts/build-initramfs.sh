@@ -26,9 +26,13 @@ MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
 TEXT_INC=(-isystem "$BUILD_DIR/freetype/include" -isystem "$BUILD_DIR/harfbuzz/include")
 TEXT_LIBS=("$BUILD_DIR/freetype/lib/libfreetype.a" "$BUILD_DIR/harfbuzz/lib/libharfbuzz.a")
+IMAGE_INC=(-isystem "$BUILD_DIR/imagelibs/include")
+IMAGE_LIBS=("$BUILD_DIR/imagelibs/lib/libplutosvg.a" "$BUILD_DIR/imagelibs/lib/libplutovg.a" "$BUILD_DIR/imagelibs/lib/libpng.a" "$BUILD_DIR/imagelibs/lib/libz.a" "$BUILD_DIR/imagelibs/lib/libjpeg.a")
 WAYLAND_INC=(-isystem "$BUILD_DIR/wayland/include" -isystem "$BUILD_DIR/protocols")
 MESA_INC=(-isystem "$BUILD_DIR/mesa/include")
 WAYLAND_SERVER_LIBS=("$BUILD_DIR/protocols/libwl_protocols.a" "$BUILD_DIR/wayland/lib/libwayland-server.a" "$BUILD_DIR/wayland/lib/libffi.a")
+WAYLAND_CLIENT_LIBS=("$BUILD_DIR/protocols/libwl_protocols.a" "$BUILD_DIR/wayland/lib/libwayland-client.a" "$BUILD_DIR/wayland/lib/libffi.a")
+XKB_LIBS=("$BUILD_DIR/xkbcommon/lib/libxkbcommon.a")
 CXXFLAGS=(-std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections)
 
 echo "[1/4] Compiling init and devd..."
@@ -120,6 +124,12 @@ for src in \
     UI_OBJS+=("$obj")
 done
 ar rcs "$BUILD_DIR/libui.a" "${UI_OBJS[@]}"
+REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \
+    -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/ui" \
+    "$PROJECT_ROOT/src/ui/ui_gallery.cpp" "$BUILD_DIR/libui.a" \
+    "$COMP_OBJ_DIR/canvas.o" "$COMP_OBJ_DIR/text.o" "$PROJECT_ROOT/src/gfx/image.cpp" \
+    "${WAYLAND_CLIENT_LIBS[@]}" "${XKB_LIBS[@]}" "${TEXT_LIBS[@]}" "${IMAGE_LIBS[@]}" -lm \
+    -o "$BUILD_DIR/ui-gallery"
 
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
@@ -167,7 +177,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc ui-gallery; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done
