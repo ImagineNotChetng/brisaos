@@ -7,6 +7,7 @@
 #include <string.h>
 #include <viewporter-server-protocol.h>
 #include <wayland-server-protocol.h>
+#include <wlr-layer-shell-unstable-v1-server-protocol.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
 #include <xdg-output-unstable-v1-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
@@ -590,13 +591,23 @@ void Compositor::send_popup_configure(XdgPopupRecord *popup, bool emit_repositio
     XdgSurfaceRecord *xdg = popup->xdg_surface;
     int32_t px = 0;
     int32_t py = 0;
-    parent_window_origin(popup->parent, &px, &py);
+    if (popup->layer_parent && popup->layer_parent->surface) {
+        px = popup->layer_parent->surface->x;
+        py = popup->layer_parent->surface->y;
+    } else {
+        parent_window_origin(popup->parent, &px, &py);
+    }
 
-    SurfaceRecord *root =
-        (popup->parent && popup->parent->surface) ? popup_root_ancestor(popup->parent->surface)
-                                                  : nullptr;
+    SurfaceRecord *root = nullptr;
+    if (popup->layer_parent && popup->layer_parent->surface) {
+        root = popup->layer_parent->surface;
+    } else if (popup->parent && popup->parent->surface) {
+        root = popup_root_ancestor(popup->parent->surface);
+    }
     OutputSlot *out = output_for_surface(root);
-    gfx::Rect work = out ? output_slot_rect(out) : desktop_bounds();
+    gfx::Rect work = popup->layer_parent
+                         ? (out ? output_slot_rect(out) : desktop_bounds())
+                         : (out ? output_work_area_rect(out) : desktop_bounds());
     gfx::Rect solved = solve_popup_geometry(popup->pos_params, px, py, work);
     popup->pending_rel_geom = solved;
 
@@ -619,7 +630,12 @@ void Compositor::sync_popup_global_position(SurfaceRecord *surf) {
     XdgPopupRecord *popup = xdg->popup;
     int32_t px = 0;
     int32_t py = 0;
-    parent_window_origin(popup->parent, &px, &py);
+    if (popup->layer_parent && popup->layer_parent->surface) {
+        px = popup->layer_parent->surface->x;
+        py = popup->layer_parent->surface->y;
+    } else {
+        parent_window_origin(popup->parent, &px, &py);
+    }
     int32_t gx_off = xdg->has_geometry ? xdg->geometry.x : 0;
     int32_t gy_off = xdg->has_geometry ? xdg->geometry.y : 0;
     surf->x = px + popup->rel_geom.x - gx_off;
@@ -637,7 +653,9 @@ void Compositor::sync_child_popups_on_parent_move(SurfaceRecord *parent_surf) {
             continue;
         }
         XdgPopupRecord *popup = surf->xdg_surface->popup;
-        if (!popup->parent || popup->parent->surface != parent_surf || popup->dismissed) {
+        bool is_child = (popup->parent && popup->parent->surface == parent_surf) ||
+                        (popup->layer_parent && popup->layer_parent->surface == parent_surf);
+        if (!is_child || popup->dismissed) {
             continue;
         }
         gfx::Rect old_rect = window_frame_rect(surf);
@@ -795,46 +813,50 @@ gfx::Rect Compositor::window_frame_rect(const SurfaceRecord *surf) const {
 
 WindowHit Compositor::window_hit_at(int32_t x, int32_t y, SurfaceRecord **out_surf, int32_t *out_lx,
                                     int32_t *out_ly) const {
-    SurfaceRecord *surf = nullptr;
-    wl_list_for_each_reverse(surf, &surfaces_, link) {
-        if (!is_surface_visible(surf) || surf->width <= 0 || surf->height <= 0) {
-            continue;
-        }
-        if (has_ssd(surf)) {
-            bool is_max = surf->xdg_surface->toplevel->maximized;
-            WindowHit h = ssd_hit_test(x, y, surf->x, surf->y, surf->width, surf->height, is_max);
-            if (h == WindowHit::None) {
+    for (int band = 5; band >= 0; band--) {
+        SurfaceRecord *surf = nullptr;
+        wl_list_for_each_reverse(surf, &surfaces_, link) {
+            if (!is_surface_visible(surf) || surf->width <= 0 || surf->height <= 0 ||
+                surface_stack_band(surf) != band) {
                 continue;
             }
-            if (h == WindowHit::Content) {
-                int32_t lx = x - surf->x;
-                int32_t ly = y - surf->y;
-                if (surf->has_input_region && !surf->input_region.contains(lx, ly)) {
+            if (has_ssd(surf)) {
+                bool is_max = surf->xdg_surface->toplevel->maximized;
+                WindowHit h =
+                    ssd_hit_test(x, y, surf->x, surf->y, surf->width, surf->height, is_max);
+                if (h == WindowHit::None) {
                     continue;
                 }
+                if (h == WindowHit::Content) {
+                    int32_t lx = x - surf->x;
+                    int32_t ly = y - surf->y;
+                    if (surf->has_input_region && !surf->input_region.contains(lx, ly)) {
+                        continue;
+                    }
+                    if (out_surf) *out_surf = surf;
+                    if (out_lx) *out_lx = lx;
+                    if (out_ly) *out_ly = ly;
+                    return WindowHit::Content;
+                }
                 if (out_surf) *out_surf = surf;
-                if (out_lx) *out_lx = lx;
-                if (out_ly) *out_ly = ly;
-                return WindowHit::Content;
+                if (out_lx) *out_lx = x - surf->x;
+                if (out_ly) *out_ly = y - surf->y;
+                return h;
+            }
+
+            int32_t lx = x - surf->x;
+            int32_t ly = y - surf->y;
+            if (lx < 0 || ly < 0 || lx >= surf->width || ly >= surf->height) {
+                continue;
+            }
+            if (surf->has_input_region && !surf->input_region.contains(lx, ly)) {
+                continue;
             }
             if (out_surf) *out_surf = surf;
-            if (out_lx) *out_lx = x - surf->x;
-            if (out_ly) *out_ly = y - surf->y;
-            return h;
+            if (out_lx) *out_lx = lx;
+            if (out_ly) *out_ly = ly;
+            return WindowHit::Content;
         }
-
-        int32_t lx = x - surf->x;
-        int32_t ly = y - surf->y;
-        if (lx < 0 || ly < 0 || lx >= surf->width || ly >= surf->height) {
-            continue;
-        }
-        if (surf->has_input_region && !surf->input_region.contains(lx, ly)) {
-            continue;
-        }
-        if (out_surf) *out_surf = surf;
-        if (out_lx) *out_lx = lx;
-        if (out_ly) *out_ly = ly;
-        return WindowHit::Content;
     }
     if (out_surf) *out_surf = nullptr;
     return WindowHit::None;
@@ -993,7 +1015,7 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
     }
 
     OutputSlot *target = output_for_surface(surf);
-    gfx::Rect out = output_slot_rect(target);
+    gfx::Rect out = output_work_area_rect(target);
     gfx::Rect old_frame = window_frame_rect(surf);
 
     if (maximized) {
@@ -1306,6 +1328,16 @@ bool Compositor::handle_wm_button_press(uint32_t button, uint32_t time_ms) {
         return false;
     }
 
+    /* Layer surfaces stay in their z-band and follow wlr-layer-shell keyboard interactivity. */
+    if (is_layer_surface(hit_surf)) {
+        uint32_t kb = hit_surf->layer_surface->kb_interactivity;
+        if (kb == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND ||
+            kb == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+            set_keyboard_focus(hit_surf);
+        }
+        return false;
+    }
+
     raise_surface(hit_surf);
     set_keyboard_focus(hit_surf);
 
@@ -1405,7 +1437,8 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         SurfaceRecord *candidate = nullptr;
         SurfaceRecord *surf = nullptr;
         wl_list_for_each(surf, &surfaces_, link) {
-            if (is_surface_visible(surf) && !is_popup_surface(surf) && surf != keyboard_focus_) {
+            if (is_surface_visible(surf) && !is_popup_surface(surf) && !is_layer_surface(surf) &&
+                surf != keyboard_focus_) {
                 candidate = surf;
                 break;
             }
@@ -1657,7 +1690,7 @@ void Compositor::xdg_wm_base_get_xdg_surface(struct wl_client *client, struct wl
     if (!self || !surf) {
         return;
     }
-    if (surf->xdg_surface || surf->is_cursor) {
+    if (surf->xdg_surface || surf->layer_surface || surf->is_cursor) {
         wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE,
                                "wl_surface already has a role");
         return;
@@ -1828,16 +1861,14 @@ void Compositor::xdg_surface_get_popup(struct wl_client *client, struct wl_resou
                                "xdg_surface already has a role");
         return;
     }
-    if (!parent_res) {
-        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
-                               "xdg_popup requires a valid parent xdg_surface");
-        return;
-    }
-    auto *parent_xdg = static_cast<XdgSurfaceRecord *>(wl_resource_get_user_data(parent_res));
-    if (!parent_xdg || parent_xdg == xdg || (!parent_xdg->toplevel && !parent_xdg->popup)) {
-        wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
-                               "invalid xdg_popup parent surface");
-        return;
+    XdgSurfaceRecord *parent_xdg = nullptr;
+    if (parent_res) {
+        parent_xdg = static_cast<XdgSurfaceRecord *>(wl_resource_get_user_data(parent_res));
+        if (!parent_xdg || parent_xdg == xdg || (!parent_xdg->toplevel && !parent_xdg->popup)) {
+            wl_resource_post_error(resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                                   "invalid xdg_popup parent surface");
+            return;
+        }
     }
     auto *pos = static_cast<PositionerState *>(wl_resource_get_user_data(positioner_res));
     if (!pos || !pos->has_size || !pos->has_anchor_rect) {

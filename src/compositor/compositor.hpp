@@ -155,6 +155,7 @@ class Compositor {
     bool surface_is_popup(uint32_t surface_id) const;
     size_t active_popup_grab_count() const;
     gfx::Rect surface_geometry_by_id(uint32_t surface_id) const;
+    gfx::Rect output_work_area(uint32_t output_id = 0) const;
 
     const char *socket_name() const { return socket_name_; }
     const char *runtime_dir() const { return runtime_dir_; }
@@ -214,6 +215,7 @@ class Compositor {
         int32_t y;
         int32_t width;
         int32_t height;
+        gfx::Rect work_area;
         int32_t phys_width;
         int32_t phys_height;
         uint32_t scale_120;
@@ -307,6 +309,7 @@ class Compositor {
     struct XdgToplevelRecord;
     struct XdgPopupRecord;
     struct XdgDecorationRecord;
+    struct LayerSurfaceRecord;
     struct ViewportRecord;
     struct FractionalScaleRecord;
 
@@ -317,6 +320,7 @@ class Compositor {
         uint32_t id;
 
         XdgSurfaceRecord *xdg_surface;
+        LayerSurfaceRecord *layer_surface;
         ViewportRecord *viewport;
         FractionalScaleRecord *fractional_scale;
         uint32_t last_preferred_scale_120;
@@ -453,6 +457,7 @@ class Compositor {
     struct XdgPopupRecord {
         XdgSurfaceRecord *xdg_surface;
         XdgSurfaceRecord *parent;
+        LayerSurfaceRecord *layer_parent;
         struct wl_resource *resource;
         PopupPositionParams pos_params;
         bool reactive;
@@ -461,6 +466,47 @@ class Compositor {
         gfx::Rect pending_rel_geom;
         gfx::Rect rel_geom;
         struct wl_list grab_link;
+    };
+
+    struct LayerSurfaceRecord {
+        Compositor *comp;
+        SurfaceRecord *surface;
+        OutputSlot *output;
+        struct wl_resource *resource;
+        struct wl_list link;
+        char ns[64];
+
+        uint32_t pending_layer;
+        uint32_t pending_anchor;
+        uint32_t pending_desired_w;
+        uint32_t pending_desired_h;
+        int32_t pending_exclusive_zone;
+        int32_t pending_margin_top;
+        int32_t pending_margin_right;
+        int32_t pending_margin_bottom;
+        int32_t pending_margin_left;
+        uint32_t pending_kb_interactivity;
+
+        uint32_t layer;
+        uint32_t anchor;
+        uint32_t desired_w;
+        uint32_t desired_h;
+        int32_t exclusive_zone;
+        int32_t margin_top;
+        int32_t margin_right;
+        int32_t margin_bottom;
+        int32_t margin_left;
+        uint32_t kb_interactivity;
+
+        bool initial_configure_sent;
+        bool has_acked_configure;
+        bool closed;
+        uint32_t last_configure_serial;
+        uint32_t acked_serial;
+        int32_t configured_x;
+        int32_t configured_y;
+        uint32_t configured_w;
+        uint32_t configured_h;
     };
 
     struct WindowGrab {
@@ -508,6 +554,7 @@ class Compositor {
     const OutputSlot *output_for_surface(const SurfaceRecord *surf) const;
     OutputSlot *output_from_wl_resource(struct wl_resource *wl_output_res);
     gfx::Rect output_slot_rect(const OutputSlot *slot) const;
+    gfx::Rect output_work_area_rect(const OutputSlot *slot) const;
     gfx::Rect desktop_bounds() const;
     gfx::Rect output_cursor_local_rect(const OutputSlot *slot) const;
 
@@ -522,6 +569,8 @@ class Compositor {
     bool apply_surface_geometry(SurfaceRecord *surf, int32_t buf_w, int32_t buf_h);
 
     bool is_surface_visible(const SurfaceRecord *surf) const;
+    bool is_layer_surface(const SurfaceRecord *surf) const;
+    int surface_stack_band(const SurfaceRecord *surf) const;
     bool has_ssd(const SurfaceRecord *surf) const;
     gfx::Rect surface_rect(const SurfaceRecord *surf) const;
     gfx::Rect window_frame_rect(const SurfaceRecord *surf) const;
@@ -564,6 +613,17 @@ class Compositor {
     void on_xdg_surface_commit_pre_buffer(SurfaceRecord *surf);
     void on_xdg_surface_commit_post_buffer(SurfaceRecord *surf, int32_t old_w, int32_t old_h);
     void cleanup_surface_xdg(SurfaceRecord *surf);
+
+    /* wlr-layer-shell helpers (implemented in layer_shell.cpp). */
+    void init_layer_shell_globals();
+    void destroy_layer_shell_globals();
+    void arrange_layer_surfaces(OutputSlot *slot);
+    void arrange_all_layer_surfaces();
+    void on_layer_surface_commit_pre_buffer(SurfaceRecord *surf);
+    void on_layer_surface_commit_post_buffer(SurfaceRecord *surf);
+    void cleanup_surface_layer(SurfaceRecord *surf);
+    void close_layer_surfaces_for_output(OutputSlot *slot);
+    SurfaceRecord *topmost_exclusive_layer_surface(const SurfaceRecord *exclude = nullptr) const;
 
     /* XDG popup placement, stacking, grab, and dismissal helpers (xdg_wm.cpp). */
     bool is_popup_surface(const SurfaceRecord *surf) const;
@@ -638,6 +698,32 @@ class Compositor {
     static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id);
     static void bind_fractional_scale_manager(struct wl_client *client, void *data,
                                               uint32_t version, uint32_t id);
+    static void bind_layer_shell(struct wl_client *client, void *data, uint32_t version,
+                                 uint32_t id);
+    static void layer_shell_get_layer_surface(struct wl_client *client,
+                                              struct wl_resource *resource, uint32_t id,
+                                              struct wl_resource *surface,
+                                              struct wl_resource *output, uint32_t layer,
+                                              const char *ns);
+    static void layer_shell_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void layer_surface_set_size(struct wl_client *client, struct wl_resource *resource,
+                                       uint32_t width, uint32_t height);
+    static void layer_surface_set_anchor(struct wl_client *client, struct wl_resource *resource,
+                                         uint32_t anchor);
+    static void layer_surface_set_exclusive_zone(struct wl_client *client,
+                                                 struct wl_resource *resource, int32_t zone);
+    static void layer_surface_set_margin(struct wl_client *client, struct wl_resource *resource,
+                                         int32_t top, int32_t right, int32_t bottom, int32_t left);
+    static void layer_surface_set_kb_interactivity(struct wl_client *client,
+                                                   struct wl_resource *resource, uint32_t mode);
+    static void layer_surface_get_popup(struct wl_client *client, struct wl_resource *resource,
+                                        struct wl_resource *popup);
+    static void layer_surface_ack_configure(struct wl_client *client, struct wl_resource *resource,
+                                            uint32_t serial);
+    static void layer_surface_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void layer_surface_set_layer(struct wl_client *client, struct wl_resource *resource,
+                                        uint32_t layer);
+    static void on_layer_surface_destroy(struct wl_resource *resource);
     static void bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version,
                                   uint32_t id);
     static void dmabuf_destroy(struct wl_client *client, struct wl_resource *resource);
@@ -822,6 +908,7 @@ class Compositor {
     struct wl_global *xdg_output_manager_global_;
     struct wl_global *viewporter_global_;
     struct wl_global *fractional_scale_manager_global_;
+    struct wl_global *layer_shell_global_;
     struct wl_global *dmabuf_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
@@ -829,6 +916,7 @@ class Compositor {
     struct wl_list pointer_resources_;
     struct wl_list keyboard_resources_;
     struct wl_list surfaces_;
+    struct wl_list layer_surfaces_;
     struct wl_list popup_grabs_;
 
     TrackedFd drm_sources_[MAX_OUTPUTS];

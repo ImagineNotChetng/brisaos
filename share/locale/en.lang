@@ -67,3 +67,9 @@ gallery.tab.content.general = Interactive controls with keyboard focus and HiDPI
 gallery.tab.content.details = Zero external runtime dependencies, ~0% idle CPU.
 gallery.dialog.title = Save Changes
 gallery.dialog.message = Do you want to apply the current theme and layout preferences?
+
+desktop.show_icons = Show desktop icons
+desktop.hide_icons = Hide desktop icons
+desktop.toggle_theme = Switch Light/Dark theme
+desktop.terminal = Terminal
+desktop.gallery = Widget Gallery

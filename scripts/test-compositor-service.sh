@@ -137,10 +137,11 @@ wait_for "[INIT] Started service 'tty2'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty3'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'ttyS0'" "$STEP_TIMEOUT"
 wait_for_pair "[INIT] Started service 'compositor'" "winlinux> " "$STEP_TIMEOUT"
-echo "[PASS] init started compositor service on tty1, skipped tty1 shell, and kept tty2/tty3/ttyS0"
+echo "[PASS] init started compositor and desktop services on tty1, skipped tty1 shell, and kept tty2/tty3/ttyS0"
 
 # 1. Verify service PIDs, environment, and auto-started Wayland socket.
 check_command "ls /run" "compositor.pid"
+check_command "ls /run | grep desktop.pid || (sleep 1 && ls /run | grep desktop.pid)" "desktop.pid"
 check_command "ls /run | grep tty1.pid || echo no_tty1_shell" "no_tty1_shell"
 check_command "ls /run" "tty2.pid"
 check_command "ls /run" "tty3.pid"
@@ -183,17 +184,19 @@ def get_px(x, y):
     off = (y * w + x) * 3
     return (px[off], px[off + 1], px[off + 2])
 
-bg = (18, 28, 46)
+raw_bg = (18, 28, 46)
 titlebar = (32, 38, 52)
 client = (0x30, 0x80, 0xc0)
 
-if get_px(10, 10) != bg:
-    raise SystemExit(f"expected compositor backdrop {bg} at (10,10), got {get_px(10, 10)}")
+# Top-right desktop area renders the desktop-shell wallpaper (bright light-blue sky), not raw backdrop.
+wall_px = get_px(w - 20, 20)
+if wall_px == raw_bg or wall_px[2] < 160:
+    raise SystemExit(f"expected desktop wallpaper at ({w - 20},20), got {wall_px}")
 if get_px(70, 48) != titlebar:
     raise SystemExit(f"expected SSD titlebar {titlebar} at (70,48), got {get_px(70, 48)}")
 if get_px(120, 120) != client:
     raise SystemExit(f"expected client window {client} at (120,120), got {get_px(120, 120)}")
-print(f"[PASS] tty1 boot compositor screendump verified ({w}x{h}: backdrop, SSD titlebar, client)")
+print(f"[PASS] tty1 boot compositor + desktop-shell screendump verified ({w}x{h}: wallpaper={wall_px}, SSD titlebar, client)")
 EOF
 
 # 3. Switch from graphics (tty1) to text console (tty2) with Ctrl+Alt+F2.
@@ -283,13 +286,14 @@ def get_px(x, y):
     off = (y * w + x) * 3
     return (px[off], px[off + 1], px[off + 2])
 
-bg = (18, 28, 46)
+raw_bg = (18, 28, 46)
 client = (0x30, 0x80, 0xc0)
-if get_px(10, 10) != bg:
-    raise SystemExit(f"expected compositor backdrop {bg} after returning to tty1, got {get_px(10, 10)}")
+wall_px = get_px(w - 20, 20)
+if wall_px == raw_bg or wall_px[2] < 160:
+    raise SystemExit(f"expected desktop wallpaper after returning to tty1, got {wall_px}")
 if get_px(120, 120) != client:
     raise SystemExit(f"expected surviving client {client} after returning to tty1, got {get_px(120, 120)}")
-print("[PASS] Alt+F1 returned to tty1, re-acquired DRM master, and repainted surviving Wayland client")
+print("[PASS] Alt+F1 returned to tty1, re-acquired DRM master, and repainted desktop-shell and surviving Wayland client")
 EOF
 
 # 6. Clean up client and verify init stops compositor service cleanly on poweroff.

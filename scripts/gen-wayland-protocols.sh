@@ -20,6 +20,7 @@ PROTOCOLS=(
     "viewporter|$WLP/stable/viewporter/viewporter.xml"
     "fractional-scale-v1|$WLP/staging/fractional-scale/fractional-scale-v1.xml"
     "linux-dmabuf-v1|$WLP/stable/linux-dmabuf/linux-dmabuf-v1.xml"
+    "wlr-layer-shell-unstable-v1|$PROJECT_ROOT/protocols/wlr-layer-shell-unstable-v1.xml"
 )
 
 mkdir -p "$PROTO_DIR"
