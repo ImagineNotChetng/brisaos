@@ -107,6 +107,9 @@ chmod 0644 "$ROOTFS_DIR/usr/share/locale/"*
 mkdir -p "$ROOTFS_DIR/usr/share/wallpapers"
 cp "$PROJECT_ROOT/share/wallpapers/"*.svg "$PROJECT_ROOT/share/wallpapers/LICENSE.txt" "$ROOTFS_DIR/usr/share/wallpapers/"
 chmod 0644 "$ROOTFS_DIR/usr/share/wallpapers/"*
+mkdir -p "$ROOTFS_DIR/usr/share/apps"
+cp "$PROJECT_ROOT/share/apps/"*.app "$ROOTFS_DIR/usr/share/apps/"
+chmod 0644 "$ROOTFS_DIR/usr/share/apps/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do
