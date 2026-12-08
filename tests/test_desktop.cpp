@@ -4,6 +4,8 @@
 #include "compositor.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "notify_store.hpp"
+#include "notify_ui.hpp"
 #include "output.hpp"
 #include "shell_client.hpp"
 #include "snap.hpp"
@@ -22,7 +24,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1371,6 +1375,113 @@ void test_window_snapping_and_snap_layouts() {
     rmdir(tmp_dir);
 }
 
+void test_notifications_and_center() {
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+
+    /* 1. NotificationStore: push, unread count, expiration, DND, critical override, clear. */
+    desktop::NotificationStore store;
+    uint32_t id1 = store.push("Updater", "info", "System Ready", "All services online",
+                              desktop::NotifyUrgency::Normal, 3000, 1000);
+    assert(id1 == 1);
+    assert(store.count() == 1);
+    assert(store.unread_count() == 1);
+    assert(store.active_toast_count() == 1);
+    assert(store.next_expire_ms() == 4000);
+
+    /* Enable DND: normal notification adds to history without popping a toast, critical pops. */
+    store.set_dnd(true);
+    uint32_t id2 = store.push("Mail", "bell", "New message", "Hello",
+                              desktop::NotifyUrgency::Normal, 3000, 1500);
+    assert(id2 == 2);
+    assert(store.active_toast_count() == 1); /* id2 suppressed by DND */
+    uint32_t id3 = store.push("Battery", "warning", "Battery Low", "5% remaining",
+                              desktop::NotifyUrgency::Critical, 0, 2000);
+    assert(id3 == 3);
+    assert(store.active_toast_count() == 2); /* critical bypasses DND and persists */
+
+    /* Expire due toasts at t=4500: id1 hides, critical id3 stays visible. */
+    assert(store.expire_due(4500));
+    assert(store.active_toast_count() == 1);
+    assert(store.next_expire_ms() == 0);
+
+    /* 2. NotifyServer Unix socket IPC: NOTIFY, COUNT, CLOSE, CLEAR. */
+    char tmp_dir[] = "/tmp/winlinux-notify-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "%s/notify.sock", tmp_dir);
+
+    desktop::NotifyServer srv;
+    assert(srv.listen(sock_path));
+    ui::String r = desktop::NotifyServer::execute_line(
+        "NOTIFY normal 2000 App\tbell\tHello\tWorld\n", store, 5000);
+    assert(strncmp(r.c_str(), "OK ", 3) == 0);
+    ui::String c = desktop::NotifyServer::execute_line("COUNT\n", store, 5000);
+    assert(strcmp(c.c_str(), "OK 4 4\n") == 0);
+
+    /* Real AF_UNIX client connection roundtrip. */
+    int cfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(cfd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+    assert(connect(cfd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+    const char *wire = "NOTIFY critical -1 CLI\twarning\tAlert\tDisk full\n";
+    assert(write(cfd, wire, strlen(wire)) == static_cast<ssize_t>(strlen(wire)));
+    assert(srv.handle_readable(store, 6000) == 1);
+    char resp[64] = {};
+    ssize_t rn = read(cfd, resp, sizeof(resp) - 1);
+    close(cfd);
+    assert(rn > 0 && strncmp(resp, "OK ", 3) == 0);
+    assert(store.count() == 5);
+
+    /* 3. ToastPopupView & NotificationCenterView rendering & interaction. */
+    ui::WidgetHost toast_host;
+    auto *tv = new desktop::ToastPopupView();
+    tv->sync_store(store);
+    assert(tv->visible_count() == 2); /* two critical toasts visible */
+    toast_host.set_root(tv, true);
+    ui::Size tsz = tv->preferred_size();
+    toast_host.layout(tsz.w, tsz.h);
+
+    auto *tpx = static_cast<uint32_t *>(calloc(static_cast<size_t>(tsz.w * tsz.h), sizeof(uint32_t)));
+    assert(tpx != nullptr);
+    gfx::Canvas tcanvas(tpx, tsz.w, tsz.h);
+    toast_host.invalidate_all();
+    toast_host.paint(tcanvas, gfx::Rect{0, 0, tsz.w, tsz.h}, 120u);
+    uint32_t card_px = tcanvas.get_pixel(10, 10);
+    assert(((card_px >> 16) & 0xffu) == 248u && ((card_px >> 8) & 0xffu) == 250u &&
+           (card_px & 0xffu) == 254u);
+    free(tpx);
+
+    ui::WidgetHost nc_host;
+    auto *nc = new desktop::NotificationCenterView();
+    store.mark_all_read();
+    assert(store.unread_count() == 0);
+    nc->sync_store(store);
+    assert(nc->item_count() == 5);
+    nc_host.set_root(nc, true);
+    nc_host.layout(desktop::NotificationCenterView::PANEL_W,
+                   desktop::NotificationCenterView::PANEL_H);
+
+    bool cleared = false;
+    nc->on_clear_all = [&]() {
+        cleared = true;
+        store.clear_all();
+    };
+    /* Click Clear All button at top-right of Notification Center. */
+    ui::PointerEvent click{};
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = desktop::NotificationCenterView::PANEL_W - 16 - 30;
+    click.y = 24;
+    nc_host.dispatch_pointer(click);
+    assert(cleared && store.count() == 0);
+
+    srv.close();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -1383,6 +1494,7 @@ int main() {
     test_app_registry();
     test_alt_tab_and_win_shortcuts();
     test_window_snapping_and_snap_layouts();
+    test_notifications_and_center();
     printf("[PASS] test_desktop\n");
     return 0;
 }

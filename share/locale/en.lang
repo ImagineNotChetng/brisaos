@@ -102,3 +102,8 @@ alttab.minimized = Minimized
 alttab.empty = No open windows
 
 snap.title = Snap layouts
+
+notify.title = Notifications
+notify.clear_all = Clear all
+notify.empty = No new notifications
+notify.dnd = Do not disturb

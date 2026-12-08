@@ -102,3 +102,8 @@ alttab.minimized = Minimizada
 alttab.empty = No hay ventanas abiertas
 
 snap.title = Diseños de ajuste
+
+notify.title = Notificaciones
+notify.clear_all = Borrar todo
+notify.empty = Sin notificaciones nuevas
+notify.dnd = No molestar
