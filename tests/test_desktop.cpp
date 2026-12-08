@@ -1,3 +1,4 @@
+#include "alt_tab.hpp"
 #include "app.hpp"
 #include "app_registry.hpp"
 #include "compositor.hpp"
@@ -11,8 +12,11 @@
 #include "wallpaper.hpp"
 #include "widget.hpp"
 
+#include <winlinux-shell-v1-client-protocol.h>
+
 #include <assert.h>
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -853,6 +857,268 @@ void test_app_registry() {
     rmdir(tmp_dir);
 }
 
+void test_alt_tab_and_win_shortcuts() {
+    /* 1. Test AltTabView MRU sorting, forward/backward stepping, and rendering. */
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+    desktop::AppRegistry reg;
+    reg.load_directory("share/apps");
+
+    ui::Vec<desktop::ToplevelInfo> tls;
+    {
+        desktop::ToplevelInfo a;
+        a.id = 10;
+        a.title = "First Window";
+        a.app_id = "havoc";
+        a.mru_seq = 1;
+        tls.push_back(ui::move(a));
+    }
+    {
+        desktop::ToplevelInfo b;
+        b.id = 20;
+        b.title = "Second Window";
+        b.app_id = "org.winlinux.ui-gallery";
+        b.activated = true;
+        b.mru_seq = 5;
+        tls.push_back(ui::move(b));
+    }
+    {
+        desktop::ToplevelInfo c;
+        c.id = 30;
+        c.title = "Third Window";
+        c.app_id = "gfxdemo";
+        c.minimized = true;
+        c.mru_seq = 3;
+        tls.push_back(ui::move(c));
+    }
+
+    ui::WidgetHost host;
+    auto *sw = new desktop::AltTabView();
+    host.set_root(sw, true);
+    sw->begin_session(tls, &reg, false);
+    assert(sw->entry_count() == 3);
+    /* MRU descending order: id=20 (seq 5), id=30 (seq 3), id=10 (seq 1). */
+    assert(sw->entry_at(0)->toplevel_id == 20);
+    assert(sw->entry_at(1)->toplevel_id == 30);
+    assert(sw->entry_at(2)->toplevel_id == 10);
+    /* Initial selection on forward Alt+Tab is index 1 (previous MRU window). */
+    assert(sw->selected_toplevel_id() == 30);
+    sw->step(1);
+    assert(sw->selected_toplevel_id() == 10);
+    sw->step(1);
+    assert(sw->selected_toplevel_id() == 20);
+    sw->step(-1);
+    assert(sw->selected_toplevel_id() == 10);
+
+    ui::Size pref = sw->preferred_panel_size();
+    host.layout(pref.w, pref.h);
+    auto *px = static_cast<uint32_t *>(calloc(static_cast<size_t>(pref.w * pref.h), sizeof(uint32_t)));
+    assert(px != nullptr);
+    gfx::Canvas canvas(px, pref.w, pref.h);
+    host.invalidate_all();
+    host.paint(canvas, gfx::Rect{0, 0, pref.w, pref.h}, 120u);
+    uint32_t bg_px = canvas.get_pixel(10, 10);
+    assert(((bg_px >> 16) & 0xffu) == 244u && ((bg_px >> 8) & 0xffu) == 247u &&
+           (bg_px & 0xffu) == 252u);
+    free(px);
+
+    /* 2. Test compositor global Win shortcuts and Alt+Tab protocol events with a shell client. */
+    char tmp_dir[] = "/tmp/winlinux-keys-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
+
+    comp::HeadlessOutput hout;
+    assert(hout.init(800, 600, 60));
+    comp::Compositor comp;
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-keys-test";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    cfg.verbose = false;
+    assert(comp.init(hout.output(), cfg, comp::SCALE_100));
+    const char *sock = comp.socket_name();
+
+    int ready_pipe[2];
+    int done_pipe[2];
+    assert(pipe(ready_pipe) == 0 && pipe(done_pipe) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(ready_pipe[0]);
+        close(done_pipe[1]);
+
+        ui::App app;
+        desktop::ShellClient shell;
+        ui::Vec<uint32_t> hotkeys;
+        app.on_registry_global_ext = [&](struct wl_registry *r, uint32_t n, const char *iface,
+                                         uint32_t v) { shell.bind_global(r, n, iface, v); };
+        shell.on_hotkey = [&](uint32_t action, uint32_t) { hotkeys.push_back(action); };
+        if (!app.connect(sock) || !shell.bound()) _exit(1);
+
+        ui::WindowOptions wopts;
+        wopts.width = 200;
+        wopts.height = 140;
+        wopts.title = "WinA";
+        wopts.app_id = "app.a";
+        ui::Window *w1 = app.create_window(wopts);
+        wopts.title = "WinB";
+        wopts.app_id = "app.b";
+        ui::Window *w2 = app.create_window(wopts);
+        if (!w1 || !w2) _exit(2);
+        w1->on_paint = [](gfx::Canvas &c, gfx::Rect, uint32_t) { c.clear(gfx::Color::rgb(20, 40, 80)); };
+        w2->on_paint = [](gfx::Canvas &c, gfx::Rect, uint32_t) { c.clear(gfx::Color::rgb(80, 40, 20)); };
+        for (int i = 0; i < 8; i++) {
+            app.roundtrip();
+            w1->present_if_needed();
+            w2->present_if_needed();
+        }
+        if (shell.toplevels().size() != 2) _exit(3);
+
+        /* Signal parent compositor that shell + 2 windows are ready for key injection. */
+        char ok = 'R';
+        if (write(ready_pipe[1], &ok, 1) != 1) _exit(4);
+        close(ready_pipe[1]);
+
+        /* Keep pumping events until parent signals done. */
+        struct pollfd pfd;
+        pfd.fd = done_pipe[0];
+        pfd.events = POLLIN;
+        for (int i = 0; i < 400; i++) {
+            app.step(5);
+            if (poll(&pfd, 1, 0) > 0) {
+                break;
+            }
+        }
+        app.roundtrip();
+        close(done_pipe[0]);
+
+        /* Expect exact sequence:
+         * 0: START (standalone Win tap)
+         * 1: EXPLORER (Win+E, must NOT fire START on Win release)
+         * 2: SHOW_DESKTOP (Win+D)
+         * 3: LOCK (Win+L)
+         * 4: ALT_TAB_NEXT (Alt+Tab)
+         * 5: ALT_TAB_PREV (Alt+Shift+Tab)
+         * 6: ALT_TAB_COMMIT (Alt release)
+         * 7: ALT_TAB_NEXT (Alt+Tab)
+         * 8: ALT_TAB_CANCEL (Esc)
+         */
+        const uint32_t expected[] = {
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
+            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL,
+        };
+        if (hotkeys.size() != sizeof(expected) / sizeof(expected[0])) {
+            _exit(10 + static_cast<int>(hotkeys.size()));
+        }
+        for (size_t i = 0; i < hotkeys.size(); i++) {
+            if (hotkeys[i] != expected[i]) {
+                _exit(40 + static_cast<int>(i));
+            }
+        }
+        app.destroy_window(w2);
+        app.destroy_window(w1);
+        shell.reset();
+        app.disconnect();
+        _exit(0);
+    }
+
+    close(ready_pipe[1]);
+    close(done_pipe[0]);
+
+    /* Pump compositor until child signals ready. */
+    struct pollfd rpfd;
+    rpfd.fd = ready_pipe[0];
+    rpfd.events = POLLIN;
+    bool ready = false;
+    for (int i = 0; i < 400; i++) {
+        comp.step(5);
+        if (poll(&rpfd, 1, 0) > 0) {
+            char ch = 0;
+            if (read(ready_pipe[0], &ch, 1) == 1) {
+                ready = true;
+            }
+            break;
+        }
+    }
+    close(ready_pipe[0]);
+    assert(ready);
+
+    auto send_key = [&](uint16_t code, int32_t val) {
+        gfx_input_event ev{};
+        ev.type = GFX_INPUT_KEY;
+        ev.code = code;
+        ev.value = val;
+        comp.feed_input_event(ev);
+        comp.step(2);
+    };
+
+    /* 0. Standalone Win tap */
+    send_key(KEY_LEFTMETA, 1);
+    send_key(KEY_LEFTMETA, 0);
+    /* 1. Win+E (must not trigger START on release) */
+    send_key(KEY_LEFTMETA, 1);
+    send_key(KEY_E, 1);
+    send_key(KEY_E, 0);
+    send_key(KEY_LEFTMETA, 0);
+    /* 2. Win+D (Show Desktop) */
+    send_key(KEY_LEFTMETA, 1);
+    send_key(KEY_D, 1);
+    send_key(KEY_D, 0);
+    send_key(KEY_LEFTMETA, 0);
+    /* 3. Win+L (Lock) */
+    send_key(KEY_LEFTMETA, 1);
+    send_key(KEY_L, 1);
+    send_key(KEY_L, 0);
+    send_key(KEY_LEFTMETA, 0);
+    /* 4-6. Alt+Tab, Alt+Shift+Tab, release Alt -> COMMIT */
+    send_key(KEY_LEFTALT, 1);
+    send_key(KEY_TAB, 1);
+    send_key(KEY_TAB, 0);
+    send_key(KEY_LEFTSHIFT, 1);
+    send_key(KEY_TAB, 1);
+    send_key(KEY_TAB, 0);
+    send_key(KEY_LEFTSHIFT, 0);
+    send_key(KEY_LEFTALT, 0);
+    /* 7-8. Alt+Tab, Esc -> CANCEL, release Alt (must not emit COMMIT) */
+    send_key(KEY_LEFTALT, 1);
+    send_key(KEY_TAB, 1);
+    send_key(KEY_TAB, 0);
+    send_key(KEY_ESC, 1);
+    send_key(KEY_ESC, 0);
+    send_key(KEY_LEFTALT, 0);
+
+    for (int i = 0; i < 20; i++) comp.step(5);
+    char done = 'D';
+    assert(write(done_pipe[1], &done, 1) == 1);
+    close(done_pipe[1]);
+
+    int status = 0;
+    for (int i = 0; i < 400; i++) {
+        comp.step(5);
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            break;
+        }
+    }
+    if (!WIFEXITED(status)) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        assert(false);
+    }
+    assert(WEXITSTATUS(status) == 0);
+
+    comp.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -863,6 +1129,7 @@ int main() {
     test_foreign_toplevel_and_shell_protocol();
     test_start_menu_and_power_actions();
     test_app_registry();
+    test_alt_tab_and_win_shortcuts();
     printf("[PASS] test_desktop\n");
     return 0;
 }

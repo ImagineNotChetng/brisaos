@@ -1,3 +1,4 @@
+#include "alt_tab.hpp"
 #include "app.hpp"
 #include "app_registry.hpp"
 #include "desktop_view.hpp"
@@ -7,6 +8,8 @@
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "widget.hpp"
+
+#include <winlinux-shell-v1-client-protocol.h>
 
 #include <errno.h>
 #include <poll.h>
@@ -415,17 +418,98 @@ int main(int argc, char **argv) {
         }
     };
 
+    /* Alt+Tab window switcher overlay hosted on an on-demand Overlay-layer surface. */
+    ui::WidgetHost alttab_host;
+    auto *alttab_view = new desktop::AltTabView();
+    alttab_host.set_root(alttab_view, true);
+    ui::LayerSurface *alttab_surface = nullptr;
+    bool alttab_close_queued = false;
+
+    auto close_alt_tab = [&]() {
+        if (!alttab_surface) {
+            return;
+        }
+        alttab_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(alttab_surface);
+        alttab_surface = nullptr;
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: alt-tab closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_alt_tab = [&]() {
+        if (!alttab_surface || alttab_close_queued) {
+            return;
+        }
+        alttab_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            alttab_close_queued = false;
+            close_alt_tab();
+        });
+    };
+
+    auto open_alt_tab = [&](bool backwards) {
+        if (shell.toplevels().empty()) {
+            return;
+        }
+        alttab_view->begin_session(shell.toplevels(), &app_registry, backwards);
+        ui::Size pref = alttab_view->preferred_panel_size();
+        if (alttab_surface) {
+            alttab_surface->set_size(pref.w, pref.h);
+            alttab_surface->commit_config();
+            alttab_host.invalidate_all();
+            app.flush();
+            return;
+        }
+        ui::LayerSurfaceOptions aopts;
+        aopts.layer = ui::Layer::Overlay;
+        aopts.anchor = 0;
+        aopts.width = pref.w;
+        aopts.height = pref.h;
+        aopts.exclusive_zone = 0;
+        aopts.keyboard = ui::LayerKeyboard::OnDemand;
+        aopts.ns = "winlinux-alttab";
+        aopts.transparent = true;
+
+        alttab_surface = app.create_layer_surface(aopts);
+        if (!alttab_surface) {
+            return;
+        }
+        alttab_host.attach_layer_surface(alttab_surface);
+        alttab_surface->on_closed = [&]() { schedule_close_alt_tab(); };
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: alt-tab open count=%zu\n", alttab_view->entry_count());
+            fflush(stdout);
+        }
+    };
+
+    alttab_view->on_commit = [&shell, &app, &schedule_close_alt_tab](uint32_t tid) {
+        if (tid > 0) {
+            shell.activate(tid);
+            app.flush();
+        }
+        schedule_close_alt_tab();
+    };
+    alttab_view->on_cancel = [&]() { schedule_close_alt_tab(); };
+
     desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
         launch_command(item.exec_cmd.c_str(), verbose);
     };
-    desktop_view->on_desktop_clicked = [&]() { close_start_menu(); };
-    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, desktop_view](
+    desktop_view->on_desktop_clicked = [&]() {
+        close_start_menu();
+        close_alt_tab();
+    };
+    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, &alttab_host, desktop_view](
                                          ui::ThemeMode mode) {
         ui::set_theme(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
         bar_host.invalidate_all();
         start_host.invalidate_all();
+        alttab_host.invalidate_all();
     };
 
     taskbar->on_start_clicked = [&]() { toggle_start_menu(); };
@@ -489,6 +573,79 @@ int main(int argc, char **argv) {
     shell.on_toplevels_changed = [taskbar, &shell]() {
         taskbar->sync_toplevels(shell.toplevels());
     };
+    shell.on_hotkey = [&](uint32_t action, uint32_t) {
+        switch (action) {
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START:
+            close_alt_tab();
+            toggle_start_menu();
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER: {
+            close_start_menu();
+            close_alt_tab();
+            const desktop::AppDescriptor *exp = app_registry.find_by_id("explorer");
+            if (exp && access("/bin/explorer", X_OK) == 0) {
+                launch_command(exp->format_exec().c_str(), verbose);
+            } else {
+                const desktop::AppDescriptor *term = app_registry.find_by_id("terminal");
+                if (term) {
+                    launch_command(term->format_exec().c_str(), verbose);
+                }
+            }
+            if (verbose) {
+                printf("[OK] desktop-shell: hotkey explorer\n");
+                fflush(stdout);
+            }
+            break;
+        }
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP:
+            close_start_menu();
+            close_alt_tab();
+            if (verbose) {
+                printf("[OK] desktop-shell: hotkey show-desktop\n");
+                fflush(stdout);
+            }
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK:
+            close_start_menu();
+            close_alt_tab();
+            if (verbose) {
+                printf("[OK] desktop-shell: hotkey lock\n");
+                fflush(stdout);
+            }
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT:
+            close_start_menu();
+            if (!alttab_surface) {
+                open_alt_tab(false);
+            } else {
+                alttab_view->step(1);
+            }
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV:
+            close_start_menu();
+            if (!alttab_surface) {
+                open_alt_tab(true);
+            } else {
+                alttab_view->step(-1);
+            }
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT:
+            if (alttab_surface) {
+                uint32_t tid = alttab_view->selected_toplevel_id();
+                close_alt_tab();
+                if (tid > 0) {
+                    shell.activate(tid);
+                    app.flush();
+                }
+            }
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL:
+            close_alt_tab();
+            break;
+        default:
+            break;
+        }
+    };
 
     bg_host.set_root(desktop_view, true);
     bar_host.set_root(taskbar, true);
@@ -532,6 +689,7 @@ int main(int argc, char **argv) {
 
     int rc = app.run();
 
+    close_alt_tab();
     close_start_menu();
     bar_host.attach_layer_surface(nullptr);
     bg_host.attach_layer_surface(nullptr);

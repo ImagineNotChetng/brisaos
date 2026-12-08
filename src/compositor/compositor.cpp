@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <linux-dmabuf-v1-server-protocol.h>
 #include <wlr-layer-shell-unstable-v1-server-protocol.h>
+#include <winlinux-shell-v1-server-protocol.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -473,6 +474,8 @@ Compositor::Compositor()
     wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
     show_desktop_active_ = false;
+    super_tap_pending_ = false;
+    alt_tab_active_ = false;
     next_foreign_gen_ = 1;
     memset(drm_sources_, 0, sizeof(drm_sources_));
     memset(hotplug_sources_, 0, sizeof(hotplug_sources_));
@@ -571,6 +574,8 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
     show_desktop_active_ = false;
+    super_tap_pending_ = false;
+    alt_tab_active_ = false;
     next_foreign_gen_ = 1;
     client_created_hook_.comp = this;
     client_created_hook_.listener.notify = &Compositor::on_client_created;
@@ -2105,6 +2110,8 @@ void Compositor::destroy() {
     wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
     show_desktop_active_ = false;
+    super_tap_pending_ = false;
+    alt_tab_active_ = false;
     next_foreign_gen_ = 1;
     socket_name_[0] = '\0';
 }
@@ -2550,6 +2557,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
     }
     case GFX_INPUT_POINTER_BUTTON: {
         if (ev.value == 1) {
+            super_tap_pending_ = false;
             bool already = false;
             for (size_t i = 0; i < pressed_button_count_; i++) {
                 if (pressed_buttons_[i] == ev.code) {
@@ -2654,6 +2662,15 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         }
 
         uint32_t eff_mods = active_gfx_modifiers() | ev.modifiers;
+        bool is_super_key = (ev.code == KEY_LEFTMETA || ev.code == KEY_RIGHTMETA);
+        if (ev.value == 1) {
+            if (is_super_key && pressed_key_count_ == 0 && pressed_button_count_ == 0 &&
+                (eff_mods & ~(GFX_MOD_SUPER | GFX_MOD_CAPS | GFX_MOD_NUM)) == 0) {
+                super_tap_pending_ = true;
+            } else if (!is_super_key) {
+                super_tap_pending_ = false;
+            }
+        }
         if (ev.value == 1 && ev.code == KEY_BACKSPACE &&
             (eff_mods & (GFX_MOD_CTRL | GFX_MOD_ALT)) == (GFX_MOD_CTRL | GFX_MOD_ALT)) {
             stop();
@@ -2704,6 +2721,22 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
 
         bool mods_changed = false;
         update_modifier_state(ev.code, ev.value, &mods_changed);
+
+        if (!is_press && is_super_key && super_tap_pending_) {
+            super_tap_pending_ = false;
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START,
+                                       active_gfx_modifiers());
+            }
+        }
+        if (!is_press && alt_tab_active_ &&
+            (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) && !mod_lalt_ && !mod_ralt_) {
+            alt_tab_active_ = false;
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
+                                       active_gfx_modifiers());
+            }
+        }
 
         if (is_press && !is_modifier_keycode(ev.code)) {
             arm_key_repeat(ev.code);
