@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_registry.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
 #include "shell_client.hpp"
@@ -85,34 +86,37 @@ ui::String default_pins_path() {
     return ui::String("/tmp/winlinux-pins.conf");
 }
 
-void build_default_apps(ui::Vec<desktop::TaskbarAppSpec> &specs) {
+void build_taskbar_specs(const desktop::AppRegistry &reg, const char *lang,
+                         ui::Vec<desktop::TaskbarAppSpec> &specs) {
     specs.clear();
-    desktop::TaskbarAppSpec term;
-    term.id = "terminal";
-    term.label = ui::tr("desktop.terminal");
-    term.icon_name = "terminal";
-    term.app_id = "havoc";
-    term.exec_cmd = "/bin/havoc /bin/sh";
-    specs.push_back(ui::move(term));
-
-    desktop::TaskbarAppSpec gallery;
-    gallery.id = "ui-gallery";
-    gallery.label = ui::tr("desktop.gallery");
-    gallery.icon_name = "star";
-    gallery.app_id = "org.winlinux.ui-gallery";
-    gallery.exec_cmd = "/bin/ui-gallery";
-    specs.push_back(ui::move(gallery));
+    const ui::Vec<desktop::AppDescriptor> &apps = reg.apps();
+    for (size_t i = 0; i < apps.size(); i++) {
+        if (apps[i].no_display) {
+            continue;
+        }
+        desktop::TaskbarAppSpec sp;
+        sp.id = apps[i].id;
+        sp.label = apps[i].localized_name(lang);
+        sp.icon_name = apps[i].icon_name;
+        sp.app_id = apps[i].app_id;
+        sp.exec_cmd = apps[i].format_exec();
+        specs.push_back(ui::move(sp));
+    }
 }
 
-void populate_default_desktop_icons(desktop::DesktopView &view,
-                                    const ui::Vec<desktop::TaskbarAppSpec> &specs) {
+void populate_desktop_icons(desktop::DesktopView &view, const desktop::AppRegistry &reg,
+                            const char *lang) {
     view.clear_items();
-    for (size_t i = 0; i < specs.size(); i++) {
+    const ui::Vec<desktop::AppDescriptor> &apps = reg.apps();
+    for (size_t i = 0; i < apps.size(); i++) {
+        if (apps[i].no_display || !apps[i].desktop_icon) {
+            continue;
+        }
         desktop::DesktopItem item;
-        item.id = specs[i].id;
-        item.label = specs[i].label;
-        item.icon_name = specs[i].icon_name;
-        item.exec_cmd = specs[i].exec_cmd;
+        item.id = apps[i].id;
+        item.label = apps[i].localized_name(lang);
+        item.icon_name = apps[i].icon_name;
+        item.exec_cmd = apps[i].format_exec();
         view.add_item(item);
     }
 }
@@ -278,14 +282,21 @@ int main(int argc, char **argv) {
     ui::WidgetHost bar_host;
     bar_host.attach_layer_surface(bar_surface);
 
+    desktop::AppRegistry app_registry;
+    app_registry.load_defaults();
+
     ui::Vec<desktop::TaskbarAppSpec> known_apps;
-    build_default_apps(known_apps);
+    build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
 
     desktop::PinStore pin_store;
     ui::String pins_path = default_pins_path();
     if (!pin_store.load_file(pins_path.c_str())) {
-        pin_store.pin("terminal");
-        pin_store.pin("ui-gallery");
+        const ui::Vec<desktop::AppDescriptor> &apps = app_registry.apps();
+        for (size_t i = 0; i < apps.size(); i++) {
+            if (!apps[i].no_display && apps[i].pinned) {
+                pin_store.pin(apps[i].id.c_str());
+            }
+        }
     }
 
     auto *desktop_view = new desktop::DesktopView();
@@ -299,7 +310,7 @@ int main(int argc, char **argv) {
     } else {
         desktop_view->wallpaper().use_theme_default(init_theme);
     }
-    populate_default_desktop_icons(*desktop_view, known_apps);
+    populate_desktop_icons(*desktop_view, app_registry, ui::i18n().current_locale());
 
     auto *taskbar = new desktop::TaskbarView();
     taskbar->set_known_apps(known_apps);
@@ -320,14 +331,20 @@ int main(int argc, char **argv) {
     bool start_close_queued = false;
 
     auto sync_start_apps = [&]() {
+        const char *lang = ui::i18n().current_locale();
+        const ui::Vec<desktop::AppDescriptor> &apps = app_registry.apps();
         ui::Vec<desktop::StartAppEntry> entries;
-        for (size_t i = 0; i < known_apps.size(); i++) {
+        for (size_t i = 0; i < apps.size(); i++) {
+            if (apps[i].no_display) {
+                continue;
+            }
             desktop::StartAppEntry e;
-            e.id = known_apps[i].id;
-            e.label = known_apps[i].label;
-            e.icon_name = known_apps[i].icon_name;
-            e.exec_cmd = known_apps[i].exec_cmd;
-            e.pinned = pin_store.is_pinned(known_apps[i].id.c_str());
+            e.id = apps[i].id;
+            e.label = apps[i].localized_name(lang);
+            e.icon_name = apps[i].icon_name;
+            e.exec_cmd = apps[i].format_exec();
+            e.category = apps[i].category;
+            e.pinned = pin_store.is_pinned(apps[i].id.c_str());
             entries.push_back(ui::move(e));
         }
         start_view->set_apps(entries);

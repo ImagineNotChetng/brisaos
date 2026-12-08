@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "app_registry.hpp"
 #include "compositor.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
@@ -796,6 +797,62 @@ void test_start_menu_and_power_actions() {
     assert(!desktop::execute_power_action(desktop::PowerAction::ShutDown, nullptr, -1));
 }
 
+void test_app_registry() {
+    desktop::AppRegistry reg;
+    size_t loaded = reg.load_directory("share/apps");
+    assert(loaded >= 5);
+
+    const desktop::AppDescriptor *term = reg.find_by_id("terminal");
+    assert(term != nullptr);
+    assert(strcmp(term->localized_name("en"), "Terminal") == 0);
+    assert(strcmp(term->icon_name.c_str(), "terminal") == 0);
+    assert(term->pinned && term->desktop_icon);
+    assert(reg.find_by_app_id("havoc") == term);
+    assert(reg.find_for_file("/tmp/demo.sh") == term);
+    assert(reg.find_for_mime("application/x-shellscript") == term);
+
+    const desktop::AppDescriptor *exp = reg.find_by_id("explorer");
+    assert(exp != nullptr);
+    assert(strcmp(exp->localized_name("en"), "File Explorer") == 0);
+    assert(strcmp(exp->localized_name("es"), "Explorador de archivos") == 0);
+    assert(reg.find_for_file("/tmp") == exp);
+    assert(strcmp(exp->format_exec().c_str(), "/bin/explorer") == 0);
+    assert(strcmp(exp->format_exec("/home/a b").c_str(), "/bin/explorer '/home/a b'") == 0);
+
+    /* User override directory replaces matching ID and adds custom app with extensions. */
+    char tmp_dir[] = "/tmp/winlinux-apps-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    char custom_path[256];
+    snprintf(custom_path, sizeof(custom_path), "%s/notes.app", tmp_dir);
+    FILE *f = fopen(custom_path, "w");
+    assert(f != nullptr);
+    fprintf(f, "[app]\nid = notes\nname = Notes\nname_es = Notas\nicon = file\n"
+               "exec = /bin/notes %%f\ncategory = Accessories\nextensions = .txt, md\n"
+               "mime_types = text/plain\npinned = false\n");
+    fclose(f);
+
+    char override_path[256];
+    snprintf(override_path, sizeof(override_path), "%s/terminal.app", tmp_dir);
+    f = fopen(override_path, "w");
+    assert(f != nullptr);
+    fprintf(f, "id = terminal\nname = Custom Terminal\nexec = /bin/havoc\n");
+    fclose(f);
+
+    assert(reg.load_directory(tmp_dir) == 2);
+    assert(strcmp(reg.find_by_id("terminal")->name.c_str(), "Custom Terminal") == 0);
+    const desktop::AppDescriptor *notes = reg.find_for_file("readme.MD");
+    assert(notes != nullptr && strcmp(notes->id.c_str(), "notes") == 0);
+    assert(reg.find_for_mime("text/plain") == notes);
+
+    ui::Vec<const desktop::AppDescriptor *> hits;
+    reg.search("notas", "es", hits);
+    assert(hits.size() == 1 && hits[0] == notes);
+
+    unlink(custom_path);
+    unlink(override_path);
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -805,6 +862,7 @@ int main() {
     test_pin_store_and_taskbar_view();
     test_foreign_toplevel_and_shell_protocol();
     test_start_menu_and_power_actions();
+    test_app_registry();
     printf("[PASS] test_desktop\n");
     return 0;
 }

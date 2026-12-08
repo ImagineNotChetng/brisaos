@@ -143,6 +143,7 @@ for src in \
     "$PROJECT_ROOT/src/desktop/shell_client.cpp" \
     "$PROJECT_ROOT/src/desktop/taskbar.cpp" \
     "$PROJECT_ROOT/src/desktop/start_menu.cpp" \
+    "$PROJECT_ROOT/src/desktop/app_registry.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \
@@ -237,6 +238,9 @@ chmod 0644 "$STAGE_DIR/usr/share/locale/"*
 mkdir -p "$STAGE_DIR/usr/share/wallpapers"
 cp "$PROJECT_ROOT/share/wallpapers/"*.svg "$PROJECT_ROOT/share/wallpapers/LICENSE.txt" "$STAGE_DIR/usr/share/wallpapers/"
 chmod 0644 "$STAGE_DIR/usr/share/wallpapers/"*
+mkdir -p "$STAGE_DIR/usr/share/apps"
+cp "$PROJECT_ROOT/share/apps/"*.app "$STAGE_DIR/usr/share/apps/"
+chmod 0644 "$STAGE_DIR/usr/share/apps/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do
