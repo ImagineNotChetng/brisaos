@@ -144,6 +144,7 @@ for src in \
     "$PROJECT_ROOT/src/desktop/taskbar.cpp" \
     "$PROJECT_ROOT/src/desktop/start_menu.cpp" \
     "$PROJECT_ROOT/src/desktop/app_registry.cpp" \
+    "$PROJECT_ROOT/src/desktop/alt_tab.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \

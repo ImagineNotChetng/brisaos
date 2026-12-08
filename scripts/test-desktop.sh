@@ -204,6 +204,15 @@ mon_cmds "sendkey esc"
 wait_log_since "$MARK" "[OK] desktop-shell: start-menu closed" "$STEP_TIMEOUT"
 echo "[PASS] Start menu closed cleanly via Escape"
 
+# 2c. Press standalone Win (Meta) key to toggle Start menu open and closed.
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l"
+wait_log_since "$MARK" "[OK] desktop-shell: start-menu open" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l"
+wait_log_since "$MARK" "[OK] desktop-shell: start-menu closed" "$STEP_TIMEOUT"
+echo "[PASS] Win key toggled Start menu open and closed"
+
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"
 printf 'echo ds_stopped\n' >&"$QIN"

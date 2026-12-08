@@ -96,3 +96,7 @@ start.power.lock = Lock
 start.power.sleep = Sleep
 start.power.restart = Restart
 start.power.shutdown = Shut down
+
+alttab.title = Switch windows
+alttab.minimized = Minimized
+alttab.empty = No open windows

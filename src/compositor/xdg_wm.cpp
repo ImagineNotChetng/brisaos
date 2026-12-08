@@ -8,6 +8,7 @@
 #include <viewporter-server-protocol.h>
 #include <wayland-server-protocol.h>
 #include <wlr-layer-shell-unstable-v1-server-protocol.h>
+#include <winlinux-shell-v1-server-protocol.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
 #include <xdg-output-unstable-v1-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
@@ -1426,7 +1427,36 @@ bool Compositor::handle_wm_button_release(uint32_t button, uint32_t time_ms) {
 }
 
 bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
-    if ((eff_mods & GFX_MOD_ALT) == 0 || (eff_mods & GFX_MOD_CTRL) != 0) {
+    if (alt_tab_active_ && keycode == KEY_ESC) {
+        alt_tab_active_ = false;
+        if (has_shell_client()) {
+            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL, eff_mods);
+        }
+        return true;
+    }
+
+    /* Win (Super) shortcuts: Win+E (Explorer), Win+D (Show Desktop), Win+L (Lock). */
+    if ((eff_mods & GFX_MOD_SUPER) != 0 && (eff_mods & GFX_MOD_ALT) == 0 &&
+        (eff_mods & GFX_MOD_CTRL) == 0) {
+        if (keycode == KEY_E && has_shell_client()) {
+            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER, eff_mods);
+            return true;
+        }
+        if (keycode == KEY_D) {
+            set_show_desktop(!show_desktop_active_);
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP, eff_mods);
+            }
+            return true;
+        }
+        if (keycode == KEY_L && has_shell_client()) {
+            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK, eff_mods);
+            return true;
+        }
+    }
+
+    if ((eff_mods & GFX_MOD_ALT) == 0 || (eff_mods & GFX_MOD_CTRL) != 0 ||
+        (eff_mods & GFX_MOD_SUPER) != 0) {
         return false;
     }
     if (keycode == KEY_F4) {
@@ -1437,7 +1467,15 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         return true;
     }
     if (keycode == KEY_TAB) {
-        /* Cycle bottom-most visible non-focused toplevel surface to top and activate it. */
+        if (has_shell_client()) {
+            alt_tab_active_ = true;
+            uint32_t act = ((eff_mods & GFX_MOD_SHIFT) != 0)
+                               ? ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV
+                               : ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT;
+            broadcast_shell_hotkey(act, eff_mods);
+            return true;
+        }
+        /* Direct fallback when running without a desktop shell client. */
         SurfaceRecord *candidate = nullptr;
         SurfaceRecord *surf = nullptr;
         wl_list_for_each(surf, &surfaces_, link) {

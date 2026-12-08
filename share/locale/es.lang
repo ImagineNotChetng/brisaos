@@ -96,3 +96,7 @@ start.power.lock = Bloquear
 start.power.sleep = Suspender
 start.power.restart = Reiniciar
 start.power.shutdown = Apagar
+
+alttab.title = Cambiar ventana
+alttab.minimized = Minimizada
+alttab.empty = No hay ventanas abiertas

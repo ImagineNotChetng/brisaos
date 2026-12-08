@@ -987,6 +987,8 @@ class Compositor {
     struct wl_list shell_clients_;
     struct wl_list popup_grabs_;
     bool show_desktop_active_;
+    bool super_tap_pending_;
+    bool alt_tab_active_;
     uint64_t next_foreign_gen_;
 
     TrackedFd drm_sources_[MAX_OUTPUTS];
