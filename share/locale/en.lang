@@ -83,3 +83,16 @@ taskbar.close = Close window
 taskbar.show_desktop = Show desktop
 taskbar.quick_settings = Quick settings
 taskbar.notifications = Notifications
+
+start.search_placeholder = Type to search apps...
+start.pinned = Pinned
+start.all_apps = All apps
+start.all_apps_btn = All apps >
+start.back = < Back
+start.results = Search results
+start.no_results = No matching apps found
+start.no_pinned = No pinned apps yet
+start.power.lock = Lock
+start.power.sleep = Sleep
+start.power.restart = Restart
+start.power.shutdown = Shut down

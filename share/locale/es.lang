@@ -83,3 +83,16 @@ taskbar.close = Cerrar ventana
 taskbar.show_desktop = Mostrar escritorio
 taskbar.quick_settings = Configuración rápida
 taskbar.notifications = Notificaciones
+
+start.search_placeholder = Escribe para buscar aplicaciones...
+start.pinned = Ancladas
+start.all_apps = Todas las apps
+start.all_apps_btn = Todas >
+start.back = < Volver
+start.results = Resultados de búsqueda
+start.no_results = No se encontraron aplicaciones
+start.no_pinned = No hay apps ancladas
+start.power.lock = Bloquear
+start.power.sleep = Suspender
+start.power.restart = Reiniciar
+start.power.shutdown = Apagar

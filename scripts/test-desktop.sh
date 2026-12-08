@@ -8,6 +8,7 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 LOG="$BUILD_DIR/test-desktop.log"
 DUMP_LIGHT="$BUILD_DIR/test-desktop-light.ppm"
+DUMP_START="$BUILD_DIR/test-desktop-start.ppm"
 DUMP_DARK="$BUILD_DIR/test-desktop-dark.ppm"
 BOOT_TIMEOUT=180
 STEP_TIMEOUT=30
@@ -17,7 +18,7 @@ fail() {
     exit 1
 }
 
-rm -f "$DUMP_LIGHT" "$DUMP_DARK"
+rm -f "$DUMP_LIGHT" "$DUMP_START" "$DUMP_DARK"
 : > "$LOG"
 
 ACCEL_ARGS=()
@@ -35,7 +36,7 @@ VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
 cleanup() {
     [ -n "${VM_PID:-}" ] && kill "$VM_PID" 2>/dev/null || true
-    rm -f "$DUMP_LIGHT" "$DUMP_DARK"
+    rm -f "$DUMP_LIGHT" "$DUMP_START" "$DUMP_DARK"
 }
 trap cleanup EXIT
 
@@ -54,6 +55,20 @@ wait_for() {
         (( rc == 1 )) && [[ -z $chunk && $BUF != *"$pattern"* ]] && fail "QEMU exited while waiting for '$pattern'"
     done
     BUF=${BUF#*"$pattern"}
+}
+
+wait_log_since() {
+    local mark=$1 pattern=$2 deadline=$((SECONDS + $3)) chunk rc
+    while ! tail -c +$((mark + 1)) "$LOG" | grep -Fq -- "$pattern"; do
+        [[ $BUF == *"Kernel panic"* ]] && fail "kernel panic"
+        (( SECONDS >= deadline )) && fail "timed out waiting for '$pattern' in log"
+        chunk=""
+        IFS= read -r -t 1 -N 4096 chunk <&"$QOUT"
+        rc=$?
+        BUF+=$chunk
+        printf '%s' "$chunk" >> "$LOG"
+        (( rc == 1 )) && [[ -z $chunk ]] && fail "QEMU exited while waiting for '$pattern'"
+    done
 }
 
 mon_cmds() {
@@ -86,7 +101,7 @@ wait_for "[OK] compositor: listening on wayland-0" "$STEP_TIMEOUT"
 wait_for "[FRAME] flips=1" "$STEP_TIMEOUT"
 COMP_PID="$(grep '\[OK\] compositor: listening' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 [ -n "$COMP_PID" ] || fail "could not extract compositor PID"
-mon_cmds "mouse_move 398 298"
+mon_cmds "mouse_move 100 100" "mouse_move 100 100" "mouse_move 100 0" "mouse_move 90 0"
 
 # 2. Launch desktop-shell in Light mode with desktop icons and taskbar.
 printf 'desktop-shell --theme light -v &\n' >&"$QIN"
@@ -139,6 +154,55 @@ if tb_px != (236, 242, 250):
     raise SystemExit(f"expected light taskbar (236,242,250) at (30,576), got {tb_px}")
 print(f"[PASS] light desktop wallpaper + icons + taskbar verified ({w}x{h}: sky={sky}, center={center}, taskbar={tb_px})")
 EOF
+
+# 2b. Click the Start button on the taskbar and verify Start menu opens & closes with Escape.
+MARK=$(wc -c < "$LOG")
+mon_cmds "mouse_move -110 19" "mouse_move -110 19" "mouse_move -110 19" "mouse_move -104 19" "mouse_button 1" "mouse_button 0"
+wait_log_since "$MARK" "[OK] desktop-shell: start-menu open" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "shm commit 520x488" "$STEP_TIMEOUT"
+sleep 0.3
+screendump "$DUMP_START"
+
+python3 - "$DUMP_START" <<'EOF' || fail "start menu screendump verification failed"
+import sys
+
+def load_ppm(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    idx = 0
+    tokens = []
+    while len(tokens) < 4:
+        while idx < len(data) and data[idx:idx+1].isspace():
+            idx += 1
+        if data[idx:idx+1] == b"#":
+            idx = data.index(b"\n", idx) + 1
+            continue
+        start = idx
+        while idx < len(data) and not data[idx:idx+1].isspace():
+            idx += 1
+        tokens.append(data[start:idx])
+    idx += 1
+    return int(tokens[1]), int(tokens[2]), data[idx:]
+
+w, h, px = load_ppm(sys.argv[1])
+def get_px(x, y):
+    off = (y * w + x) * 3
+    return (px[off], px[off + 1], px[off + 2])
+
+# Centered 520x488 Start panel sits at x=140..660, y=56..544 above the 48px taskbar.
+panel_px = get_px(400, 340)
+footer_px = get_px(400, 520)
+if panel_px != (245, 248, 253):
+    raise SystemExit(f"expected Start menu light panel (245,248,253) at (400,340), got {panel_px}")
+if footer_px != (234, 240, 249):
+    raise SystemExit(f"expected Start menu footer (234,240,249) at (400,520), got {footer_px}")
+print(f"[PASS] Start menu rendered above taskbar (panel={panel_px}, footer={footer_px})")
+EOF
+
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey esc"
+wait_log_since "$MARK" "[OK] desktop-shell: start-menu closed" "$STEP_TIMEOUT"
+echo "[PASS] Start menu closed cleanly via Escape"
 
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"
