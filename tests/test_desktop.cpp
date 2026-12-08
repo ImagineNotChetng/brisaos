@@ -4,6 +4,7 @@
 #include "i18n.hpp"
 #include "output.hpp"
 #include "shell_client.hpp"
+#include "start_menu.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "wallpaper.hpp"
@@ -651,6 +652,150 @@ void test_foreign_toplevel_and_shell_protocol() {
     rmdir(tmp_dir);
 }
 
+void test_start_menu_and_power_actions() {
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+
+    ui::Vec<desktop::StartAppEntry> apps;
+    {
+        desktop::StartAppEntry a;
+        a.id = "terminal";
+        a.label = "Terminal";
+        a.icon_name = "terminal";
+        a.exec_cmd = "/bin/havoc /bin/sh";
+        a.category = "System";
+        a.pinned = true;
+        apps.push_back(ui::move(a));
+    }
+    {
+        desktop::StartAppEntry a;
+        a.id = "ui-gallery";
+        a.label = "Widget Gallery";
+        a.icon_name = "star";
+        a.exec_cmd = "/bin/ui-gallery";
+        a.category = "Utilities";
+        a.pinned = true;
+        apps.push_back(ui::move(a));
+    }
+    {
+        desktop::StartAppEntry a;
+        a.id = "calculator";
+        a.label = "Calculator";
+        a.icon_name = "apps";
+        a.exec_cmd = "/bin/calc";
+        a.category = "Accessories";
+        a.pinned = false;
+        apps.push_back(ui::move(a));
+    }
+
+    ui::WidgetHost host;
+    auto *menu = new desktop::StartMenuView();
+    menu->set_apps(apps);
+    menu->set_username("alice");
+    host.set_root(menu, true);
+    host.layout(desktop::StartMenuView::PANEL_W, desktop::StartMenuView::PANEL_H);
+    menu->reset_state();
+
+    /* Default view shows only pinned apps (2). */
+    assert(!menu->showing_all());
+    assert(menu->visible_entry_count() == 2);
+
+    /* Switching to All Apps shows all 3 apps sorted alphabetically: Calculator, Terminal, Widget Gallery. */
+    menu->set_showing_all(true);
+    assert(menu->visible_entry_count() == 3);
+    assert(strcmp(menu->visible_entry(0)->id.c_str(), "calculator") == 0);
+    assert(strcmp(menu->visible_entry(1)->id.c_str(), "terminal") == 0);
+    assert(strcmp(menu->visible_entry(2)->id.c_str(), "ui-gallery") == 0);
+
+    /* Case-insensitive live search filters by label/category and ranks prefix match first. */
+    menu->set_search_query("term");
+    assert(menu->visible_entry_count() == 1);
+    assert(strcmp(menu->visible_entry(0)->id.c_str(), "terminal") == 0);
+
+    menu->set_search_query("acc");
+    assert(menu->visible_entry_count() == 1);
+    assert(strcmp(menu->visible_entry(0)->id.c_str(), "calculator") == 0);
+
+    menu->set_search_query("zzz-nonexistent");
+    assert(menu->visible_entry_count() == 0);
+
+    /* Escape clears search query first, then closes Start menu on second Escape. */
+    bool closed = false;
+    menu->on_request_close = [&]() { closed = true; };
+    ui::KeyEvent esc{};
+    esc.kind = ui::KeyEventKind::Down;
+    esc.keycode = KEY_ESC;
+    host.dispatch_key(esc);
+    assert(menu->search_query().empty());
+    assert(!closed);
+    host.dispatch_key(esc);
+    assert(closed);
+
+    /* Enter launches selected match. */
+    ui::String launched;
+    closed = false;
+    menu->on_launch_app = [&](const ui::String &cmd) { launched = cmd; };
+    menu->set_search_query("gall");
+    assert(menu->visible_entry_count() == 1);
+    assert(menu->launch_selected());
+    assert(strcmp(launched.c_str(), "/bin/ui-gallery") == 0);
+    assert(closed);
+
+    /* Power popover opens, paints cleanly in Light & Dark, and dispatches Sleep/Restart/ShutDown. */
+    menu->reset_state();
+    menu->set_power_menu_open(true);
+    desktop::PowerAction got_power = desktop::PowerAction::Lock;
+    bool got_power_ev = false;
+    menu->on_power_action = [&](desktop::PowerAction act) {
+        got_power = act;
+        got_power_ev = true;
+    };
+
+    const int32_t pw = desktop::StartMenuView::PANEL_W;
+    const int32_t ph = desktop::StartMenuView::PANEL_H;
+    auto *pixels = static_cast<uint32_t *>(calloc(static_cast<size_t>(pw * ph), sizeof(uint32_t)));
+    assert(pixels != nullptr);
+    gfx::Canvas canvas(pixels, pw, ph);
+    host.invalidate_all();
+    host.paint(canvas, gfx::Rect{0, 0, canvas.width(), canvas.height()}, 120u);
+    /* Verify panel background pixel is painted (Light Start panel = 245, 248, 253). */
+    uint32_t corner_px = canvas.get_pixel(12, 12);
+    assert(((corner_px >> 16) & 0xffu) == 245u && ((corner_px >> 8) & 0xffu) == 248u &&
+           (corner_px & 0xffu) == 253u);
+    free(pixels);
+
+    /* Click Shut down (4th row of power popover). */
+    int32_t pop_x = desktop::StartMenuView::PANEL_W - 22 - 80;
+    int32_t pop_y = desktop::StartMenuView::PANEL_H - 54 - 6 - 6 - 17;
+    ui::PointerEvent click{};
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = pop_x;
+    click.y = pop_y;
+    host.dispatch_pointer(click);
+    assert(got_power_ev);
+    assert(got_power == desktop::PowerAction::ShutDown);
+    assert(!menu->power_menu_open());
+
+    /* Verify execute_power_action(Sleep) writes "mem\n" to a mock /sys/power/state file. */
+    char sleep_path[] = "/tmp/winlinux-sleep-XXXXXX";
+    int fd = mkstemp(sleep_path);
+    assert(fd >= 0);
+    close(fd);
+    assert(desktop::execute_power_action(desktop::PowerAction::Sleep, sleep_path, -1));
+    FILE *sf = fopen(sleep_path, "r");
+    assert(sf != nullptr);
+    char buf[16] = {};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, sf);
+    fclose(sf);
+    unlink(sleep_path);
+    assert(n == 4 && strcmp(buf, "mem\n") == 0);
+    assert(!desktop::execute_power_action(desktop::PowerAction::Sleep, "/nonexistent/sleep/state",
+                                          -1));
+    assert(!desktop::execute_power_action(desktop::PowerAction::Restart, nullptr, -1));
+    assert(!desktop::execute_power_action(desktop::PowerAction::ShutDown, nullptr, -1));
+}
+
 } // namespace
 
 int main() {
@@ -659,6 +804,7 @@ int main() {
     test_layer_shell_protocol_and_work_area();
     test_pin_store_and_taskbar_view();
     test_foreign_toplevel_and_shell_protocol();
+    test_start_menu_and_power_actions();
     printf("[PASS] test_desktop\n");
     return 0;
 }

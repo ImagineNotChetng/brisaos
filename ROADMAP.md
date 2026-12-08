@@ -252,7 +252,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 
 - [x] **10.1** Desktop and wallpaper; desktop icons optional.
 - [x] **10.2** Taskbar: centered app icons, running indicators, pinning, clock and date, system tray area.
-- [ ] **10.3** Start menu: pinned apps, all apps list, search, power options (sleep, restart, shut down).
+- [x] **10.3** Start menu: pinned apps, all apps list, search, power options (sleep, restart, shut down).
 - [ ] **10.4** App launcher registry: apps declared with a small descriptor file (name, icon, command, file types).
 - [ ] **10.5** Alt+Tab switcher and Win key shortcuts (`Win` opens Start, `Win+E` explorer, `Win+D` desktop, `Win+L` lock).
 - [ ] **10.6** Window snapping: drag to edges/corners; snap layouts on hover over maximize.

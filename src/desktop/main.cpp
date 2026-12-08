@@ -2,6 +2,7 @@
 #include "desktop_view.hpp"
 #include "i18n.hpp"
 #include "shell_client.hpp"
+#include "start_menu.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "widget.hpp"
@@ -311,20 +312,112 @@ int main(int argc, char **argv) {
     }
     taskbar->sync_toplevels(shell.toplevels());
 
+    /* Start menu widget hosted on an on-demand Top-layer surface above the taskbar. */
+    ui::WidgetHost start_host;
+    auto *start_view = new desktop::StartMenuView();
+    start_host.set_root(start_view, true);
+    ui::LayerSurface *start_surface = nullptr;
+    bool start_close_queued = false;
+
+    auto sync_start_apps = [&]() {
+        ui::Vec<desktop::StartAppEntry> entries;
+        for (size_t i = 0; i < known_apps.size(); i++) {
+            desktop::StartAppEntry e;
+            e.id = known_apps[i].id;
+            e.label = known_apps[i].label;
+            e.icon_name = known_apps[i].icon_name;
+            e.exec_cmd = known_apps[i].exec_cmd;
+            e.pinned = pin_store.is_pinned(known_apps[i].id.c_str());
+            entries.push_back(ui::move(e));
+        }
+        start_view->set_apps(entries);
+    };
+    sync_start_apps();
+
+    auto close_start_menu = [&]() {
+        if (!start_surface) {
+            return;
+        }
+        start_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(start_surface);
+        start_surface = nullptr;
+        taskbar->set_start_open(false);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: start-menu closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_start = [&]() {
+        if (!start_surface || start_close_queued) {
+            return;
+        }
+        start_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            start_close_queued = false;
+            close_start_menu();
+        });
+    };
+
+    auto open_start_menu = [&]() {
+        if (start_surface) {
+            return;
+        }
+        ui::LayerSurfaceOptions sopts;
+        sopts.layer = ui::Layer::Top;
+        sopts.anchor = ui::LAYER_ANCHOR_BOTTOM;
+        sopts.width = desktop::StartMenuView::PANEL_W;
+        sopts.height = desktop::StartMenuView::PANEL_H;
+        sopts.margin_bottom = 8;
+        sopts.exclusive_zone = 0;
+        sopts.keyboard = ui::LayerKeyboard::Exclusive;
+        sopts.ns = "winlinux-start";
+        sopts.transparent = true;
+
+        start_surface = app.create_layer_surface(sopts);
+        if (!start_surface) {
+            return;
+        }
+        start_host.attach_layer_surface(start_surface);
+        start_view->reset_state();
+        start_surface->on_closed = [&]() { schedule_close_start(); };
+        taskbar->set_start_open(true);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: start-menu open\n");
+            fflush(stdout);
+        }
+    };
+
+    auto toggle_start_menu = [&]() {
+        if (start_surface) {
+            close_start_menu();
+        } else {
+            open_start_menu();
+        }
+    };
+
     desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
         launch_command(item.exec_cmd.c_str(), verbose);
     };
-    desktop_view->on_request_theme = [&bg_host, &bar_host, desktop_view](ui::ThemeMode mode) {
+    desktop_view->on_desktop_clicked = [&]() { close_start_menu(); };
+    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, desktop_view](
+                                         ui::ThemeMode mode) {
         ui::set_theme(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
         bar_host.invalidate_all();
+        start_host.invalidate_all();
     };
 
-    taskbar->on_launch_app = [verbose](const ui::String &cmd) {
+    taskbar->on_start_clicked = [&]() { toggle_start_menu(); };
+    taskbar->on_launch_app = [verbose, &close_start_menu](const ui::String &cmd) {
+        close_start_menu();
         launch_command(cmd.c_str(), verbose);
     };
-    taskbar->on_activate_window = [&shell, &app](uint32_t id) {
+    taskbar->on_activate_window = [&shell, &app, &close_start_menu](uint32_t id) {
+        close_start_menu();
         shell.activate(id);
         app.flush();
     };
@@ -336,18 +429,45 @@ int main(int argc, char **argv) {
         shell.close(id);
         app.flush();
     };
-    taskbar->on_pin_changed = [&pin_store, pins_path](const ui::String &app_key, bool pinned) {
+    taskbar->on_pin_changed = [&pin_store, pins_path, &sync_start_apps](const ui::String &app_key,
+                                                                        bool pinned) {
         if (pinned) {
             pin_store.pin(app_key.c_str());
         } else {
             pin_store.unpin(app_key.c_str());
         }
         pin_store.save_file(pins_path.c_str());
+        sync_start_apps();
     };
-    taskbar->on_show_desktop_clicked = [&shell, &app]() {
+    taskbar->on_show_desktop_clicked = [&shell, &app, &close_start_menu]() {
+        close_start_menu();
         shell.set_show_desktop(!shell.show_desktop_active());
         app.flush();
     };
+
+    start_view->on_launch_app = [verbose](const ui::String &cmd) {
+        launch_command(cmd.c_str(), verbose);
+    };
+    start_view->on_toggle_pin = [&pin_store, pins_path, taskbar, &sync_start_apps](
+                                    const ui::String &app_id, bool pinned) {
+        if (pinned) {
+            pin_store.pin(app_id.c_str());
+        } else {
+            pin_store.unpin(app_id.c_str());
+        }
+        pin_store.save_file(pins_path.c_str());
+        taskbar->set_pinned(app_id.c_str(), pinned);
+        sync_start_apps();
+    };
+    start_view->on_power_action = [verbose](desktop::PowerAction act) {
+        bool ok = desktop::execute_power_action(act);
+        if (verbose) {
+            printf("[OK] desktop-shell: power action=%u ok=%d\n", static_cast<unsigned>(act),
+                   ok ? 1 : 0);
+            fflush(stdout);
+        }
+    };
+    start_view->on_request_close = [&]() { schedule_close_start(); };
 
     shell.on_toplevels_changed = [taskbar, &shell]() {
         taskbar->sync_toplevels(shell.toplevels());
@@ -395,6 +515,7 @@ int main(int argc, char **argv) {
 
     int rc = app.run();
 
+    close_start_menu();
     bar_host.attach_layer_surface(nullptr);
     bg_host.attach_layer_surface(nullptr);
     shell.reset();
