@@ -213,6 +213,13 @@ mon_cmds "sendkey meta_l"
 wait_log_since "$MARK" "[OK] desktop-shell: start-menu closed" "$STEP_TIMEOUT"
 echo "[PASS] Win key toggled Start menu open and closed"
 
+# 2d. Send a notification via notify-send and verify toast popup renders on screen.
+MARK=$(wc -c < "$LOG")
+printf 'notify-send -a TestApp "WinLinux Notice" "Toast works"\n' >&"$QIN"
+wait_log_since "$MARK" "[OK] desktop-shell: toast open count=1" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "shm commit 340x84" "$STEP_TIMEOUT"
+echo "[PASS] notify-send displayed bottom-right toast popup (340x84)"
+
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"
 printf 'echo ds_stopped\n' >&"$QIN"

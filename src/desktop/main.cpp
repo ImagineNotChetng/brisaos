@@ -3,6 +3,8 @@
 #include "app_registry.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "notify_store.hpp"
+#include "notify_ui.hpp"
 #include "shell_client.hpp"
 #include "snap_layouts.hpp"
 #include "start_menu.hpp"
@@ -123,6 +125,14 @@ void populate_desktop_icons(desktop::DesktopView &view, const desktop::AppRegist
         item.exec_cmd = apps[i].format_exec();
         view.add_item(item);
     }
+}
+
+/* Returns monotonic milliseconds for demand-driven notification expiration timers. */
+uint64_t now_mono_ms() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ull +
+           static_cast<uint64_t>(ts.tv_nsec) / 1000000ull;
 }
 
 /* Returns milliseconds remaining until the next local minute boundary. */
@@ -581,6 +591,176 @@ int main(int argc, char **argv) {
     };
     snap_view->on_request_close = [&]() { schedule_close_snap(); };
 
+    /* Notifications: Unix socket server, stacked toasts (Overlay), and Notification Center (Top). */
+    desktop::NotificationStore notify_store;
+    desktop::NotifyServer notify_server;
+    ui::String notify_sock = desktop::default_notify_socket_path();
+    uint64_t notify_fd_watch = 0;
+    uint64_t toast_timer_id = 0;
+
+    ui::WidgetHost toast_host;
+    auto *toast_view = new desktop::ToastPopupView();
+    toast_host.set_root(toast_view, true);
+    ui::LayerSurface *toast_surface = nullptr;
+
+    ui::WidgetHost notif_host;
+    auto *notif_view = new desktop::NotificationCenterView();
+    notif_host.set_root(notif_view, true);
+    ui::LayerSurface *notif_surface = nullptr;
+    bool notif_close_queued = false;
+
+    auto close_toast_surface = [&]() {
+        if (!toast_surface) {
+            return;
+        }
+        toast_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(toast_surface);
+        toast_surface = nullptr;
+        app.flush();
+    };
+
+    auto close_notif_center = [&]() {
+        if (!notif_surface) {
+            return;
+        }
+        notif_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(notif_surface);
+        notif_surface = nullptr;
+        taskbar->set_notifications_open(false);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: notification-center closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_notif = [&]() {
+        if (!notif_surface || notif_close_queued) {
+            return;
+        }
+        notif_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            notif_close_queued = false;
+            close_notif_center();
+        });
+    };
+
+    auto open_notif_center = [&]() {
+        if (notif_surface) {
+            return;
+        }
+        close_start_menu();
+        close_snap_layouts();
+        notify_store.mark_all_read();
+        notif_view->sync_store(notify_store);
+
+        ui::LayerSurfaceOptions nopts;
+        nopts.layer = ui::Layer::Top;
+        nopts.anchor = ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_RIGHT;
+        nopts.width = desktop::NotificationCenterView::PANEL_W;
+        nopts.height = desktop::NotificationCenterView::PANEL_H;
+        nopts.margin_bottom = 8;
+        nopts.margin_right = 12;
+        nopts.exclusive_zone = 0;
+        nopts.keyboard = ui::LayerKeyboard::Exclusive;
+        nopts.ns = "winlinux-notifications";
+        nopts.transparent = true;
+
+        notif_surface = app.create_layer_surface(nopts);
+        if (!notif_surface) {
+            return;
+        }
+        notif_host.attach_layer_surface(notif_surface);
+        notif_surface->on_closed = [&]() { schedule_close_notif(); };
+        taskbar->set_notifications_open(true);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: notification-center open count=%zu\n", notify_store.count());
+            fflush(stdout);
+        }
+    };
+
+    auto toggle_notif_center = [&]() {
+        if (notif_surface) {
+            close_notif_center();
+        } else {
+            open_notif_center();
+        }
+    };
+
+    auto sync_notifications = [&]() {
+        taskbar->set_unread_notifications(notify_store.unread_count());
+        toast_view->sync_store(notify_store);
+        notif_view->sync_store(notify_store);
+
+        if (toast_view->visible_count() == 0) {
+            close_toast_surface();
+        } else {
+            ui::Size pref = toast_view->preferred_size();
+            if (!toast_surface) {
+                ui::LayerSurfaceOptions topts;
+                topts.layer = ui::Layer::Overlay;
+                topts.anchor = ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_RIGHT;
+                topts.width = pref.w;
+                topts.height = pref.h;
+                topts.margin_bottom = 12;
+                topts.margin_right = 12;
+                topts.exclusive_zone = 0;
+                topts.keyboard = ui::LayerKeyboard::None;
+                topts.ns = "winlinux-toast";
+                topts.transparent = true;
+                toast_surface = app.create_layer_surface(topts);
+                if (toast_surface) {
+                    toast_host.attach_layer_surface(toast_surface);
+                    if (verbose) {
+                        printf("[OK] desktop-shell: toast open count=%zu\n",
+                               toast_view->visible_count());
+                        fflush(stdout);
+                    }
+                }
+            } else {
+                toast_surface->set_size(pref.w, pref.h);
+                toast_surface->commit_config();
+                toast_host.invalidate_all();
+            }
+            app.flush();
+        }
+
+        if (toast_timer_id != 0) {
+            app.loop().cancel_timer(toast_timer_id);
+            toast_timer_id = 0;
+        }
+        uint64_t next_exp = notify_store.next_expire_ms();
+        if (next_exp > 0) {
+            uint64_t now = now_mono_ms();
+            uint32_t delay = (next_exp > now) ? static_cast<uint32_t>(next_exp - now) : 1u;
+            toast_timer_id = app.loop().add_timer(delay, 0, [&notify_store, &toast_timer_id]() {
+                toast_timer_id = 0;
+                notify_store.expire_due(now_mono_ms());
+            });
+        }
+    };
+
+    notify_store.on_changed = [&]() { sync_notifications(); };
+    toast_view->on_dismiss_toast = [&notify_store](uint32_t id) {
+        notify_store.dismiss_toast(id);
+    };
+    toast_view->on_click_toast = [&notify_store, &open_notif_center](uint32_t id) {
+        notify_store.dismiss_toast(id);
+        open_notif_center();
+    };
+    notif_view->on_toggle_dnd = [&notify_store](bool dnd) { notify_store.set_dnd(dnd); };
+    notif_view->on_clear_all = [&notify_store]() { notify_store.clear_all(); };
+    notif_view->on_remove_item = [&notify_store](uint32_t id) { notify_store.remove(id); };
+    notif_view->on_request_close = [&]() { schedule_close_notif(); };
+
+    if (notify_server.listen(notify_sock.c_str())) {
+        notify_fd_watch =
+            app.loop().add_fd(notify_server.fd(), POLLIN, [&notify_server, &notify_store](short) {
+                notify_server.handle_readable(notify_store, now_mono_ms());
+            });
+    }
+
     desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
         launch_command(item.exec_cmd.c_str(), verbose);
     };
@@ -588,9 +768,10 @@ int main(int argc, char **argv) {
         close_start_menu();
         close_alt_tab();
         close_snap_layouts();
+        close_notif_center();
     };
     desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, &alttab_host, &snap_host,
-                                      desktop_view](ui::ThemeMode mode) {
+                                      &toast_host, &notif_host, desktop_view](ui::ThemeMode mode) {
         ui::set_theme(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
@@ -598,9 +779,15 @@ int main(int argc, char **argv) {
         start_host.invalidate_all();
         alttab_host.invalidate_all();
         snap_host.invalidate_all();
+        toast_host.invalidate_all();
+        notif_host.invalidate_all();
     };
 
-    taskbar->on_start_clicked = [&]() { toggle_start_menu(); };
+    taskbar->on_start_clicked = [&]() {
+        close_notif_center();
+        toggle_start_menu();
+    };
+    taskbar->on_notifications_clicked = [&]() { toggle_notif_center(); };
     taskbar->on_launch_app = [verbose, &close_start_menu](const ui::String &cmd) {
         close_start_menu();
         launch_command(cmd.c_str(), verbose);
@@ -785,6 +972,17 @@ int main(int argc, char **argv) {
 
     int rc = app.run();
 
+    if (toast_timer_id != 0) {
+        app.loop().cancel_timer(toast_timer_id);
+        toast_timer_id = 0;
+    }
+    if (notify_fd_watch != 0) {
+        app.loop().remove_fd(notify_fd_watch);
+        notify_fd_watch = 0;
+    }
+    notify_server.close();
+    close_toast_surface();
+    close_notif_center();
     close_snap_layouts();
     close_alt_tab();
     close_start_menu();

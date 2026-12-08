@@ -8,7 +8,7 @@ STAGE_DIR="/tmp/winlinux-initramfs"
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
-    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping
+    dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping notify-send
 )
 SBIN_UTILS=(modprobe)
 
@@ -147,6 +147,8 @@ for src in \
     "$PROJECT_ROOT/src/desktop/app_registry.cpp" \
     "$PROJECT_ROOT/src/desktop/alt_tab.cpp" \
     "$PROJECT_ROOT/src/desktop/snap_layouts.cpp" \
+    "$PROJECT_ROOT/src/desktop/notify_store.cpp" \
+    "$PROJECT_ROOT/src/desktop/notify_ui.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \
