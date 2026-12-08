@@ -7,10 +7,12 @@
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
 #include "output.hpp"
+#include "quick_settings.hpp"
 #include "shell_client.hpp"
 #include "snap.hpp"
 #include "snap_layouts.hpp"
 #include "start_menu.hpp"
+#include "sys_controls.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "wallpaper.hpp"
@@ -1482,6 +1484,157 @@ void test_notifications_and_center() {
     rmdir(tmp_dir);
 }
 
+void test_quick_settings_and_system_controls() {
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+
+    char tmp_dir[] = "/tmp/winlinux-qs-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    /* Create mock sysfs power_supply/BAT0 and backlight/panel0 directories. */
+    ui::String ps_dir = ui::String::format("%s/ps", tmp_dir);
+    ui::String bat_dir = ui::String::format("%s/ps/BAT0", tmp_dir);
+    ui::String bl_dir = ui::String::format("%s/bl", tmp_dir);
+    ui::String bl_dev = ui::String::format("%s/bl/panel0", tmp_dir);
+    assert(mkdir(ps_dir.c_str(), 0700) == 0);
+    assert(mkdir(bat_dir.c_str(), 0700) == 0);
+    assert(mkdir(bl_dir.c_str(), 0700) == 0);
+    assert(mkdir(bl_dev.c_str(), 0700) == 0);
+
+    auto write_str = [](const ui::String &p, const char *s) {
+        FILE *f = fopen(p.c_str(), "w");
+        assert(f != nullptr);
+        fputs(s, f);
+        fclose(f);
+    };
+    write_str(ui::String::format("%s/type", bat_dir.c_str()), "Battery\n");
+    write_str(ui::String::format("%s/capacity", bat_dir.c_str()), "84\n");
+    write_str(ui::String::format("%s/status", bat_dir.c_str()), "Charging\n");
+    write_str(ui::String::format("%s/max_brightness", bl_dev.c_str()), "200\n");
+    write_str(ui::String::format("%s/brightness", bl_dev.c_str()), "120\n");
+
+    /* Mock netd control socket responding to STATUS and DOWN/UP. */
+    char net_sock[96];
+    snprintf(net_sock, sizeof(net_sock), "%s/net.ctl", tmp_dir);
+    int srv_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(srv_fd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", net_sock);
+    assert(bind(srv_fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+    assert(listen(srv_fd, 4) == 0);
+
+    pid_t mock_netd = fork();
+    assert(mock_netd >= 0);
+    if (mock_netd == 0) {
+        bool online = true;
+        for (int req = 0; req < 4; req++) {
+            int cfd = accept(srv_fd, nullptr, nullptr);
+            if (cfd < 0) break;
+            char buf[128] = {};
+            ssize_t n = read(cfd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                if (strncmp(buf, "DOWN ", 5) == 0) {
+                    online = false;
+                    const char *ok = "OK\n";
+                    if (write(cfd, ok, 3) != 3) _exit(1);
+                } else if (strncmp(buf, "UP ", 3) == 0) {
+                    online = true;
+                    const char *ok = "OK\n";
+                    if (write(cfd, ok, 3) != 3) _exit(1);
+                } else {
+                    const char *st = online ? "connectivity=online\neth0 online 10.0.2.15/24\n"
+                                            : "connectivity=offline\neth0 down -\n";
+                    if (write(cfd, st, strlen(st)) < 0) _exit(1);
+                }
+            }
+            close(cfd);
+        }
+        close(srv_fd);
+        _exit(0);
+    }
+    close(srv_fd);
+
+    desktop::SystemControls ctrl;
+    ctrl.set_net_socket_path(net_sock);
+    ctrl.set_power_supply_dir(ps_dir.c_str());
+    ctrl.set_backlight_dir(bl_dir.c_str());
+    ctrl.set_state_dir(tmp_dir);
+    ctrl.refresh_all();
+
+    assert(ctrl.network().daemon_reachable && ctrl.network().online);
+    assert(strcmp(ctrl.network().primary_iface.c_str(), "eth0") == 0);
+    assert(ctrl.battery().present && ctrl.battery().percent == 84 && ctrl.battery().charging);
+    assert(ctrl.has_hardware_backlight() && ctrl.brightness_percent() == 60);
+
+    /* Setting brightness writes scaled raw value (50% of 200 = 100) back to sysfs backlight. */
+    assert(ctrl.set_brightness(50));
+    FILE *bf = fopen(ui::String::format("%s/brightness", bl_dev.c_str()).c_str(), "r");
+    assert(bf != nullptr);
+    int raw_br = 0;
+    assert(fscanf(bf, "%d", &raw_br) == 1 && raw_br == 100);
+    fclose(bf);
+
+    /* Toggle network sends DOWN eth0 and refreshes status to offline. */
+    assert(ctrl.toggle_network());
+    assert(!ctrl.network().online);
+
+    int mstatus = 0;
+    waitpid(mock_netd, &mstatus, 0);
+    assert(WIFEXITED(mstatus) && WEXITSTATUS(mstatus) == 0);
+
+    /* Audio volume + mute persistence. */
+    ctrl.set_volume(45);
+    ctrl.set_volume_muted(true);
+    desktop::SystemControls ctrl2;
+    ctrl2.set_state_dir(tmp_dir);
+    ctrl2.load_audio_state();
+    assert(ctrl2.volume_percent() == 45 && ctrl2.volume_muted());
+
+    /* QuickSettingsView rendering & Dark Mode tile click. */
+    ui::WidgetHost qs_host;
+    auto *qs = new desktop::QuickSettingsView();
+    qs->sync_state(ctrl, ui::ThemeMode::Light, false);
+    qs_host.set_root(qs, true);
+    qs_host.layout(desktop::QuickSettingsView::PANEL_W, desktop::QuickSettingsView::PANEL_H);
+
+    ui::ThemeMode requested_theme = ui::ThemeMode::Light;
+    qs->on_request_theme = [&](ui::ThemeMode m) { requested_theme = m; };
+    /* Click Dark Mode tile (tile index 1: top-right). */
+    ui::PointerEvent click{};
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = desktop::QuickSettingsView::PANEL_W - 60;
+    click.y = 40;
+    qs_host.dispatch_pointer(click);
+    assert(requested_theme == ui::ThemeMode::Dark);
+
+    const int32_t qw = desktop::QuickSettingsView::PANEL_W;
+    const int32_t qh = desktop::QuickSettingsView::PANEL_H;
+    auto *qpx = static_cast<uint32_t *>(calloc(static_cast<size_t>(qw * qh), sizeof(uint32_t)));
+    assert(qpx != nullptr);
+    gfx::Canvas qcanvas(qpx, qw, qh);
+    qs_host.invalidate_all();
+    qs_host.paint(qcanvas, gfx::Rect{0, 0, qw, qh}, 120u);
+    uint32_t bg = qcanvas.get_pixel(8, 8);
+    assert(((bg >> 16) & 0xffu) == 244u && ((bg >> 8) & 0xffu) == 247u && (bg & 0xffu) == 253u);
+    free(qpx);
+
+    /* Cleanup temp directory. */
+    unlink(net_sock);
+    unlink(ui::String::format("%s/type", bat_dir.c_str()).c_str());
+    unlink(ui::String::format("%s/capacity", bat_dir.c_str()).c_str());
+    unlink(ui::String::format("%s/status", bat_dir.c_str()).c_str());
+    unlink(ui::String::format("%s/max_brightness", bl_dev.c_str()).c_str());
+    unlink(ui::String::format("%s/brightness", bl_dev.c_str()).c_str());
+    unlink(ui::String::format("%s/audio.conf", tmp_dir).c_str());
+    rmdir(bat_dir.c_str());
+    rmdir(ps_dir.c_str());
+    rmdir(bl_dev.c_str());
+    rmdir(bl_dir.c_str());
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -1495,6 +1648,7 @@ int main() {
     test_alt_tab_and_win_shortcuts();
     test_window_snapping_and_snap_layouts();
     test_notifications_and_center();
+    test_quick_settings_and_system_controls();
     printf("[PASS] test_desktop\n");
     return 0;
 }

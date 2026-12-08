@@ -5,9 +5,11 @@
 #include "i18n.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
+#include "quick_settings.hpp"
 #include "shell_client.hpp"
 #include "snap_layouts.hpp"
 #include "start_menu.hpp"
+#include "sys_controls.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "widget.hpp"
@@ -761,18 +763,99 @@ int main(int argc, char **argv) {
             });
     }
 
-    desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
-        launch_command(item.exec_cmd.c_str(), verbose);
+    /* Quick Settings flyout: volume, brightness, network, battery, dark mode. */
+    desktop::SystemControls sys_ctrl;
+    sys_ctrl.refresh_all();
+
+    ui::WidgetHost qs_host;
+    auto *qs_view = new desktop::QuickSettingsView();
+    qs_host.set_root(qs_view, true);
+    ui::LayerSurface *qs_surface = nullptr;
+    bool qs_close_queued = false;
+
+    auto sync_quick_settings = [&]() {
+        taskbar->set_network_online(sys_ctrl.network().online);
+        taskbar->set_volume_muted(sys_ctrl.volume_muted() || sys_ctrl.volume_percent() == 0);
+        taskbar->set_battery_percent(sys_ctrl.battery().present ? sys_ctrl.battery().percent : -1);
+        qs_view->sync_state(sys_ctrl, ui::active_theme_mode(), notify_store.dnd());
     };
-    desktop_view->on_desktop_clicked = [&]() {
+    sync_quick_settings();
+
+    auto close_quick_settings = [&]() {
+        if (!qs_surface) {
+            return;
+        }
+        qs_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(qs_surface);
+        qs_surface = nullptr;
+        taskbar->set_quick_settings_open(false);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: quick-settings closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_qs = [&]() {
+        if (!qs_surface || qs_close_queued) {
+            return;
+        }
+        qs_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            qs_close_queued = false;
+            close_quick_settings();
+        });
+    };
+
+    auto open_quick_settings = [&]() {
+        if (qs_surface) {
+            return;
+        }
         close_start_menu();
-        close_alt_tab();
         close_snap_layouts();
         close_notif_center();
+        sys_ctrl.refresh_all();
+        sync_quick_settings();
+
+        ui::LayerSurfaceOptions qopts;
+        qopts.layer = ui::Layer::Top;
+        qopts.anchor = ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_RIGHT;
+        qopts.width = desktop::QuickSettingsView::PANEL_W;
+        qopts.height = desktop::QuickSettingsView::PANEL_H;
+        qopts.margin_bottom = 8;
+        qopts.margin_right = 12;
+        qopts.exclusive_zone = 0;
+        qopts.keyboard = ui::LayerKeyboard::Exclusive;
+        qopts.ns = "winlinux-quick-settings";
+        qopts.transparent = true;
+
+        qs_surface = app.create_layer_surface(qopts);
+        if (!qs_surface) {
+            return;
+        }
+        qs_host.attach_layer_surface(qs_surface);
+        qs_surface->on_closed = [&]() { schedule_close_qs(); };
+        taskbar->set_quick_settings_open(true);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: quick-settings open net=%s vol=%d br=%d\n",
+                   sys_ctrl.network().online ? "online" : "offline", sys_ctrl.volume_percent(),
+                   sys_ctrl.brightness_percent());
+            fflush(stdout);
+        }
     };
-    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, &alttab_host, &snap_host,
-                                      &toast_host, &notif_host, desktop_view](ui::ThemeMode mode) {
+
+    auto toggle_quick_settings = [&]() {
+        if (qs_surface) {
+            close_quick_settings();
+        } else {
+            open_quick_settings();
+        }
+    };
+
+    auto apply_theme_all = [&](ui::ThemeMode mode) {
         ui::set_theme(mode);
+        sys_ctrl.save_theme_mode(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
         bar_host.invalidate_all();
@@ -781,13 +864,61 @@ int main(int argc, char **argv) {
         snap_host.invalidate_all();
         toast_host.invalidate_all();
         notif_host.invalidate_all();
+        sync_quick_settings();
+        qs_host.invalidate_all();
     };
+
+    qs_view->on_toggle_network = [&]() {
+        sys_ctrl.toggle_network();
+        sync_quick_settings();
+    };
+    qs_view->on_request_theme = [&](ui::ThemeMode mode) { apply_theme_all(mode); };
+    qs_view->on_toggle_dnd = [&](bool dnd) {
+        notify_store.set_dnd(dnd);
+        sync_quick_settings();
+    };
+    qs_view->on_brightness_changed = [&](int32_t pct) {
+        sys_ctrl.set_brightness(pct);
+        sync_quick_settings();
+    };
+    qs_view->on_volume_changed = [&](int32_t pct) {
+        sys_ctrl.set_volume(pct);
+        sync_quick_settings();
+    };
+    qs_view->on_toggle_mute = [&](bool m) {
+        sys_ctrl.set_volume_muted(m);
+        sync_quick_settings();
+    };
+    qs_view->on_open_settings = [&]() {
+        const desktop::AppDescriptor *st = app_registry.find_by_id("settings");
+        if (st && access("/bin/settings", X_OK) == 0) {
+            launch_command(st->format_exec().c_str(), verbose);
+        }
+    };
+    qs_view->on_request_close = [&]() { schedule_close_qs(); };
+
+    desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
+        launch_command(item.exec_cmd.c_str(), verbose);
+    };
+    desktop_view->on_desktop_clicked = [&]() {
+        close_start_menu();
+        close_alt_tab();
+        close_snap_layouts();
+        close_notif_center();
+        close_quick_settings();
+    };
+    desktop_view->on_request_theme = [&](ui::ThemeMode mode) { apply_theme_all(mode); };
 
     taskbar->on_start_clicked = [&]() {
         close_notif_center();
+        close_quick_settings();
         toggle_start_menu();
     };
-    taskbar->on_notifications_clicked = [&]() { toggle_notif_center(); };
+    taskbar->on_quick_settings_clicked = [&]() { toggle_quick_settings(); };
+    taskbar->on_notifications_clicked = [&]() {
+        close_quick_settings();
+        toggle_notif_center();
+    };
     taskbar->on_launch_app = [verbose, &close_start_menu](const ui::String &cmd) {
         close_start_menu();
         launch_command(cmd.c_str(), verbose);
@@ -981,6 +1112,7 @@ int main(int argc, char **argv) {
         notify_fd_watch = 0;
     }
     notify_server.close();
+    close_quick_settings();
     close_toast_surface();
     close_notif_center();
     close_snap_layouts();
