@@ -149,6 +149,8 @@ for src in \
     "$PROJECT_ROOT/src/desktop/snap_layouts.cpp" \
     "$PROJECT_ROOT/src/desktop/notify_store.cpp" \
     "$PROJECT_ROOT/src/desktop/notify_ui.cpp" \
+    "$PROJECT_ROOT/src/desktop/sys_controls.cpp" \
+    "$PROJECT_ROOT/src/desktop/quick_settings.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \

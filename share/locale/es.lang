@@ -107,3 +107,10 @@ notify.title = Notificaciones
 notify.clear_all = Borrar todo
 notify.empty = Sin notificaciones nuevas
 notify.dnd = No molestar
+
+qs.network = Red
+qs.online = Conectado
+qs.offline = Sin conexión
+qs.dark_mode = Modo oscuro
+qs.battery = Batería
+qs.ac_power = Corriente AC

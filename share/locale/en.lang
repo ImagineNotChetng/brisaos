@@ -107,3 +107,10 @@ notify.title = Notifications
 notify.clear_all = Clear all
 notify.empty = No new notifications
 notify.dnd = Do not disturb
+
+qs.network = Network
+qs.online = Connected
+qs.offline = Offline
+qs.dark_mode = Dark mode
+qs.battery = Battery
+qs.ac_power = AC power
