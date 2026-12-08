@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="winlinux_shell_v1">
+  <copyright>
+    Copyright © 2026 WinLinux Project Contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+  </copyright>
+
+  <interface name="zwinlinux_shell_v1" version="1">
+    <description summary="WinLinux desktop shell control and coordination protocol">
+      Allows the WinLinux desktop shell client to observe and control open
+      toplevel windows (taskbar, Alt+Tab, snap layouts, workspaces) and receive
+      global desktop hotkeys from the compositor.
+    </description>
+
+    <enum name="toplevel_state_flag" bitfield="true">
+      <entry name="activated" value="1"/>
+      <entry name="minimized" value="2"/>
+      <entry name="maximized" value="4"/>
+      <entry name="fullscreen" value="8"/>
+    </enum>
+
+    <enum name="hotkey_action">
+      <entry name="start" value="1"/>
+      <entry name="explorer" value="2"/>
+      <entry name="show_desktop" value="3"/>
+      <entry name="lock" value="4"/>
+      <entry name="alt_tab_next" value="5"/>
+      <entry name="alt_tab_prev" value="6"/>
+      <entry name="alt_tab_commit" value="7"/>
+      <entry name="alt_tab_cancel" value="8"/>
+      <entry name="task_view" value="9"/>
+      <entry name="workspace_prev" value="10"/>
+      <entry name="workspace_next" value="11"/>
+      <entry name="workspace_new" value="12"/>
+      <entry name="workspace_close" value="13"/>
+    </enum>
+
+    <enum name="snap_zone">
+      <entry name="none" value="0"/>
+      <entry name="left_half" value="1"/>
+      <entry name="right_half" value="2"/>
+      <entry name="top_left" value="3"/>
+      <entry name="top_right" value="4"/>
+      <entry name="bottom_left" value="5"/>
+      <entry name="bottom_right" value="6"/>
+      <entry name="maximize" value="7"/>
+      <entry name="left_two_thirds" value="8"/>
+      <entry name="right_one_third" value="9"/>
+      <entry name="left_third" value="10"/>
+      <entry name="center_third" value="11"/>
+      <entry name="right_third" value="12"/>
+    </enum>
+
+    <request name="activate_toplevel">
+      <arg name="toplevel_id" type="uint"/>
+    </request>
+
+    <request name="set_minimized">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="minimized" type="uint"/>
+    </request>
+
+    <request name="set_maximized">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="maximized" type="uint"/>
+    </request>
+
+    <request name="close_toplevel">
+      <arg name="toplevel_id" type="uint"/>
+    </request>
+
+    <request name="set_show_desktop">
+      <arg name="enabled" type="uint"/>
+    </request>
+
+    <request name="snap_toplevel">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="zone" type="uint" enum="snap_zone"/>
+    </request>
+
+    <request name="move_toplevel_workspace">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="workspace_id" type="uint"/>
+    </request>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="toplevel_state">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="title" type="string"/>
+      <arg name="app_id" type="string"/>
+      <arg name="states" type="uint" enum="toplevel_state_flag"/>
+      <arg name="output_id" type="uint"/>
+      <arg name="workspace_id" type="uint"/>
+    </event>
+
+    <event name="toplevel_closed">
+      <arg name="toplevel_id" type="uint"/>
+    </event>
+
+    <event name="hotkey">
+      <arg name="action" type="uint" enum="hotkey_action"/>
+      <arg name="modifiers" type="uint"/>
+    </event>
+
+    <event name="snap_hover">
+      <arg name="toplevel_id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="active" type="uint"/>
+    </event>
+
+    <event name="show_desktop_changed">
+      <arg name="active" type="uint"/>
+    </event>
+  </interface>
+</protocol>

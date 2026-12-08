@@ -73,3 +73,13 @@ desktop.hide_icons = Hide desktop icons
 desktop.toggle_theme = Switch Light/Dark theme
 desktop.terminal = Terminal
 desktop.gallery = Widget Gallery
+
+taskbar.start = Start
+taskbar.pin = Pin to taskbar
+taskbar.unpin = Unpin from taskbar
+taskbar.minimize = Minimize
+taskbar.restore = Restore
+taskbar.close = Close window
+taskbar.show_desktop = Show desktop
+taskbar.quick_settings = Quick settings
+taskbar.notifications = Notifications

@@ -310,6 +310,8 @@ class Compositor {
     struct XdgPopupRecord;
     struct XdgDecorationRecord;
     struct LayerSurfaceRecord;
+    struct ForeignListClient;
+    struct ForeignHandleNode;
     struct ViewportRecord;
     struct FractionalScaleRecord;
 
@@ -427,6 +429,10 @@ class Compositor {
         bool fullscreen;
         bool resizing;
         bool minimized;
+        bool minimized_by_show_desktop;
+        bool shell_announced;
+        uint32_t workspace_id;
+        uint64_t foreign_gen;
         bool pending_maximized;
         bool pending_fullscreen;
         bool pending_resizing;
@@ -507,6 +513,22 @@ class Compositor {
         int32_t configured_y;
         uint32_t configured_w;
         uint32_t configured_h;
+    };
+
+    struct ForeignListClient {
+        Compositor *comp;
+        struct wl_resource *resource;
+        bool stopped;
+        struct wl_list link;
+    };
+
+    struct ForeignHandleNode {
+        Compositor *comp;
+        ForeignListClient *list_client;
+        SurfaceRecord *surface;
+        struct wl_resource *resource;
+        bool closed;
+        struct wl_list link;
     };
 
     struct WindowGrab {
@@ -625,6 +647,20 @@ class Compositor {
     void close_layer_surfaces_for_output(OutputSlot *slot);
     SurfaceRecord *topmost_exclusive_layer_surface(const SurfaceRecord *exclude = nullptr) const;
 
+    /* Foreign toplevel list & WinLinux desktop shell protocol (shell_proto.cpp). */
+    void init_shell_proto_globals();
+    void destroy_shell_proto_globals();
+    void notify_shell_toplevel_changed(SurfaceRecord *surf);
+    void notify_shell_toplevel_closed(SurfaceRecord *surf);
+    void set_show_desktop(bool enable);
+    bool show_desktop_active() const { return show_desktop_active_; }
+    bool has_shell_client() const { return !wl_list_empty(&shell_clients_); }
+    void broadcast_shell_hotkey(uint32_t action, uint32_t modifiers);
+    void broadcast_shell_snap_hover(uint32_t toplevel_id, int32_t x, int32_t y, int32_t w,
+                                    int32_t h, bool active);
+    void send_foreign_handle_for(ForeignListClient *lc, SurfaceRecord *surf);
+    void send_shell_state_to(struct wl_resource *shell_res, SurfaceRecord *surf);
+
     /* XDG popup placement, stacking, grab, and dismissal helpers (xdg_wm.cpp). */
     bool is_popup_surface(const SurfaceRecord *surf) const;
     SurfaceRecord *popup_root_ancestor(const SurfaceRecord *surf) const;
@@ -724,6 +760,33 @@ class Compositor {
     static void layer_surface_set_layer(struct wl_client *client, struct wl_resource *resource,
                                         uint32_t layer);
     static void on_layer_surface_destroy(struct wl_resource *resource);
+
+    static void bind_foreign_toplevel_list(struct wl_client *client, void *data, uint32_t version,
+                                           uint32_t id);
+    static void foreign_list_stop(struct wl_client *client, struct wl_resource *resource);
+    static void foreign_list_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void on_foreign_list_destroy(struct wl_resource *resource);
+    static void foreign_handle_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void on_foreign_handle_destroy(struct wl_resource *resource);
+
+    static void bind_winlinux_shell(struct wl_client *client, void *data, uint32_t version,
+                                    uint32_t id);
+    static void shell_activate_toplevel(struct wl_client *client, struct wl_resource *resource,
+                                        uint32_t toplevel_id);
+    static void shell_set_minimized(struct wl_client *client, struct wl_resource *resource,
+                                    uint32_t toplevel_id, uint32_t minimized);
+    static void shell_set_maximized(struct wl_client *client, struct wl_resource *resource,
+                                    uint32_t toplevel_id, uint32_t maximized);
+    static void shell_close_toplevel(struct wl_client *client, struct wl_resource *resource,
+                                     uint32_t toplevel_id);
+    static void shell_set_show_desktop(struct wl_client *client, struct wl_resource *resource,
+                                       uint32_t enabled);
+    static void shell_snap_toplevel(struct wl_client *client, struct wl_resource *resource,
+                                    uint32_t toplevel_id, uint32_t zone);
+    static void shell_move_toplevel_workspace(struct wl_client *client,
+                                              struct wl_resource *resource, uint32_t toplevel_id,
+                                              uint32_t workspace_id);
+    static void shell_destroy(struct wl_client *client, struct wl_resource *resource);
     static void bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version,
                                   uint32_t id);
     static void dmabuf_destroy(struct wl_client *client, struct wl_resource *resource);
@@ -909,6 +972,8 @@ class Compositor {
     struct wl_global *viewporter_global_;
     struct wl_global *fractional_scale_manager_global_;
     struct wl_global *layer_shell_global_;
+    struct wl_global *foreign_toplevel_list_global_;
+    struct wl_global *winlinux_shell_global_;
     struct wl_global *dmabuf_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
@@ -917,7 +982,12 @@ class Compositor {
     struct wl_list keyboard_resources_;
     struct wl_list surfaces_;
     struct wl_list layer_surfaces_;
+    struct wl_list foreign_list_clients_;
+    struct wl_list foreign_handles_;
+    struct wl_list shell_clients_;
     struct wl_list popup_grabs_;
+    bool show_desktop_active_;
+    uint64_t next_foreign_gen_;
 
     TrackedFd drm_sources_[MAX_OUTPUTS];
     size_t drm_source_count_;
