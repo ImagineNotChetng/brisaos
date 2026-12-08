@@ -157,7 +157,7 @@ EOF
 
 # 2b. Click the Start button on the taskbar and verify Start menu opens & closes with Escape.
 MARK=$(wc -c < "$LOG")
-mon_cmds "mouse_move -110 19" "mouse_move -110 19" "mouse_move -110 19" "mouse_move -104 19" "mouse_button 1" "mouse_button 0"
+mon_cmds "mouse_move -110 19" "mouse_move -110 19" "mouse_move -110 19" "mouse_move -126 19" "mouse_button 1" "mouse_button 0"
 wait_log_since "$MARK" "[OK] desktop-shell: start-menu open" "$STEP_TIMEOUT"
 wait_log_since "$MARK" "shm commit 520x488" "$STEP_TIMEOUT"
 sleep 0.3
@@ -229,6 +229,22 @@ MARK=$(wc -c < "$LOG")
 mon_cmds "sendkey ret"
 wait_log_since "$MARK" "[OK] desktop-shell: session unlocked user=winlinux" "$STEP_TIMEOUT"
 echo "[PASS] Win+L locked session and Enter unlocked cleanly"
+
+# 2f. Open Task View via Win+Tab, create & close a virtual desktop via Win+Ctrl+D / Win+Ctrl+F4.
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l-tab"
+wait_log_since "$MARK" "[OK] desktop-shell: task-view open" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "shm commit 800x600" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l-ctrl-d"
+wait_log_since "$MARK" "[OK] desktop-shell: workspace changed active=2 count=2" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l-ctrl-f4"
+wait_log_since "$MARK" "[OK] desktop-shell: workspace changed active=1 count=1" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey esc"
+wait_log_since "$MARK" "[OK] desktop-shell: task-view closed" "$STEP_TIMEOUT"
+echo "[PASS] Task View (Win+Tab) and virtual desktops (Win+Ctrl+D/F4) verified"
 
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"

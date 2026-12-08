@@ -112,7 +112,7 @@ void Compositor::notify_shell_toplevel_changed(SurfaceRecord *surf) {
         tl->shell_announced = true;
         tl->foreign_gen = next_foreign_gen_++;
         if (tl->workspace_id == 0) {
-            tl->workspace_id = 1u;
+            tl->workspace_id = active_workspace_id_ > 0 ? active_workspace_id_ : 1u;
         }
         ForeignListClient *lc = nullptr;
         wl_list_for_each(lc, &foreign_list_clients_, link) {
@@ -170,6 +170,10 @@ void Compositor::set_show_desktop(bool enable) {
                 continue;
             }
             XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+            if (tl->workspace_id != 0 && active_workspace_id_ != 0 &&
+                tl->workspace_id != active_workspace_id_) {
+                continue;
+            }
             if (!tl->minimized) {
                 tl->minimized_by_show_desktop = true;
                 set_toplevel_minimized(surf, true);
@@ -184,6 +188,10 @@ void Compositor::set_show_desktop(bool enable) {
                 continue;
             }
             XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+            if (tl->workspace_id != 0 && active_workspace_id_ != 0 &&
+                tl->workspace_id != active_workspace_id_) {
+                continue;
+            }
             if (tl->minimized && tl->minimized_by_show_desktop) {
                 tl->minimized_by_show_desktop = false;
                 set_toplevel_minimized(surf, false);
@@ -262,6 +270,10 @@ void Compositor::bind_foreign_toplevel_list(struct wl_client *client, void *data
             if (!surf->xdg_surface->toplevel->shell_announced) {
                 surf->xdg_surface->toplevel->shell_announced = true;
                 surf->xdg_surface->toplevel->foreign_gen = self->next_foreign_gen_++;
+                if (surf->xdg_surface->toplevel->workspace_id == 0) {
+                    surf->xdg_surface->toplevel->workspace_id =
+                        self->active_workspace_id_ > 0 ? self->active_workspace_id_ : 1u;
+                }
             }
             self->send_foreign_handle_for(lc, surf);
         }
@@ -359,6 +371,10 @@ void Compositor::bind_winlinux_shell(struct wl_client *client, void *data, uint3
             if (!surf->xdg_surface->toplevel->shell_announced) {
                 surf->xdg_surface->toplevel->shell_announced = true;
                 surf->xdg_surface->toplevel->foreign_gen = self->next_foreign_gen_++;
+                if (surf->xdg_surface->toplevel->workspace_id == 0) {
+                    surf->xdg_surface->toplevel->workspace_id =
+                        self->active_workspace_id_ > 0 ? self->active_workspace_id_ : 1u;
+                }
             }
             self->send_shell_state_to(res, surf);
         }
@@ -377,6 +393,10 @@ void Compositor::shell_activate_toplevel(struct wl_client *client, struct wl_res
     SurfaceRecord *surf = self->find_surface_by_id(toplevel_id);
     if (!surf || !surf->mapped || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
         return;
+    }
+    if (surf->xdg_surface->toplevel->workspace_id > 0 &&
+        surf->xdg_surface->toplevel->workspace_id != self->active_workspace_id_) {
+        self->activate_workspace(surf->xdg_surface->toplevel->workspace_id);
     }
     if (surf->xdg_surface->toplevel->minimized) {
         surf->xdg_surface->toplevel->minimized_by_show_desktop = false;
@@ -459,10 +479,11 @@ void Compositor::shell_move_toplevel_workspace(struct wl_client *client,
                                                struct wl_resource *resource, uint32_t toplevel_id,
                                                uint32_t workspace_id) {
     (void)client;
-    (void)resource;
-    (void)toplevel_id;
-    (void)workspace_id;
-    /* Implemented fully in task 10.10 (virtual desktops). */
+    auto *node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (!node || !node->comp) {
+        return;
+    }
+    node->comp->move_surface_to_workspace(toplevel_id, workspace_id);
 }
 
 void Compositor::shell_destroy(struct wl_client *client, struct wl_resource *resource) {

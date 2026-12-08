@@ -121,3 +121,9 @@ lock.unlock = Unlock
 lock.sign_in = Sign in
 lock.invalid_password = Incorrect password. Try again.
 lock.press_enter = Press Enter to unlock
+
+taskview.title = Task View
+taskview.empty = No open windows on this desktop
+taskview.new_desktop = New desktop
+taskview.desktop_empty = Empty
+taskview.move = Move >

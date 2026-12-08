@@ -160,6 +160,14 @@ class Compositor {
     gfx::Rect surface_geometry_by_id(uint32_t surface_id) const;
     gfx::Rect output_work_area(uint32_t output_id = 0) const;
     bool session_locked() const { return session_locked_; }
+    size_t workspace_count() const { return workspace_count_; }
+    uint32_t active_workspace_id() const { return active_workspace_id_; }
+    uint32_t create_workspace(const char *name = nullptr);
+    bool activate_workspace(uint32_t workspace_id);
+    bool activate_adjacent_workspace(int delta);
+    bool remove_workspace(uint32_t workspace_id);
+    bool move_surface_to_workspace(uint32_t surface_id, uint32_t workspace_id);
+    uint32_t surface_workspace_id(uint32_t surface_id) const;
 
     const char *socket_name() const { return socket_name_; }
     const char *runtime_dir() const { return runtime_dir_; }
@@ -171,6 +179,7 @@ class Compositor {
   private:
     static constexpr size_t MAX_PRESSED_KEYS = 32;
     static constexpr size_t MAX_PRESSED_BUTTONS = 16;
+    static constexpr size_t MAX_WORKSPACES = 16;
 
     enum class GrabMode : uint8_t {
         None = 0,
@@ -315,6 +324,32 @@ class Compositor {
     struct XdgDecorationRecord;
     struct LayerSurfaceRecord;
     struct SessionLockRecord;
+
+    struct WorkspaceRecord {
+        uint32_t id;
+        char name[64];
+    };
+
+    struct WorkspaceManagerClient {
+        Compositor *comp;
+        struct wl_resource *resource;
+        struct wl_resource *group_res;
+        bool stopped;
+        bool pending_create;
+        char pending_create_name[64];
+        uint32_t pending_activate_id;
+        uint32_t pending_remove_id;
+        struct wl_list link;
+    };
+
+    struct WorkspaceHandleNode {
+        Compositor *comp;
+        WorkspaceManagerClient *client;
+        uint32_t workspace_id;
+        struct wl_resource *resource;
+        bool removed;
+        struct wl_list link;
+    };
     struct LockSurfaceRecord;
     struct ForeignListClient;
     struct ForeignHandleNode;
@@ -708,6 +743,30 @@ class Compositor {
     static void lock_surface_destroy(struct wl_client *client, struct wl_resource *resource);
     static void lock_surface_ack_configure(struct wl_client *client, struct wl_resource *resource,
                                            uint32_t serial);
+
+    /* Virtual desktop / workspace protocol (ext-workspace-v1, workspace.cpp). */
+    void init_workspace_globals();
+    void destroy_workspace_globals();
+    int find_workspace_index(uint32_t workspace_id) const;
+    void send_workspace_handle_for(WorkspaceManagerClient *wc, size_t ws_idx);
+    void broadcast_workspace_states();
+    void on_active_workspace_changed();
+    static void bind_workspace_manager(struct wl_client *client, void *data, uint32_t version,
+                                       uint32_t id);
+    static void on_workspace_manager_destroy(struct wl_resource *resource);
+    static void workspace_manager_commit(struct wl_client *client, struct wl_resource *resource);
+    static void workspace_manager_stop(struct wl_client *client, struct wl_resource *resource);
+    static void on_workspace_group_destroy(struct wl_resource *resource);
+    static void workspace_group_create_workspace(struct wl_client *client,
+                                                 struct wl_resource *resource, const char *name);
+    static void workspace_group_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void on_workspace_handle_destroy(struct wl_resource *resource);
+    static void workspace_handle_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void workspace_handle_activate(struct wl_client *client, struct wl_resource *resource);
+    static void workspace_handle_deactivate(struct wl_client *client, struct wl_resource *resource);
+    static void workspace_handle_assign(struct wl_client *client, struct wl_resource *resource,
+                                        struct wl_resource *group_res);
+    static void workspace_handle_remove(struct wl_client *client, struct wl_resource *resource);
     void notify_shell_toplevel_changed(SurfaceRecord *surf);
     void notify_shell_toplevel_closed(SurfaceRecord *surf);
     void set_show_desktop(bool enable);
@@ -1033,6 +1092,7 @@ class Compositor {
     struct wl_global *foreign_toplevel_list_global_;
     struct wl_global *winlinux_shell_global_;
     struct wl_global *session_lock_manager_global_;
+    struct wl_global *workspace_manager_global_;
     struct wl_global *dmabuf_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
@@ -1045,7 +1105,13 @@ class Compositor {
     struct wl_list foreign_handles_;
     struct wl_list shell_clients_;
     struct wl_list lock_surfaces_;
+    struct wl_list workspace_clients_;
+    struct wl_list workspace_handles_;
     struct wl_list popup_grabs_;
+    WorkspaceRecord workspaces_[MAX_WORKSPACES];
+    size_t workspace_count_;
+    uint32_t active_workspace_id_;
+    uint32_t next_workspace_id_;
     SessionLockRecord *active_lock_;
     bool session_locked_;
     bool show_desktop_active_;

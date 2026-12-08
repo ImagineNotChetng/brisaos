@@ -23,6 +23,7 @@ PROTOCOLS=(
     "wlr-layer-shell-unstable-v1|$PROJECT_ROOT/protocols/wlr-layer-shell-unstable-v1.xml"
     "ext-foreign-toplevel-list-v1|$WLP/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"
     "ext-session-lock-v1|$WLP/staging/ext-session-lock/ext-session-lock-v1.xml"
+    "ext-workspace-v1|$WLP/staging/ext-workspace/ext-workspace-v1.xml"
     "winlinux-shell-v1|$PROJECT_ROOT/protocols/winlinux-shell-v1.xml"
 )
 
