@@ -1,0 +1,69 @@
+# WinLinux UI Toolkit — Español (es) string catalog
+
+common.ok = Aceptar
+common.cancel = Cancelar
+common.yes = Sí
+common.no = No
+common.close = Cerrar
+common.apply = Aplicar
+common.save = Guardar
+common.open = Abrir
+common.delete = Eliminar
+common.search = Buscar
+common.settings = Configuración
+common.help = Ayuda
+common.on = Activado
+common.off = Desactivado
+
+edit.cut = Cortar
+edit.copy = Copiar
+edit.paste = Pegar
+edit.select_all = Seleccionar todo
+edit.undo = Deshacer
+edit.redo = Rehacer
+
+menu.file = Archivo
+menu.edit = Editar
+menu.view = Ver
+menu.help = Ayuda
+menu.new = Nuevo
+menu.exit = Salir
+menu.about = Acerca de WinLinux
+
+theme.light = Claro
+theme.dark = Oscuro
+theme.high_contrast = Alto contraste
+theme.accent = Color de énfasis
+
+a11y.text_scale = Tamaño de texto
+lang.label = Idioma
+lang.en = Inglés
+lang.es = Español
+
+items.one = {0} elemento
+items.other = {0} elementos
+status.selected = En {1} se seleccionó {0}
+
+gallery.title = Galería de UI de WinLinux
+gallery.subtitle = Kit de controles nativo en C++ inspirado en Fluent
+gallery.section.buttons = Botones e interruptores
+gallery.section.inputs = Texto y selección
+gallery.section.views = Listas, árboles y pestañas
+gallery.btn.primary = Acción principal
+gallery.btn.standard = Estándar
+gallery.btn.subtle = Sutil
+gallery.btn.disabled = Deshabilitado
+gallery.btn.dialog = Abrir diálogo
+gallery.textbox.placeholder = Escriba texto UTF-8 aquí...
+gallery.checkbox.checked = Activar superficie Mica
+gallery.checkbox.indeterminate = Sincronizar datos opcionales
+gallery.radio.a = Energía equilibrada
+gallery.radio.b = Alto rendimiento
+gallery.toggle.label = Notificaciones
+gallery.slider.label = Volumen: {0}%
+gallery.tab.general = General
+gallery.tab.details = Detalles
+gallery.tab.content.general = Controles interactivos con foco por teclado y escala HiDPI.
+gallery.tab.content.details = Sin dependencias externas de ejecución, ~0% de CPU en reposo.
+gallery.dialog.title = Guardar cambios
+gallery.dialog.message = ¿Desea aplicar las preferencias actuales de tema y diseño?
