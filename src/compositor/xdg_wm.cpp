@@ -523,6 +523,12 @@ bool Compositor::is_surface_visible(const SurfaceRecord *surf) const {
     if (!surf || !surf->mapped || surf->is_cursor || !surf->texture) {
         return false;
     }
+    if (session_locked_) {
+        return surf->lock_surface != nullptr;
+    }
+    if (surf->lock_surface != nullptr) {
+        return false;
+    }
     if (surf->xdg_surface && surf->xdg_surface->toplevel &&
         surf->xdg_surface->toplevel->minimized) {
         return false;
@@ -1508,6 +1514,12 @@ bool Compositor::handle_wm_button_press(uint32_t button, uint32_t time_ms) {
 
     /* Ungrabbed popups (tooltips) do not steal keyboard focus when clicked. */
     if (is_popup_surface(hit_surf)) {
+        return false;
+    }
+
+    /* Lock surfaces receive direct focus and input while locked without WM grabs. */
+    if (is_lock_surface(hit_surf)) {
+        set_keyboard_focus(hit_surf);
         return false;
     }
 

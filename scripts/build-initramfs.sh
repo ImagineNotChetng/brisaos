@@ -79,6 +79,7 @@ for src in \
     "$PROJECT_ROOT/src/compositor/xdg_wm.cpp" \
     "$PROJECT_ROOT/src/compositor/layer_shell.cpp" \
     "$PROJECT_ROOT/src/compositor/shell_proto.cpp" \
+    "$PROJECT_ROOT/src/compositor/session_lock.cpp" \
     "$PROJECT_ROOT/src/compositor/decoration.cpp" \
     "$PROJECT_ROOT/src/compositor/snap.cpp" \
     "$PROJECT_ROOT/src/compositor/output.cpp" \
@@ -151,6 +152,8 @@ for src in \
     "$PROJECT_ROOT/src/desktop/notify_ui.cpp" \
     "$PROJECT_ROOT/src/desktop/sys_controls.cpp" \
     "$PROJECT_ROOT/src/desktop/quick_settings.cpp" \
+    "$PROJECT_ROOT/src/desktop/auth.cpp" \
+    "$PROJECT_ROOT/src/desktop/lock_screen.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \

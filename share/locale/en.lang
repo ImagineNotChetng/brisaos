@@ -114,3 +114,10 @@ qs.offline = Offline
 qs.dark_mode = Dark mode
 qs.battery = Battery
 qs.ac_power = AC power
+
+lock.title = Lock screen
+lock.password_placeholder = Password
+lock.unlock = Unlock
+lock.sign_in = Sign in
+lock.invalid_password = Incorrect password. Try again.
+lock.press_enter = Press Enter to unlock

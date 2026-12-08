@@ -159,6 +159,7 @@ class Compositor {
     size_t active_popup_grab_count() const;
     gfx::Rect surface_geometry_by_id(uint32_t surface_id) const;
     gfx::Rect output_work_area(uint32_t output_id = 0) const;
+    bool session_locked() const { return session_locked_; }
 
     const char *socket_name() const { return socket_name_; }
     const char *runtime_dir() const { return runtime_dir_; }
@@ -313,6 +314,8 @@ class Compositor {
     struct XdgPopupRecord;
     struct XdgDecorationRecord;
     struct LayerSurfaceRecord;
+    struct SessionLockRecord;
+    struct LockSurfaceRecord;
     struct ForeignListClient;
     struct ForeignHandleNode;
     struct ViewportRecord;
@@ -326,6 +329,7 @@ class Compositor {
 
         XdgSurfaceRecord *xdg_surface;
         LayerSurfaceRecord *layer_surface;
+        LockSurfaceRecord *lock_surface;
         ViewportRecord *viewport;
         FractionalScaleRecord *fractional_scale;
         uint32_t last_preferred_scale_120;
@@ -535,6 +539,26 @@ class Compositor {
         struct wl_list link;
     };
 
+    struct SessionLockRecord {
+        Compositor *comp;
+        struct wl_resource *resource;
+        bool active;
+        bool unlocked;
+    };
+
+    struct LockSurfaceRecord {
+        Compositor *comp;
+        SessionLockRecord *lock;
+        SurfaceRecord *surface;
+        OutputSlot *output;
+        struct wl_resource *resource;
+        uint32_t configured_w;
+        uint32_t configured_h;
+        bool configure_sent;
+        bool acked;
+        struct wl_list link;
+    };
+
     struct WindowGrab {
         GrabMode mode;
         SurfaceRecord *surface;
@@ -660,6 +684,30 @@ class Compositor {
     /* Foreign toplevel list & WinLinux desktop shell protocol (shell_proto.cpp). */
     void init_shell_proto_globals();
     void destroy_shell_proto_globals();
+
+    /* Session lock protocol (ext-session-lock-v1, session_lock.cpp). */
+    void init_session_lock_globals();
+    void destroy_session_lock_globals();
+    bool is_lock_surface(const SurfaceRecord *surf) const;
+    SurfaceRecord *topmost_lock_surface(const SurfaceRecord *exclude = nullptr) const;
+    void arrange_lock_surfaces();
+    void cleanup_surface_lock(SurfaceRecord *surf);
+    static void bind_session_lock_manager(struct wl_client *client, void *data, uint32_t version,
+                                          uint32_t id);
+    static void lock_mgr_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void lock_mgr_lock(struct wl_client *client, struct wl_resource *resource, uint32_t id);
+    static void on_session_lock_destroy(struct wl_resource *resource);
+    static void session_lock_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void session_lock_get_lock_surface(struct wl_client *client,
+                                              struct wl_resource *resource, uint32_t id,
+                                              struct wl_resource *surface_res,
+                                              struct wl_resource *output_res);
+    static void session_lock_unlock_and_destroy(struct wl_client *client,
+                                                struct wl_resource *resource);
+    static void on_lock_surface_destroy(struct wl_resource *resource);
+    static void lock_surface_destroy(struct wl_client *client, struct wl_resource *resource);
+    static void lock_surface_ack_configure(struct wl_client *client, struct wl_resource *resource,
+                                           uint32_t serial);
     void notify_shell_toplevel_changed(SurfaceRecord *surf);
     void notify_shell_toplevel_closed(SurfaceRecord *surf);
     void set_show_desktop(bool enable);
@@ -984,6 +1032,7 @@ class Compositor {
     struct wl_global *layer_shell_global_;
     struct wl_global *foreign_toplevel_list_global_;
     struct wl_global *winlinux_shell_global_;
+    struct wl_global *session_lock_manager_global_;
     struct wl_global *dmabuf_global_;
     ClientCreatedHook client_created_hook_;
     bool client_listener_added_;
@@ -995,7 +1044,10 @@ class Compositor {
     struct wl_list foreign_list_clients_;
     struct wl_list foreign_handles_;
     struct wl_list shell_clients_;
+    struct wl_list lock_surfaces_;
     struct wl_list popup_grabs_;
+    SessionLockRecord *active_lock_;
+    bool session_locked_;
     bool show_desktop_active_;
     bool super_tap_pending_;
     bool alt_tab_active_;
