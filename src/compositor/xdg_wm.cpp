@@ -1003,6 +1003,7 @@ void Compositor::set_toplevel_activated(SurfaceRecord *surf, bool activated) {
         int32_t h = surf->height > 0 ? surf->height : 0;
         send_toplevel_configure(surf, w, h);
     }
+    notify_shell_toplevel_changed(surf);
 }
 
 void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
@@ -1056,6 +1057,7 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
         update_surface_outputs(surf);
         send_toplevel_configure(surf, target_w, target_h);
     }
+    notify_shell_toplevel_changed(surf);
 }
 
 void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
@@ -1106,6 +1108,7 @@ void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
         update_surface_outputs(surf);
         send_toplevel_configure(surf, target_w, target_h);
     }
+    notify_shell_toplevel_changed(surf);
 }
 
 void Compositor::set_toplevel_minimized(SurfaceRecord *surf, bool minimized) {
@@ -1144,6 +1147,7 @@ void Compositor::set_toplevel_minimized(SurfaceRecord *surf, bool minimized) {
         add_damage_rect(window_frame_rect(surf));
         update_pointer_focus(ptr_x_, ptr_y_, 0, false);
     }
+    notify_shell_toplevel_changed(surf);
 }
 
 void Compositor::begin_interactive_move(SurfaceRecord *surf, uint32_t button) {
@@ -1556,6 +1560,7 @@ void Compositor::cleanup_surface_xdg(SurfaceRecord *surf) {
         hovered_surface_ = nullptr;
     }
     if (surf->xdg_surface) {
+        notify_shell_toplevel_closed(surf);
         if (surf->xdg_surface->popup) {
             XdgPopupRecord *popup = surf->xdg_surface->popup;
             if (popup->grabbed) {
@@ -2093,6 +2098,7 @@ void Compositor::on_xdg_toplevel_destroy(struct wl_resource *resource) {
         }
         if (tl->xdg_surface->surface && tl->xdg_surface->comp) {
             SurfaceRecord *surf = tl->xdg_surface->surface;
+            tl->xdg_surface->comp->notify_shell_toplevel_closed(surf);
             if (tl->xdg_surface->comp->grab_.surface == surf) {
                 tl->xdg_surface->comp->cancel_window_grab();
             }
@@ -2123,11 +2129,12 @@ void Compositor::xdg_toplevel_set_title(struct wl_client *client, struct wl_reso
     }
     snprintf(tl->title, sizeof(tl->title), "%s", title ? title : "");
     tl->titlebar_dirty = true;
-    if (tl->xdg_surface && tl->xdg_surface->comp && tl->xdg_surface->surface &&
-        tl->xdg_surface->comp->is_surface_visible(tl->xdg_surface->surface) &&
-        tl->xdg_surface->comp->has_ssd(tl->xdg_surface->surface)) {
+    if (tl->xdg_surface && tl->xdg_surface->comp && tl->xdg_surface->surface) {
         SurfaceRecord *s = tl->xdg_surface->surface;
-        tl->xdg_surface->comp->add_damage_rect(ssd_titlebar_rect(s->x, s->y, s->width));
+        if (tl->xdg_surface->comp->is_surface_visible(s) && tl->xdg_surface->comp->has_ssd(s)) {
+            tl->xdg_surface->comp->add_damage_rect(ssd_titlebar_rect(s->x, s->y, s->width));
+        }
+        tl->xdg_surface->comp->notify_shell_toplevel_changed(s);
     }
 }
 
@@ -2139,6 +2146,9 @@ void Compositor::xdg_toplevel_set_app_id(struct wl_client *client, struct wl_res
         return;
     }
     snprintf(tl->app_id, sizeof(tl->app_id), "%s", app_id ? app_id : "");
+    if (tl->xdg_surface && tl->xdg_surface->comp && tl->xdg_surface->surface) {
+        tl->xdg_surface->comp->notify_shell_toplevel_changed(tl->xdg_surface->surface);
+    }
 }
 
 void Compositor::xdg_toplevel_show_window_menu(struct wl_client *client,

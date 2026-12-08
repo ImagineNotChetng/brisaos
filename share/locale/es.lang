@@ -73,3 +73,13 @@ desktop.hide_icons = Ocultar íconos del escritorio
 desktop.toggle_theme = Cambiar tema claro/oscuro
 desktop.terminal = Terminal
 desktop.gallery = Galería de UI
+
+taskbar.start = Inicio
+taskbar.pin = Anclar a la barra de tareas
+taskbar.unpin = Desanclar de la barra de tareas
+taskbar.minimize = Minimizar
+taskbar.restore = Restaurar
+taskbar.close = Cerrar ventana
+taskbar.show_desktop = Mostrar escritorio
+taskbar.quick_settings = Configuración rápida
+taskbar.notifications = Notificaciones

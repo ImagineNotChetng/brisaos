@@ -1,6 +1,8 @@
 #include "app.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "shell_client.hpp"
+#include "taskbar.hpp"
 #include "theme.hpp"
 #include "widget.hpp"
 
@@ -11,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace {
@@ -29,13 +33,11 @@ void usage() {
     printf("  -v                      Verbose lifecycle logging\n");
 }
 
-/* Reaps exited background child processes without blocking. */
 void reap_children() {
     while (waitpid(-1, nullptr, WNOHANG) > 0) {
     }
 }
 
-/* Spawns a desktop application command asynchronously in its own session. */
 bool launch_command(const char *cmd, bool verbose) {
     if (!cmd || !cmd[0]) {
         return false;
@@ -72,21 +74,60 @@ const char *theme_name(ui::ThemeMode m) {
     }
 }
 
-void populate_default_desktop_icons(desktop::DesktopView &view) {
-    view.clear_items();
-    desktop::DesktopItem term;
+ui::String default_pins_path() {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (rt && rt[0]) {
+        ui::String p(rt);
+        p.append("/desktop-pins.conf");
+        return p;
+    }
+    return ui::String("/tmp/winlinux-pins.conf");
+}
+
+void build_default_apps(ui::Vec<desktop::TaskbarAppSpec> &specs) {
+    specs.clear();
+    desktop::TaskbarAppSpec term;
     term.id = "terminal";
     term.label = ui::tr("desktop.terminal");
-    term.icon_name = "menu";
+    term.icon_name = "terminal";
+    term.app_id = "havoc";
     term.exec_cmd = "/bin/havoc /bin/sh";
-    view.add_item(term);
+    specs.push_back(ui::move(term));
 
-    desktop::DesktopItem gallery;
+    desktop::TaskbarAppSpec gallery;
     gallery.id = "ui-gallery";
     gallery.label = ui::tr("desktop.gallery");
     gallery.icon_name = "star";
+    gallery.app_id = "org.winlinux.ui-gallery";
     gallery.exec_cmd = "/bin/ui-gallery";
-    view.add_item(gallery);
+    specs.push_back(ui::move(gallery));
+}
+
+void populate_default_desktop_icons(desktop::DesktopView &view,
+                                    const ui::Vec<desktop::TaskbarAppSpec> &specs) {
+    view.clear_items();
+    for (size_t i = 0; i < specs.size(); i++) {
+        desktop::DesktopItem item;
+        item.id = specs[i].id;
+        item.label = specs[i].label;
+        item.icon_name = specs[i].icon_name;
+        item.exec_cmd = specs[i].exec_cmd;
+        view.add_item(item);
+    }
+}
+
+/* Returns milliseconds remaining until the next local minute boundary. */
+uint32_t ms_until_next_minute() {
+    time_t now = time(nullptr);
+    struct tm tm_buf;
+    if (!localtime_r(&now, &tm_buf)) {
+        return 60000u;
+    }
+    int secs = 60 - tm_buf.tm_sec;
+    if (secs <= 0 || secs > 60) {
+        secs = 60;
+    }
+    return static_cast<uint32_t>(secs) * 1000u;
 }
 
 } // namespace
@@ -143,7 +184,6 @@ int main(int argc, char **argv) {
         ui::i18n().set_locale(init_lang);
     }
 
-    /* Block SIGINT/SIGTERM/SIGCHLD so EventLoop handles shutdown and reaping via signalfd. */
     sigset_t mask;
     sigemptyset(&mask);
     sigaddset(&mask, SIGINT);
@@ -153,6 +193,12 @@ int main(int argc, char **argv) {
     int sig_fd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 
     ui::App app;
+    desktop::ShellClient shell;
+    app.on_registry_global_ext = [&shell](struct wl_registry *reg, uint32_t name, const char *iface,
+                                          uint32_t version) {
+        shell.bind_global(reg, name, iface, version);
+    };
+
     bool connected = false;
     int32_t waited = 0;
     while (!connected) {
@@ -190,12 +236,11 @@ int main(int argc, char **argv) {
         });
     }
 
+    /* 1. Background desktop & wallpaper layer surface. */
     ui::LayerSurfaceOptions bg_opts;
     bg_opts.layer = ui::Layer::Background;
     bg_opts.anchor = ui::LAYER_ANCHOR_TOP | ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_LEFT |
                      ui::LAYER_ANCHOR_RIGHT;
-    bg_opts.width = 0;
-    bg_opts.height = 0;
     bg_opts.exclusive_zone = -1;
     bg_opts.keyboard = ui::LayerKeyboard::OnDemand;
     bg_opts.ns = "winlinux-desktop";
@@ -208,8 +253,39 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* 2. Bottom taskbar layer surface (48px exclusive zone). */
+    ui::LayerSurfaceOptions bar_opts;
+    bar_opts.layer = ui::Layer::Top;
+    bar_opts.anchor = ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_LEFT | ui::LAYER_ANCHOR_RIGHT;
+    bar_opts.width = 0;
+    bar_opts.height = desktop::TaskbarView::BAR_HEIGHT;
+    bar_opts.exclusive_zone = desktop::TaskbarView::BAR_HEIGHT;
+    bar_opts.keyboard = ui::LayerKeyboard::OnDemand;
+    bar_opts.ns = "winlinux-taskbar";
+    bar_opts.transparent = false;
+
+    ui::LayerSurface *bar_surface = app.create_layer_surface(bar_opts);
+    if (!bar_surface) {
+        printf("[ERR] desktop-shell: failed to create taskbar layer surface\n");
+        app.destroy_layer_surface(bg_surface);
+        if (sig_fd >= 0) close(sig_fd);
+        return 1;
+    }
+
     ui::WidgetHost bg_host;
     bg_host.attach_layer_surface(bg_surface);
+    ui::WidgetHost bar_host;
+    bar_host.attach_layer_surface(bar_surface);
+
+    ui::Vec<desktop::TaskbarAppSpec> known_apps;
+    build_default_apps(known_apps);
+
+    desktop::PinStore pin_store;
+    ui::String pins_path = default_pins_path();
+    if (!pin_store.load_file(pins_path.c_str())) {
+        pin_store.pin("terminal");
+        pin_store.pin("ui-gallery");
+    }
 
     auto *desktop_view = new desktop::DesktopView();
     desktop_view->set_show_icons(show_icons);
@@ -222,30 +298,93 @@ int main(int argc, char **argv) {
     } else {
         desktop_view->wallpaper().use_theme_default(init_theme);
     }
-    populate_default_desktop_icons(*desktop_view);
+    populate_default_desktop_icons(*desktop_view, known_apps);
+
+    auto *taskbar = new desktop::TaskbarView();
+    taskbar->set_known_apps(known_apps);
+    {
+        ui::Vec<ui::String> init_pins;
+        for (size_t i = 0; i < pin_store.count(); i++) {
+            init_pins.push_back(pin_store.at(i));
+        }
+        taskbar->set_pinned_ids(init_pins);
+    }
+    taskbar->sync_toplevels(shell.toplevels());
 
     desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
         launch_command(item.exec_cmd.c_str(), verbose);
     };
-    desktop_view->on_request_theme = [&bg_host, desktop_view](ui::ThemeMode mode) {
+    desktop_view->on_request_theme = [&bg_host, &bar_host, desktop_view](ui::ThemeMode mode) {
         ui::set_theme(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
+        bar_host.invalidate_all();
+    };
+
+    taskbar->on_launch_app = [verbose](const ui::String &cmd) {
+        launch_command(cmd.c_str(), verbose);
+    };
+    taskbar->on_activate_window = [&shell, &app](uint32_t id) {
+        shell.activate(id);
+        app.flush();
+    };
+    taskbar->on_minimize_window = [&shell, &app](uint32_t id) {
+        shell.set_minimized(id, true);
+        app.flush();
+    };
+    taskbar->on_close_window = [&shell, &app](uint32_t id) {
+        shell.close(id);
+        app.flush();
+    };
+    taskbar->on_pin_changed = [&pin_store, pins_path](const ui::String &app_key, bool pinned) {
+        if (pinned) {
+            pin_store.pin(app_key.c_str());
+        } else {
+            pin_store.unpin(app_key.c_str());
+        }
+        pin_store.save_file(pins_path.c_str());
+    };
+    taskbar->on_show_desktop_clicked = [&shell, &app]() {
+        shell.set_show_desktop(!shell.show_desktop_active());
+        app.flush();
+    };
+
+    shell.on_toplevels_changed = [taskbar, &shell]() {
+        taskbar->sync_toplevels(shell.toplevels());
     };
 
     bg_host.set_root(desktop_view, true);
+    bar_host.set_root(taskbar, true);
 
+    /* Demand-driven minute-aligned clock timer (~0% idle CPU: wakes once per minute). */
+    app.loop().add_timer(ms_until_next_minute(), 60000u, [taskbar]() {
+        taskbar->update_clock(time(nullptr));
+    });
+
+    bool bg_ready = false;
+    bool bar_ready = false;
     bool printed_ready = false;
-    bg_surface->on_frame = [&]() {
-        if (!printed_ready && bg_surface->configured()) {
+    auto maybe_print_ready = [&]() {
+        if (!printed_ready && bg_ready && bar_ready && bg_surface->configured() &&
+            bar_surface->configured()) {
             printed_ready = true;
-            printf("[READY] desktop-shell theme=%s lang=%s size=%dx%d scale=%u%% icons=%s\n",
+            printf("[READY] desktop-shell theme=%s lang=%s size=%dx%d taskbar=%dx%d scale=%u%% "
+                   "icons=%s\n",
                    theme_name(ui::active_theme_mode()), ui::i18n().current_locale(),
-                   bg_surface->width(), bg_surface->height(),
-                   (bg_surface->scale_120() * 100u + 60u) / 120u,
+                   bg_surface->width(), bg_surface->height(), bar_surface->width(),
+                   bar_surface->height(), (bg_surface->scale_120() * 100u + 60u) / 120u,
                    desktop_view->show_icons() ? "on" : "off");
             fflush(stdout);
         }
+    };
+
+    bg_surface->on_frame = [&]() {
+        bg_ready = true;
+        maybe_print_ready();
+    };
+    bar_surface->on_frame = [&]() {
+        bar_ready = true;
+        maybe_print_ready();
     };
     bg_surface->on_closed = [&app]() { app.quit(0); };
 
@@ -256,7 +395,10 @@ int main(int argc, char **argv) {
 
     int rc = app.run();
 
+    bar_host.attach_layer_surface(nullptr);
     bg_host.attach_layer_surface(nullptr);
+    shell.reset();
+    app.destroy_layer_surface(bar_surface);
     app.destroy_layer_surface(bg_surface);
     app.disconnect();
     if (sig_fd >= 0) {

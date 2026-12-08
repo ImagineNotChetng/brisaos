@@ -397,6 +397,8 @@ Compositor::Compositor()
       viewporter_global_(nullptr),
       fractional_scale_manager_global_(nullptr),
       layer_shell_global_(nullptr),
+      foreign_toplevel_list_global_(nullptr),
+      winlinux_shell_global_(nullptr),
       dmabuf_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
@@ -466,7 +468,12 @@ Compositor::Compositor()
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&layer_surfaces_);
+    wl_list_init(&foreign_list_clients_);
+    wl_list_init(&foreign_handles_);
+    wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
+    show_desktop_active_ = false;
+    next_foreign_gen_ = 1;
     memset(drm_sources_, 0, sizeof(drm_sources_));
     memset(hotplug_sources_, 0, sizeof(hotplug_sources_));
     memset(input_sources_, 0, sizeof(input_sources_));
@@ -559,7 +566,12 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&layer_surfaces_);
+    wl_list_init(&foreign_list_clients_);
+    wl_list_init(&foreign_handles_);
+    wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
+    show_desktop_active_ = false;
+    next_foreign_gen_ = 1;
     client_created_hook_.comp = this;
     client_created_hook_.listener.notify = &Compositor::on_client_created;
     wl_display_add_client_created_listener(display_, &client_created_hook_.listener);
@@ -570,9 +582,11 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     seat_global_ = wl_global_create(display_, &wl_seat_interface, 7, this, &Compositor::bind_seat);
     init_xdg_globals();
     init_layer_shell_globals();
+    init_shell_proto_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
         !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
         !fractional_scale_manager_global_ || !layer_shell_global_ ||
+        !foreign_toplevel_list_global_ || !winlinux_shell_global_ ||
         wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
@@ -1989,6 +2003,7 @@ void Compositor::destroy() {
             client_listener_added_ = false;
         }
         wl_display_destroy_clients(display_);
+        destroy_shell_proto_globals();
         destroy_layer_shell_globals();
         destroy_xdg_globals();
         if (dmabuf_global_) {
@@ -2085,7 +2100,12 @@ void Compositor::destroy() {
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
     wl_list_init(&layer_surfaces_);
+    wl_list_init(&foreign_list_clients_);
+    wl_list_init(&foreign_handles_);
+    wl_list_init(&shell_clients_);
     wl_list_init(&popup_grabs_);
+    show_desktop_active_ = false;
+    next_foreign_gen_ = 1;
     socket_name_[0] = '\0';
 }
 
@@ -3060,6 +3080,7 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
                         : first_active_output();
     }
     if (surf->mapped) {
+        notify_shell_toplevel_closed(surf);
         surf->mapped = false;
         if (mapped_surfaces_ > 0) {
             mapped_surfaces_--;
@@ -3165,6 +3186,9 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         committed_buffers_++;
         on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
         on_layer_surface_commit_post_buffer(surf);
+        if (!was_mapped && surf->xdg_surface && surf->xdg_surface->toplevel) {
+            notify_shell_toplevel_changed(surf);
+        }
         if (is_popup && !was_mapped) {
             raise_surface(surf);
         }
@@ -3395,6 +3419,9 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
 
     on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
     on_layer_surface_commit_post_buffer(surf);
+    if (!was_mapped && surf->xdg_surface && surf->xdg_surface->toplevel) {
+        notify_shell_toplevel_changed(surf);
+    }
     if (is_popup && !was_mapped) {
         raise_surface(surf);
     }

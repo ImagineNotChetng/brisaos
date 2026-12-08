@@ -88,9 +88,9 @@ COMP_PID="$(grep '\[OK\] compositor: listening' "$LOG" | tail -n 1 | grep -o 'pi
 [ -n "$COMP_PID" ] || fail "could not extract compositor PID"
 mon_cmds "mouse_move 398 298"
 
-# 2. Launch desktop-shell in Light mode with desktop icons.
+# 2. Launch desktop-shell in Light mode with desktop icons and taskbar.
 printf 'desktop-shell --theme light -v &\n' >&"$QIN"
-wait_for "[READY] desktop-shell theme=light lang=en size=800x600 scale=100% icons=on" "$STEP_TIMEOUT"
+wait_for "[READY] desktop-shell theme=light lang=en size=800x600 taskbar=800x48 scale=100% icons=on" "$STEP_TIMEOUT"
 DS_PID="$(grep '\[OK\] desktop-shell: started' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 [ -n "$DS_PID" ] || fail "could not extract desktop-shell PID"
 sleep 0.3
@@ -133,7 +133,11 @@ if center == sky:
 badge_center = get_px(60, 46)
 if badge_center == (18, 28, 46):
     raise SystemExit("desktop icon region still shows raw compositor backdrop")
-print(f"[PASS] light desktop wallpaper + icons verified ({w}x{h}: sky={sky}, center={center}, badge={badge_center})")
+# Bottom 48px taskbar should render light Fluent taskbar surface (236, 242, 250).
+tb_px = get_px(30, 576)
+if tb_px != (236, 242, 250):
+    raise SystemExit(f"expected light taskbar (236,242,250) at (30,576), got {tb_px}")
+print(f"[PASS] light desktop wallpaper + icons + taskbar verified ({w}x{h}: sky={sky}, center={center}, taskbar={tb_px})")
 EOF
 
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
@@ -144,7 +148,7 @@ wait_for "winlinux> " "$STEP_TIMEOUT"
 
 # 3. Launch desktop-shell in Dark mode without desktop icons (--no-icons).
 printf 'desktop-shell --theme dark --no-icons -v &\n' >&"$QIN"
-wait_for "[READY] desktop-shell theme=dark lang=en size=800x600 scale=100% icons=off" "$STEP_TIMEOUT"
+wait_for "[READY] desktop-shell theme=dark lang=en size=800x600 taskbar=800x48 scale=100% icons=off" "$STEP_TIMEOUT"
 DS_PID="$(grep '\[OK\] desktop-shell: started' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
 sleep 0.3
 screendump "$DUMP_DARK"
@@ -181,7 +185,10 @@ if corner[0] > 40 or corner[1] > 50:
     raise SystemExit(f"expected dark wallpaper corner at (760,20), got {corner}")
 if center[2] <= corner[2] + 30:
     raise SystemExit(f"expected illuminated blue bloom center over dark corner: corner={corner}, center={center}")
-print(f"[PASS] dark desktop wallpaper (--no-icons) verified (corner={corner}, center={center})")
+tb_dark = get_px(30, 576)
+if tb_dark != (26, 30, 38):
+    raise SystemExit(f"expected dark taskbar (26,30,38) at (30,576), got {tb_dark}")
+print(f"[PASS] dark desktop wallpaper + taskbar (--no-icons) verified (corner={corner}, center={center}, taskbar={tb_dark})")
 EOF
 
 printf 'kill %s %s\n' "$DS_PID" "$COMP_PID" >&"$QIN"

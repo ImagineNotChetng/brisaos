@@ -21,6 +21,8 @@ PROTOCOLS=(
     "fractional-scale-v1|$WLP/staging/fractional-scale/fractional-scale-v1.xml"
     "linux-dmabuf-v1|$WLP/stable/linux-dmabuf/linux-dmabuf-v1.xml"
     "wlr-layer-shell-unstable-v1|$PROJECT_ROOT/protocols/wlr-layer-shell-unstable-v1.xml"
+    "ext-foreign-toplevel-list-v1|$WLP/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"
+    "winlinux-shell-v1|$PROJECT_ROOT/protocols/winlinux-shell-v1.xml"
 )
 
 mkdir -p "$PROTO_DIR"

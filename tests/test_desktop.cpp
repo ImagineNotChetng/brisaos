@@ -3,6 +3,8 @@
 #include "desktop_view.hpp"
 #include "i18n.hpp"
 #include "output.hpp"
+#include "shell_client.hpp"
+#include "taskbar.hpp"
 #include "theme.hpp"
 #include "wallpaper.hpp"
 #include "widget.hpp"
@@ -405,12 +407,258 @@ void test_layer_shell_protocol_and_work_area() {
     rmdir(tmp_dir);
 }
 
+void test_pin_store_and_taskbar_view() {
+    /* PinStore roundtrip */
+    char pin_path[] = "/tmp/winlinux-pins-test-XXXXXX";
+    int fd = mkstemp(pin_path);
+    assert(fd >= 0);
+    close(fd);
+
+    desktop::PinStore ps;
+    assert(ps.pin("terminal"));
+    assert(!ps.pin("terminal")); /* duplicate ignored */
+    assert(ps.pin("ui-gallery"));
+    assert(ps.count() == 2);
+    assert(ps.save_file(pin_path));
+
+    desktop::PinStore ps2;
+    assert(ps2.load_file(pin_path));
+    assert(ps2.count() == 2);
+    assert(ps2.is_pinned("terminal") && ps2.is_pinned("ui-gallery"));
+    assert(ps2.unpin("terminal"));
+    assert(!ps2.is_pinned("terminal") && ps2.count() == 1);
+    unlink(pin_path);
+
+    /* TaskbarView centered layout, running matching, pinning, clock, and tray clicks */
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::WidgetHost host;
+    auto *bar = new desktop::TaskbarView();
+
+    ui::Vec<desktop::TaskbarAppSpec> specs;
+    desktop::TaskbarAppSpec s1;
+    s1.id = "terminal";
+    s1.label = "Terminal";
+    s1.icon_name = "terminal";
+    s1.app_id = "havoc";
+    s1.exec_cmd = "/bin/havoc";
+    specs.push_back(ui::move(s1));
+
+    desktop::TaskbarAppSpec s2;
+    s2.id = "ui-gallery";
+    s2.label = "Widget Gallery";
+    s2.icon_name = "star";
+    s2.app_id = "org.winlinux.ui-gallery";
+    s2.exec_cmd = "/bin/ui-gallery";
+    specs.push_back(ui::move(s2));
+
+    bar->set_known_apps(specs);
+    ui::Vec<ui::String> pins;
+    pins.push_back(ui::String("terminal"));
+    bar->set_pinned_ids(pins);
+
+    /* Add running toplevels: 1 matching pinned 'havoc', 1 unpinned 'org.winlinux.ui-gallery'. */
+    ui::Vec<desktop::ToplevelInfo> tls;
+    desktop::ToplevelInfo t1;
+    t1.id = 10;
+    t1.title = "havoc";
+    t1.app_id = "havoc";
+    t1.activated = true;
+    tls.push_back(ui::move(t1));
+
+    desktop::ToplevelInfo t2;
+    t2.id = 11;
+    t2.title = "Gallery";
+    t2.app_id = "org.winlinux.ui-gallery";
+    t2.activated = false;
+    t2.minimized = true;
+    tls.push_back(ui::move(t2));
+    bar->sync_toplevels(tls);
+
+    host.set_root(bar, true);
+    host.layout(800, desktop::TaskbarView::BAR_HEIGHT);
+
+    assert(bar->dock_slot_count() == 2);
+    assert(bar->dock_slot(0).pinned && bar->dock_slot(0).running && bar->dock_slot(0).active);
+    assert(!bar->dock_slot(1).pinned && bar->dock_slot(1).running && bar->dock_slot(1).minimized);
+
+    /* Centered dock sits near horizontal middle of 800px bar. */
+    gfx::Rect slot0 = bar->dock_slot(0).rect;
+    assert(slot0.x > 300 && slot0.x < 460);
+
+    int start_clicks = 0;
+    uint32_t minimized_id = 0;
+    uint32_t activated_id = 0;
+    int qs_clicks = 0;
+    int notif_clicks = 0;
+    int show_desk_clicks = 0;
+    bar->on_start_clicked = [&]() { start_clicks++; };
+    bar->on_minimize_window = [&](uint32_t id) { minimized_id = id; };
+    bar->on_activate_window = [&](uint32_t id) { activated_id = id; };
+    bar->on_quick_settings_clicked = [&]() { qs_clicks++; };
+    bar->on_notifications_clicked = [&]() { notif_clicks++; };
+    bar->on_show_desktop_clicked = [&]() { show_desk_clicks++; };
+
+    /* Click active slot 0 -> minimizes id 10. */
+    ui::PointerEvent ev;
+    ev.kind = ui::PointerEventKind::Down;
+    ev.button = ui::MouseButton::Left;
+    ev.x = slot0.x + 10;
+    ev.y = slot0.y + 10;
+    host.dispatch_pointer(ev);
+    assert(minimized_id == 10);
+
+    /* Click minimized slot 1 -> activates id 11. */
+    gfx::Rect slot1 = bar->dock_slot(1).rect;
+    ev.x = slot1.x + 10;
+    ev.y = slot1.y + 10;
+    host.dispatch_pointer(ev);
+    assert(activated_id == 11);
+
+    /* Click far-right show desktop sliver. */
+    ev.x = 796;
+    ev.y = 24;
+    host.dispatch_pointer(ev);
+    assert(show_desk_clicks == 1);
+
+    /* Clock formatting */
+    bar->update_clock(static_cast<time_t>(1700000000));
+    assert(bar->clock_text().size() == 5 && bar->clock_text().c_str()[2] == ':');
+    assert(bar->date_text().size() == 10 && bar->date_text().c_str()[4] == '-');
+
+    /* Pin / unpin dynamically */
+    bar->set_pinned("ui-gallery", true);
+    assert(bar->is_pinned("ui-gallery"));
+    bar->set_unread_notifications(3);
+    bar->set_battery_percent(82);
+
+    /* Paint cleanly in Light and Dark themes */
+    uint32_t *buf =
+        static_cast<uint32_t *>(calloc(800u * desktop::TaskbarView::BAR_HEIGHT, sizeof(uint32_t)));
+    assert(buf != nullptr);
+    gfx::Canvas c(buf, 800, desktop::TaskbarView::BAR_HEIGHT, 800u * 4u);
+    host.paint(c, gfx::Rect{0, 0, 800, desktop::TaskbarView::BAR_HEIGHT}, 120u);
+    assert(buf[24 * 800 + 20] != 0u);
+    ui::set_theme(ui::ThemeMode::Dark);
+    host.paint(c, gfx::Rect{0, 0, 800, desktop::TaskbarView::BAR_HEIGHT}, 120u);
+    assert(((buf[24 * 800 + 20] >> 16) & 0xffu) < 40u);
+    free(buf);
+    (void)start_clicks;
+    (void)qs_clicks;
+    (void)notif_clicks;
+}
+
+void test_foreign_toplevel_and_shell_protocol() {
+    char tmp_dir[] = "/tmp/winlinux-shellproto-test-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
+    setenv("WAYLAND_DISPLAY", "wayland-shellproto-test", 1);
+
+    comp::HeadlessOutput hout;
+    assert(hout.init(640, 480, 60));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-shellproto-test";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor comp;
+    assert(comp.init(hout.output(), cfg));
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        ui::App app;
+        desktop::ShellClient shell;
+        app.on_registry_global_ext = [&shell](struct wl_registry *reg, uint32_t name,
+                                              const char *iface, uint32_t ver) {
+            shell.bind_global(reg, name, iface, ver);
+        };
+        if (!app.connect("wayland-shellproto-test") || !shell.bound() ||
+            !shell.has_foreign_list()) {
+            _exit(2);
+        }
+
+        ui::WindowOptions wopts;
+        wopts.title = "ShellTarget";
+        wopts.app_id = "org.winlinux.target";
+        wopts.width = 200;
+        wopts.height = 120;
+        ui::Window *win = app.create_window(wopts);
+        if (!win) _exit(3);
+        bool got_close = false;
+        win->on_close = [&]() { got_close = true; };
+        win->on_paint = [](gfx::Canvas &c, gfx::Rect, uint32_t) {
+            c.clear(gfx::Color::rgb(60, 120, 200));
+        };
+
+        for (int i = 0; i < 10; i++) app.roundtrip();
+        if (shell.toplevels().size() != 1) _exit(4);
+        if (shell.foreign_toplevel_count() != 1) _exit(5);
+        uint32_t tid = shell.toplevels()[0].id;
+        if (strcmp(shell.toplevels()[0].title.c_str(), "ShellTarget") != 0) _exit(6);
+        if (strcmp(shell.toplevels()[0].app_id.c_str(), "org.winlinux.target") != 0) _exit(7);
+        if (!shell.toplevels()[0].activated || shell.toplevels()[0].minimized) _exit(8);
+
+        /* Minimize via shell protocol */
+        shell.set_minimized(tid, true);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (!shell.toplevels()[0].minimized) _exit(9);
+
+        /* Activate/restore via shell protocol */
+        shell.activate(tid);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (shell.toplevels()[0].minimized || !shell.toplevels()[0].activated) _exit(10);
+
+        /* Show Desktop hides & restores */
+        shell.set_show_desktop(true);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (!shell.show_desktop_active() || !shell.toplevels()[0].minimized) _exit(11);
+
+        shell.set_show_desktop(false);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (shell.show_desktop_active() || shell.toplevels()[0].minimized) _exit(12);
+
+        /* Close request delivers xdg_toplevel.close; destroying window emits toplevel_closed */
+        shell.close(tid);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (!got_close) _exit(13);
+
+        app.destroy_window(win);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (shell.toplevels().size() != 0 || shell.foreign_toplevel_count() != 0) _exit(14);
+
+        shell.reset();
+        app.disconnect();
+        _exit(0);
+    }
+
+    int status = 0;
+    for (int i = 0; i < 600; i++) {
+        comp.step(5);
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            break;
+        }
+    }
+    if (!WIFEXITED(status)) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        assert(false);
+    }
+    assert(WEXITSTATUS(status) == 0);
+
+    comp.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_wallpaper_modes_and_rendering();
     test_desktop_view_icons_and_interaction();
     test_layer_shell_protocol_and_work_area();
+    test_pin_store_and_taskbar_view();
+    test_foreign_toplevel_and_shell_protocol();
     printf("[PASS] test_desktop\n");
     return 0;
 }
