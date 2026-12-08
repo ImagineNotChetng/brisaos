@@ -13,6 +13,7 @@
 namespace ui {
 
 class App;
+class LayerSurface;
 class Widget;
 class WidgetHost;
 class Window;
@@ -260,9 +261,11 @@ class WidgetHost {
     WidgetHost(const WidgetHost &) = delete;
     WidgetHost &operator=(const WidgetHost &) = delete;
 
-    /* Attaches this host to a Wayland Window so invalidations schedule repaints automatically. */
+    /* Attaches this host to a Wayland Window or LayerSurface so invalidations schedule repaints. */
     void attach_window(Window *win);
     Window *window() const { return window_; }
+    void attach_layer_surface(LayerSurface *ls);
+    LayerSurface *layer_surface() const { return layer_surface_; }
 
     void set_root(Widget *root, bool take_ownership = true);
     Widget *root() const { return root_; }
@@ -318,6 +321,7 @@ class WidgetHost {
     Widget *hit_test_tree(int32_t x, int32_t y);
 
     Window *window_;
+    LayerSurface *layer_surface_;
     Widget *root_;
     bool owns_root_;
     gfx::Color bg_color_;

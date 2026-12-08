@@ -6,9 +6,11 @@ UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/gfx/drm.c src/gfx/drmtest.c src/gfx/keymap.c src/gfx/input.c src/gfx/inputtest.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)
 UI_SOURCES   := src/ui/base.cpp src/ui/loop.cpp src/ui/app.cpp src/ui/widget.cpp src/ui/layout.cpp src/ui/font_manager.cpp src/ui/text_edit.cpp src/ui/theme.cpp src/ui/icons.cpp src/ui/animation.cpp src/ui/a11y.cpp src/ui/i18n.cpp src/ui/widgets_basic.cpp src/ui/widgets_views.cpp src/ui/widgets_overlay.cpp
 UI_HEADERS   := src/ui/base.hpp src/ui/event.hpp src/ui/loop.hpp src/ui/app.hpp src/ui/widget.hpp src/ui/layout.hpp src/ui/font_manager.hpp src/ui/text_edit.hpp src/ui/theme.hpp src/ui/icons.hpp src/ui/animation.hpp src/ui/a11y.hpp src/ui/i18n.hpp src/ui/widgets.hpp
-CXX_SOURCES  := src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp src/gfx/cursor.cpp src/gfx/demo_scene.cpp src/gfx/gfxdemo.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/gbm_output.cpp src/compositor/vt.cpp src/compositor/compositor.cpp src/compositor/xdg_wm.cpp src/compositor/respawn.cpp src/compositor/main.cpp $(UI_SOURCES) src/ui/ui_gallery.cpp
+DESKTOP_SOURCES := src/desktop/wallpaper.cpp src/desktop/desktop_view.cpp src/desktop/main.cpp
+DESKTOP_HEADERS := src/desktop/wallpaper.hpp src/desktop/desktop_view.hpp
+CXX_SOURCES  := src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp src/gfx/cursor.cpp src/gfx/demo_scene.cpp src/gfx/gfxdemo.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/gbm_output.cpp src/compositor/vt.cpp src/compositor/compositor.cpp src/compositor/xdg_wm.cpp src/compositor/layer_shell.cpp src/compositor/respawn.cpp src/compositor/main.cpp $(UI_SOURCES) src/ui/ui_gallery.cpp $(DESKTOP_SOURCES)
 TEST_SOURCES := tests/test_init_logic.c tests/test_shell_parser.c tests/test_shell_exec.c tests/test_shell_lineedit.c tests/test_utils.c tests/test_orphan_reap.c tests/test_signals.c tests/test_shutdown.c tests/test_kmsg.c tests/test_env.c tests/test_supervisor.c tests/test_consoles.c tests/test_devd.c tests/test_input.c tests/test_net.c tests/test_dns.c tests/test_gfx.c tests/test_gfx_input.c tests/test_wl_client.c
-CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp tests/test_cursor.cpp tests/test_gfxdemo.cpp tests/test_compositor.cpp tests/test_ui_core.cpp tests/test_ui_layout.cpp tests/test_ui_widgets.cpp tests/test_ui_text_input.cpp tests/test_ui_theme.cpp tests/test_ui_animation.cpp tests/test_ui_a11y.cpp tests/test_ui_i18n.cpp
+CXX_TEST_SOURCES := tests/test_canvas.cpp tests/test_text.cpp tests/test_image.cpp tests/test_cursor.cpp tests/test_gfxdemo.cpp tests/test_compositor.cpp tests/test_ui_core.cpp tests/test_ui_layout.cpp tests/test_ui_widgets.cpp tests/test_ui_text_input.cpp tests/test_ui_theme.cpp tests/test_ui_animation.cpp tests/test_ui_a11y.cpp tests/test_ui_i18n.cpp tests/test_desktop.cpp
 MUSL_CXX     := REALGCC=g++ musl-gcc
 CXXFLAGS     := -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2
 TEXT_INC     := -isystem $(BUILD_DIR)/freetype/include -isystem $(BUILD_DIR)/harfbuzz/include
@@ -22,7 +24,7 @@ WAYLAND_SERVER_LIBS := $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-
 WAYLAND_CLIENT_LIBS := $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a
 XKB_INC := -isystem $(BUILD_DIR)/xkbcommon/include
 XKB_LIBS := $(BUILD_DIR)/xkbcommon/lib/libxkbcommon.a
-SOURCES      := $(C_SOURCES) $(CXX_SOURCES) $(UI_HEADERS) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp src/compositor/region.hpp src/compositor/xkb_keymap.hpp src/compositor/decoration.hpp src/compositor/output.hpp src/compositor/drm_output.hpp src/compositor/gbm_output.hpp src/compositor/vt.hpp src/compositor/compositor.hpp src/compositor/respawn.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard share/keymaps/*.map) $(wildcard share/icons/*.svg) $(wildcard share/locale/*.lang) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/build-wayland.sh scripts/gen-wayland-protocols.sh scripts/build-havoc.sh scripts/build-mesa.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
+SOURCES      := $(C_SOURCES) $(CXX_SOURCES) $(UI_HEADERS) $(DESKTOP_HEADERS) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp src/compositor/region.hpp src/compositor/xkb_keymap.hpp src/compositor/decoration.hpp src/compositor/output.hpp src/compositor/drm_output.hpp src/compositor/gbm_output.hpp src/compositor/vt.hpp src/compositor/compositor.hpp src/compositor/respawn.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard protocols/*.xml) $(wildcard share/keymaps/*.map) $(wildcard share/icons/*.svg) $(wildcard share/locale/*.lang) $(wildcard share/wallpapers/*.svg) $(wildcard etc/services.d/*.conf) scripts/build-initramfs.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/build-wayland.sh scripts/gen-wayland-protocols.sh scripts/build-havoc.sh scripts/build-mesa.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
 .PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test screenshot-test update-screenshots test check clean
 
@@ -91,7 +93,7 @@ unit-test: $(INITRAMFS)
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) -Isrc/gfx tests/test_gfxdemo.cpp src/gfx/demo_scene.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp $(BUILD_DIR)/drm_cursor_test.o $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_gfxdemo
 	./$(BUILD_DIR)/test_gfxdemo
 	rm -rf $(BUILD_DIR)/comp_test_obj && mkdir -p $(BUILD_DIR)/comp_test_obj
-	for f in src/compositor/compositor.cpp src/compositor/respawn.cpp src/compositor/vt.cpp src/compositor/xdg_wm.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/gbm_output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp; do $(MUSL_CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -c "$$f" -o "$(BUILD_DIR)/comp_test_obj/$$(basename $${f%.cpp}).o" || exit 1; done
+	for f in src/compositor/compositor.cpp src/compositor/respawn.cpp src/compositor/vt.cpp src/compositor/xdg_wm.cpp src/compositor/layer_shell.cpp src/compositor/decoration.cpp src/compositor/output.cpp src/compositor/drm_output.cpp src/compositor/gbm_output.cpp src/compositor/region.cpp src/compositor/xkb_keymap.cpp src/gfx/cursor.cpp src/gfx/text.cpp src/gfx/canvas.cpp; do $(MUSL_CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -c "$$f" -o "$(BUILD_DIR)/comp_test_obj/$$(basename $${f%.cpp}).o" || exit 1; done
 	$(MUSL_CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -c tests/test_compositor.cpp -o $(BUILD_DIR)/test_compositor.o
 	musl-gcc -no-pie -Wl,-rpath,$(CURDIR)/$(BUILD_DIR)/mesa/lib -Wl,--gc-sections $(BUILD_DIR)/test_compositor.o $(BUILD_DIR)/comp_test_obj/*.o $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(XKB_LIBS) $(TEXT_LIBS) -lm -o $(BUILD_DIR)/test_compositor
 	./$(BUILD_DIR)/test_compositor
@@ -112,12 +114,17 @@ unit-test: $(INITRAMFS)
 	./$(BUILD_DIR)/test_ui_a11y
 	$(MUSL_CXX) -static $(CXXFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) -Isrc/gfx -Isrc/ui tests/test_ui_i18n.cpp $(BUILD_DIR)/libui.a src/gfx/canvas.cpp src/gfx/text.cpp src/gfx/image.cpp $(WAYLAND_CLIENT_LIBS) $(XKB_LIBS) $(TEXT_LIBS) $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_ui_i18n
 	./$(BUILD_DIR)/test_ui_i18n
+	$(MUSL_CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections $(IMAGE_INC) -Isrc/gfx -c src/gfx/image.cpp -o $(BUILD_DIR)/comp_test_obj/image.o
+	$(MUSL_CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -Isrc/ui -Isrc/desktop -c tests/test_desktop.cpp -o $(BUILD_DIR)/test_desktop.o
+	musl-gcc -no-pie -Wl,-rpath,$(CURDIR)/$(BUILD_DIR)/mesa/lib -Wl,--gc-sections $(BUILD_DIR)/test_desktop.o $(BUILD_DIR)/desktop_obj/wallpaper.o $(BUILD_DIR)/desktop_obj/desktop_view.o $(BUILD_DIR)/libui.a $(BUILD_DIR)/comp_test_obj/*.o $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(XKB_LIBS) $(TEXT_LIBS) $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_desktop
+	./$(BUILD_DIR)/test_desktop
 	python3 tests/test_screenshot_harness.py
 
 # Headless QEMU screenshot regression tests against tests/screenshots/*.png.
 screenshot-test: $(INITRAMFS)
 	bash scripts/test-screenshots.sh
 	bash scripts/test-ui-gallery.sh
+	bash scripts/test-desktop.sh
 
 # Captures and updates committed reference PNGs under tests/screenshots/.
 update-screenshots: $(INITRAMFS)
@@ -150,6 +157,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-compositor-service.sh
 	bash scripts/test-compositor-gpu.sh
 	bash scripts/test-ui-gallery.sh
+	bash scripts/test-desktop.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
@@ -162,9 +170,9 @@ check:
 	bash scripts/build-havoc.sh
 	bash scripts/build-mesa.sh
 	for f in $(C_SOURCES) $(TEST_SOURCES); do musl-gcc -fanalyzer -Wall -Wextra -Werror -O2 -isystem $(BUILD_DIR)/uapi -isystem $(BUILD_DIR)/mbedtls/include $(WAYLAND_INC) -Iinit -Isrc/shell -Isrc/devd -Isrc/utils -Isrc/net -Isrc/gfx -c "$$f" -o /dev/null || exit 1; done
-	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -Isrc/ui -c "$$f" -o /dev/null || exit 1; done
+	for f in $(CXX_SOURCES) $(CXX_TEST_SOURCES); do $(MUSL_CXX) $(CXXFLAGS) -isystem $(BUILD_DIR)/uapi $(TEXT_INC) $(IMAGE_INC) $(WAYLAND_INC) $(XKB_INC) $(MESA_INC) -Isrc/gfx -Isrc/compositor -Isrc/ui -Isrc/desktop -c "$$f" -o /dev/null || exit 1; done
 
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
-	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/gfxdemo $(BUILD_DIR)/compositor $(BUILD_DIR)/ui-gallery $(BUILD_DIR)/libui.a $(BUILD_DIR)/drm_cursor_test.o $(BUILD_DIR)/gfx_*.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
-	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj
+	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/gfxdemo $(BUILD_DIR)/compositor $(BUILD_DIR)/ui-gallery $(BUILD_DIR)/desktop-shell $(BUILD_DIR)/libui.a $(BUILD_DIR)/drm_cursor_test.o $(BUILD_DIR)/gfx_*.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
+	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj $(BUILD_DIR)/desktop_obj

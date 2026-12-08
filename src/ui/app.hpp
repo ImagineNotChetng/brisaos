@@ -30,6 +30,8 @@ struct wp_viewporter;
 struct wp_viewport;
 struct wp_fractional_scale_manager_v1;
 struct wp_fractional_scale_v1;
+struct zwlr_layer_shell_v1;
+struct zwlr_layer_surface_v1;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
@@ -39,6 +41,7 @@ namespace ui {
 class App;
 class Window;
 class Popup;
+class LayerSurface;
 
 /* XDG positioner anchor/gravity bit constants matching xdg-shell.xml. */
 enum PopupAnchor : uint32_t {
@@ -88,6 +91,45 @@ struct PopupOptions {
     int32_t offset_y = 0;
     bool grab = true;
     bool transparent = true;
+};
+
+/* wlr-layer-shell stacking layer, anchor bitmask, and keyboard interactivity modes. */
+enum class Layer : uint32_t {
+    Background = 0,
+    Bottom = 1,
+    Top = 2,
+    Overlay = 3,
+};
+
+enum LayerAnchor : uint32_t {
+    LAYER_ANCHOR_NONE = 0,
+    LAYER_ANCHOR_TOP = 1,
+    LAYER_ANCHOR_BOTTOM = 2,
+    LAYER_ANCHOR_LEFT = 4,
+    LAYER_ANCHOR_RIGHT = 8,
+};
+
+enum class LayerKeyboard : uint32_t {
+    None = 0,
+    Exclusive = 1,
+    OnDemand = 2,
+};
+
+struct LayerSurfaceOptions {
+    Layer layer = Layer::Top;
+    uint32_t anchor = LAYER_ANCHOR_NONE;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t exclusive_zone = 0;
+    int32_t margin_top = 0;
+    int32_t margin_right = 0;
+    int32_t margin_bottom = 0;
+    int32_t margin_left = 0;
+    LayerKeyboard keyboard = LayerKeyboard::None;
+    const char *ns = "winlinux-shell";
+    bool transparent = true;
+    bool bind_output = false;
+    size_t output_index = 0;
 };
 
 /* Double-buffered wl_shm surface helper with per-buffer damage tracking. */
@@ -314,6 +356,83 @@ class Popup {
     bool frame_pending_;
 };
 
+/* Desktop shell layer surface (wlr-layer-shell + HiDPI + double-buffered SHM). */
+class LayerSurface {
+  public:
+    ~LayerSurface();
+
+    LayerSurface(const LayerSurface &) = delete;
+    LayerSurface &operator=(const LayerSurface &) = delete;
+
+    App *app() const { return app_; }
+    struct wl_surface *wl_surface() const { return surface_; }
+    struct zwlr_layer_surface_v1 *zwlr_layer_surface() const { return layer_surface_; }
+    int32_t width() const { return width_; }
+    int32_t height() const { return height_; }
+    int32_t phys_width() const { return scale_to_phys(width_, scale_120_); }
+    int32_t phys_height() const { return scale_to_phys(height_, scale_120_); }
+    uint32_t scale_120() const { return scale_120_; }
+    bool configured() const { return configured_; }
+    bool closed() const { return closed_; }
+    uint64_t frames_committed() const { return frames_committed_; }
+
+    void set_size(int32_t w, int32_t h);
+    void set_anchor(uint32_t anchor);
+    void set_exclusive_zone(int32_t zone);
+    void set_margin(int32_t top, int32_t right, int32_t bottom, int32_t left);
+    void set_keyboard(LayerKeyboard mode);
+    void set_layer(Layer layer);
+    void set_input_passthrough(bool passthrough);
+    void commit_config();
+
+    void invalidate();
+    void invalidate_rect(gfx::Rect logical_rect);
+    void present_if_needed();
+
+    Callback<void(gfx::Canvas &, gfx::Rect dirty_phys, uint32_t scale_120)> on_paint;
+    Callback<void(const PointerEvent &)> on_pointer;
+    Callback<void(const WheelEvent &)> on_wheel;
+    Callback<void(const KeyEvent &)> on_key;
+    Callback<void(const ResizeEvent &)> on_resize;
+    Callback<void(bool focused)> on_focus;
+    Callback<void()> on_closed;
+    Callback<void()> on_frame;
+
+  private:
+    friend class App;
+
+    LayerSurface(App *app, const LayerSurfaceOptions &opts);
+    bool create_wayland_objects(const LayerSurfaceOptions &opts);
+    void destroy_wayland_objects();
+    void handle_configure(uint32_t serial, uint32_t w, uint32_t h);
+    void handle_closed();
+    void handle_preferred_scale(uint32_t scale_120);
+    void handle_frame_done();
+
+    static void cb_layer_configure(void *data, struct zwlr_layer_surface_v1 *ls, uint32_t serial,
+                                   uint32_t w, uint32_t h);
+    static void cb_layer_closed(void *data, struct zwlr_layer_surface_v1 *ls);
+    static void cb_frac_scale(void *data, struct wp_fractional_scale_v1 *fs, uint32_t scale);
+    static void cb_frame_done(void *data, struct wl_callback *cb, uint32_t time_ms);
+
+    App *app_;
+    struct wl_surface *surface_;
+    struct zwlr_layer_surface_v1 *layer_surface_;
+    struct wp_viewport *viewport_;
+    struct wp_fractional_scale_v1 *frac_scale_;
+    struct wl_callback *frame_cb_;
+    ShmSurface shm_;
+
+    int32_t width_;
+    int32_t height_;
+    uint32_t scale_120_;
+    bool transparent_;
+    bool configured_;
+    bool closed_;
+    bool frame_pending_;
+    uint64_t frames_committed_;
+};
+
 /* Application connection owning the EventLoop, Wayland display, XKB state, and windows. */
 class App {
   public:
@@ -340,6 +459,21 @@ class App {
     void destroy_window(Window *win);
     Popup *create_popup(const PopupOptions &opts);
     void destroy_popup(Popup *popup);
+    LayerSurface *create_layer_surface(const LayerSurfaceOptions &opts);
+    void destroy_layer_surface(LayerSurface *ls);
+    bool has_layer_shell() const { return layer_shell_ != nullptr; }
+
+    /* Low-level Wayland handles for desktop shell extensions (lock, workspaces, shell protocol). */
+    struct wl_display *wl_display() const { return display_; }
+    struct wl_compositor *wl_compositor() const { return compositor_; }
+    struct wl_shm *wl_shm() const { return shm_; }
+    struct wl_seat *wl_seat() const { return seat_; }
+    struct wp_viewporter *wp_viewporter() const { return viewporter_; }
+    struct wp_fractional_scale_manager_v1 *wp_fractional_scale_manager() const {
+        return frac_scale_mgr_;
+    }
+    struct wl_output *wl_output_at(size_t index) const;
+    void flush();
 
     uint32_t last_input_serial() const { return last_input_serial_; }
     uint32_t modifiers() const { return modifiers_; }
@@ -349,10 +483,18 @@ class App {
     bool has_xkb_keymap() const { return xkb_state_ != nullptr; }
 
     Callback<void()> on_disconnect;
+    Callback<void(struct wl_registry *, uint32_t name, const char *iface, uint32_t version)>
+        on_registry_global_ext;
+    Callback<void(uint32_t name)> on_registry_remove_ext;
+    Callback<void(struct wl_surface *, const PointerEvent &)> on_ext_pointer;
+    Callback<void(struct wl_surface *, const WheelEvent &)> on_ext_wheel;
+    Callback<void(struct wl_surface *, const KeyEvent &)> on_ext_key;
+    Callback<void()> on_before_present;
 
   private:
     friend class Window;
     friend class Popup;
+    friend class LayerSurface;
 
     struct OutputInfo {
         uint32_t name;
@@ -363,6 +505,7 @@ class App {
     struct SurfaceTarget {
         Window *win;
         Popup *popup;
+        LayerSurface *layer;
     };
 
     SurfaceTarget find_surface_target(struct wl_surface *surf) const;
@@ -425,6 +568,7 @@ class App {
     struct zxdg_decoration_manager_v1 *deco_mgr_;
     struct wp_viewporter *viewporter_;
     struct wp_fractional_scale_manager_v1 *frac_scale_mgr_;
+    struct zwlr_layer_shell_v1 *layer_shell_;
     uint32_t compositor_ver_;
     uint32_t seat_ver_;
     bool disconnected_;
@@ -453,6 +597,7 @@ class App {
     Vec<OutputInfo *> outputs_;
     Vec<Window *> windows_;
     Vec<Popup *> popups_;
+    Vec<LayerSurface *> layer_surfaces_;
 };
 
 } // namespace ui

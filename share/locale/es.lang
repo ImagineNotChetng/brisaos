@@ -67,3 +67,9 @@ gallery.tab.content.general = Controles interactivos con foco por teclado y esca
 gallery.tab.content.details = Sin dependencias externas de ejecución, ~0% de CPU en reposo.
 gallery.dialog.title = Guardar cambios
 gallery.dialog.message = ¿Desea aplicar las preferencias actuales de tema y diseño?
+
+desktop.show_icons = Mostrar íconos del escritorio
+desktop.hide_icons = Ocultar íconos del escritorio
+desktop.toggle_theme = Cambiar tema claro/oscuro
+desktop.terminal = Terminal
+desktop.gallery = Galería de UI

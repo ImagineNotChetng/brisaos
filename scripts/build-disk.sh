@@ -25,7 +25,7 @@ UTILS=(
 )
 SBIN_UTILS=(modprobe)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ] || [ ! -x "$BUILD_DIR/gfxdemo" ] || [ ! -x "$BUILD_DIR/compositor" ] || [ ! -x "$BUILD_DIR/havoc" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ] || [ ! -x "$BUILD_DIR/gfxdemo" ] || [ ! -x "$BUILD_DIR/compositor" ] || [ ! -x "$BUILD_DIR/havoc" ] || [ ! -x "$BUILD_DIR/ui-gallery" ] || [ ! -x "$BUILD_DIR/desktop-shell" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -72,7 +72,7 @@ ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
 chmod 0755 "$ROOTFS_DIR/bin/sh"
 
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc ui-gallery desktop-shell; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
     chmod 0755 "$ROOTFS_DIR/bin/$util"
 done
@@ -98,6 +98,15 @@ chmod 0644 "$ROOTFS_DIR/usr/share/keymaps/"*.map "$ROOTFS_DIR/etc/keymap"
 mkdir -p "$ROOTFS_DIR/usr/share/fonts"
 cp "$BUILD_DIR/fonts/"* "$ROOTFS_DIR/usr/share/fonts/"
 chmod 0644 "$ROOTFS_DIR/usr/share/fonts/"*
+mkdir -p "$ROOTFS_DIR/usr/share/icons"
+cp "$PROJECT_ROOT/share/icons/"*.svg "$PROJECT_ROOT/share/icons/LICENSE.txt" "$ROOTFS_DIR/usr/share/icons/"
+chmod 0644 "$ROOTFS_DIR/usr/share/icons/"*
+mkdir -p "$ROOTFS_DIR/usr/share/locale"
+cp "$PROJECT_ROOT/share/locale/"*.lang "$ROOTFS_DIR/usr/share/locale/"
+chmod 0644 "$ROOTFS_DIR/usr/share/locale/"*
+mkdir -p "$ROOTFS_DIR/usr/share/wallpapers"
+cp "$PROJECT_ROOT/share/wallpapers/"*.svg "$PROJECT_ROOT/share/wallpapers/LICENSE.txt" "$ROOTFS_DIR/usr/share/wallpapers/"
+chmod 0644 "$ROOTFS_DIR/usr/share/wallpapers/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

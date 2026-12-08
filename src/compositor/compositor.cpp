@@ -5,6 +5,7 @@
 #include <fractional-scale-v1-server-protocol.h>
 #include <limits.h>
 #include <linux-dmabuf-v1-server-protocol.h>
+#include <wlr-layer-shell-unstable-v1-server-protocol.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -395,6 +396,7 @@ Compositor::Compositor()
       xdg_output_manager_global_(nullptr),
       viewporter_global_(nullptr),
       fractional_scale_manager_global_(nullptr),
+      layer_shell_global_(nullptr),
       dmabuf_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
@@ -463,6 +465,7 @@ Compositor::Compositor()
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&layer_surfaces_);
     wl_list_init(&popup_grabs_);
     memset(drm_sources_, 0, sizeof(drm_sources_));
     memset(hotplug_sources_, 0, sizeof(hotplug_sources_));
@@ -555,6 +558,7 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&layer_surfaces_);
     wl_list_init(&popup_grabs_);
     client_created_hook_.comp = this;
     client_created_hook_.listener.notify = &Compositor::on_client_created;
@@ -565,9 +569,11 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
         wl_global_create(display_, &wl_compositor_interface, 4, this, &Compositor::bind_compositor);
     seat_global_ = wl_global_create(display_, &wl_seat_interface, 7, this, &Compositor::bind_seat);
     init_xdg_globals();
+    init_layer_shell_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
         !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
-        !fractional_scale_manager_global_ || wl_display_init_shm(display_) < 0) {
+        !fractional_scale_manager_global_ || !layer_shell_global_ ||
+        wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -1080,6 +1086,7 @@ uint32_t Compositor::add_output(Output output, int32_t x, int32_t y, uint32_t sc
     slot->scale_120 = scale_120;
     slot->width = phys_to_logical_dim(info.width, scale_120);
     slot->height = phys_to_logical_dim(info.height, scale_120);
+    slot->work_area = gfx::Rect{slot->x, slot->y, slot->width, slot->height};
     slot->refresh_hz = info.refresh_hz > 0 ? info.refresh_hz : 60u;
     slot->mm_width = info.mm_width;
     slot->mm_height = info.mm_height;
@@ -1123,6 +1130,7 @@ uint32_t Compositor::add_output(Output output, int32_t x, int32_t y, uint32_t sc
     slot->last_sw_cursor_rect = output_cursor_local_rect(slot);
     slot->cursor_dirty = false;
     damage_output(slot);
+    arrange_layer_surfaces(slot);
     update_all_surface_outputs();
     return slot->id;
 }
@@ -1138,6 +1146,7 @@ bool Compositor::remove_output(uint32_t output_id) {
 
     /* Fire any in-flight frame callbacks on this output so clients do not stall. */
     finish_output_frame(slot);
+    close_layer_surfaces_for_output(slot);
 
     /* Notify mapped surfaces leaving this output before removing its resources. */
     uint32_t bit = 1u << slot->slot_index;
@@ -1216,6 +1225,7 @@ bool Compositor::remove_output(uint32_t output_id) {
     }
 
     update_all_surface_outputs();
+    arrange_all_layer_surfaces();
     update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
     damage_all();
     return true;
@@ -1243,6 +1253,7 @@ bool Compositor::set_output_position(uint32_t output_id, int32_t x, int32_t y) {
 
     update_desktop_bounds();
     set_pointer_position(ptr_x_, ptr_y_);
+    arrange_layer_surfaces(slot);
     update_all_surface_outputs();
     damage_all();
     return true;
@@ -1262,6 +1273,7 @@ bool Compositor::set_output_scale(uint32_t output_id, uint32_t scale_120) {
     slot->scale_120 = scale_120;
     slot->width = phys_to_logical_dim(slot->phys_width, scale_120);
     slot->height = phys_to_logical_dim(slot->phys_height, scale_120);
+    slot->work_area = gfx::Rect{slot->x, slot->y, slot->width, slot->height};
 
     OutputResourceNode *node = nullptr;
     wl_list_for_each(node, &slot->clients, link) {
@@ -1273,6 +1285,7 @@ bool Compositor::set_output_scale(uint32_t output_id, uint32_t scale_120) {
     sync_output_cursors(true);
     set_pointer_position(ptr_x_, ptr_y_);
     update_all_surface_outputs();
+    arrange_layer_surfaces(slot);
 
     /* Re-configure any maximized/fullscreen windows on this output to the new logical size. */
     SurfaceRecord *surf = nullptr;
@@ -1287,11 +1300,11 @@ bool Compositor::set_output_scale(uint32_t output_id, uint32_t scale_120) {
             surf->y = slot->y;
             send_toplevel_configure(surf, slot->width, slot->height);
         } else if (tl->maximized) {
+            gfx::Rect wa = output_work_area_rect(slot);
             int32_t top_off = has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0;
-            surf->x = slot->x;
-            surf->y = slot->y + top_off;
-            send_toplevel_configure(surf, slot->width,
-                                    slot->height > top_off ? slot->height - top_off : 1);
+            surf->x = wa.x;
+            surf->y = wa.y + top_off;
+            send_toplevel_configure(surf, wa.w, wa.h > top_off ? wa.h - top_off : 1);
         }
     }
 
@@ -1408,7 +1421,8 @@ Compositor::SurfaceRecord *Compositor::surface_at(int32_t x, int32_t y, int32_t 
 Compositor::SurfaceRecord *Compositor::topmost_mapped_surface(const SurfaceRecord *exclude) const {
     SurfaceRecord *surf = nullptr;
     wl_list_for_each_reverse(surf, &surfaces_, link) {
-        if (surf != exclude && is_surface_visible(surf) && !is_popup_surface(surf)) {
+        if (surf != exclude && is_surface_visible(surf) && !is_popup_surface(surf) &&
+            !is_layer_surface(surf)) {
             return surf;
         }
     }
@@ -1975,6 +1989,7 @@ void Compositor::destroy() {
             client_listener_added_ = false;
         }
         wl_display_destroy_clients(display_);
+        destroy_layer_shell_globals();
         destroy_xdg_globals();
         if (dmabuf_global_) {
             wl_global_destroy(dmabuf_global_);
@@ -2069,6 +2084,7 @@ void Compositor::destroy() {
     wl_list_init(&pointer_resources_);
     wl_list_init(&keyboard_resources_);
     wl_list_init(&surfaces_);
+    wl_list_init(&layer_surfaces_);
     wl_list_init(&popup_grabs_);
     socket_name_[0] = '\0';
 }
@@ -2160,50 +2176,55 @@ bool Compositor::render_output(OutputSlot *slot) {
             }
         }
 
-        /* Top-to-bottom visibility pass in output-physical coordinates. */
+        /* Top-to-bottom visibility pass in output-physical coordinates across stacking bands. */
         Region visible = repaint;
-        wl_list_for_each_reverse(surf, &surfaces_, link) {
+        wl_list_for_each(surf, &surfaces_, link) {
             surf->render_clip.clear();
-            if (!is_surface_visible(surf) || visible.empty()) {
-                continue;
-            }
-            bool ssd = has_ssd(surf);
-            gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
-            gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
-            if (phys_srect.empty()) {
-                continue;
-            }
-            gfx::Rect phys_tbrect{0, 0, 0, 0};
-            gfx::Rect phys_frect = phys_srect;
-            if (ssd) {
-                gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT, surf->width,
-                                   SSD_TITLEBAR_HEIGHT};
-                phys_tbrect = logical_to_phys_rect(local_tb, sc120);
-                phys_frect = gfx::Rect{
-                    phys_srect.x - border_px,
-                    phys_tbrect.y - border_px,
-                    phys_srect.w + border_px * 2,
-                    phys_tbrect.h + phys_srect.h + border_px * 2,
-                };
-            }
-            surf->render_clip = visible;
-            surf->render_clip.intersect_rect(phys_frect);
-            if (surf->render_clip.empty()) {
-                continue;
-            }
-            if (surf->format == BufferFormat::Xrgb8888) {
-                visible.subtract(phys_srect, true);
-            } else if (!surf->opaque_region.empty()) {
-                Region op = surf->opaque_region;
-                op.intersect_rect(gfx::Rect{0, 0, surf->width, surf->height});
-                for (size_t oi = 0; oi < op.count(); oi++) {
-                    const gfx::Rect &r = op.rects()[oi];
-                    gfx::Rect local_op{local_srect.x + r.x, local_srect.y + r.y, r.w, r.h};
-                    visible.subtract(logical_opaque_to_phys(local_op, sc120), true);
+        }
+        for (int band = 5; band >= 0; band--) {
+            wl_list_for_each_reverse(surf, &surfaces_, link) {
+                if (!is_surface_visible(surf) || visible.empty() ||
+                    surface_stack_band(surf) != band) {
+                    continue;
                 }
-            }
-            if (ssd && !phys_tbrect.empty()) {
-                visible.subtract(phys_tbrect, true);
+                bool ssd = has_ssd(surf);
+                gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
+                gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
+                if (phys_srect.empty()) {
+                    continue;
+                }
+                gfx::Rect phys_tbrect{0, 0, 0, 0};
+                gfx::Rect phys_frect = phys_srect;
+                if (ssd) {
+                    gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT,
+                                       surf->width, SSD_TITLEBAR_HEIGHT};
+                    phys_tbrect = logical_to_phys_rect(local_tb, sc120);
+                    phys_frect = gfx::Rect{
+                        phys_srect.x - border_px,
+                        phys_tbrect.y - border_px,
+                        phys_srect.w + border_px * 2,
+                        phys_tbrect.h + phys_srect.h + border_px * 2,
+                    };
+                }
+                surf->render_clip = visible;
+                surf->render_clip.intersect_rect(phys_frect);
+                if (surf->render_clip.empty()) {
+                    continue;
+                }
+                if (surf->format == BufferFormat::Xrgb8888) {
+                    visible.subtract(phys_srect, true);
+                } else if (!surf->opaque_region.empty()) {
+                    Region op = surf->opaque_region;
+                    op.intersect_rect(gfx::Rect{0, 0, surf->width, surf->height});
+                    for (size_t oi = 0; oi < op.count(); oi++) {
+                        const gfx::Rect &r = op.rects()[oi];
+                        gfx::Rect local_op{local_srect.x + r.x, local_srect.y + r.y, r.w, r.h};
+                        visible.subtract(logical_opaque_to_phys(local_op, sc120), true);
+                    }
+                }
+                if (ssd && !phys_tbrect.empty()) {
+                    visible.subtract(phys_tbrect, true);
+                }
             }
         }
 
@@ -2213,35 +2234,39 @@ bool Compositor::render_output(OutputSlot *slot) {
             slot->backend.fill_rect(visible.rects()[i], BACKDROP_COLOR);
         }
 
-        /* Composite visible surface slices and SSD frames bottom-to-top with alpha blending. */
-        wl_list_for_each(surf, &surfaces_, link) {
-            if (!is_surface_visible(surf) || surf->render_clip.empty()) {
-                continue;
-            }
-            drawn_surfaces++;
-            bool ssd = has_ssd(surf);
-            XdgToplevelRecord *tl = ssd ? surf->xdg_surface->toplevel : nullptr;
-            gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
-            gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
-            gfx::Rect phys_tbrect{0, 0, 0, 0};
-            if (ssd) {
-                gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT, surf->width,
-                                   SSD_TITLEBAR_HEIGHT};
-                phys_tbrect = logical_to_phys_rect(local_tb, sc120);
-            }
-            for (size_t i = 0; i < surf->render_clip.count(); i++) {
-                const gfx::Rect &clip = surf->render_clip.rects()[i];
-                if (ssd && tl) {
-                    if (tl->titlebar_tex && !phys_tbrect.empty()) {
-                        gfx::Rect tb_src{0, 0, tl->titlebar_phys_w, tl->titlebar_phys_h};
-                        slot->backend.blit_texture_scaled(tl->titlebar_tex, tb_src, phys_tbrect,
-                                                          &clip);
-                    }
-                    DecorationRenderer::draw_border(slot->backend, phys_srect.x, phys_srect.y,
-                                                    phys_srect.w, phys_srect.h, tl->activated, clip,
-                                                    border_px, phys_tbrect.h);
+        /* Composite visible surface slices and SSD frames bottom-to-top across stacking bands. */
+        for (int band = 0; band <= 5; band++) {
+            wl_list_for_each(surf, &surfaces_, link) {
+                if (!is_surface_visible(surf) || surf->render_clip.empty() ||
+                    surface_stack_band(surf) != band) {
+                    continue;
                 }
-                slot->backend.blit_texture_scaled(surf->texture, surf->src_rect, phys_srect, &clip);
+                drawn_surfaces++;
+                bool ssd = has_ssd(surf);
+                XdgToplevelRecord *tl = ssd ? surf->xdg_surface->toplevel : nullptr;
+                gfx::Rect local_srect{surf->x - ox, surf->y - oy, surf->width, surf->height};
+                gfx::Rect phys_srect = logical_to_phys_rect(local_srect, sc120);
+                gfx::Rect phys_tbrect{0, 0, 0, 0};
+                if (ssd) {
+                    gfx::Rect local_tb{surf->x - ox, surf->y - oy - SSD_TITLEBAR_HEIGHT,
+                                       surf->width, SSD_TITLEBAR_HEIGHT};
+                    phys_tbrect = logical_to_phys_rect(local_tb, sc120);
+                }
+                for (size_t i = 0; i < surf->render_clip.count(); i++) {
+                    const gfx::Rect &clip = surf->render_clip.rects()[i];
+                    if (ssd && tl) {
+                        if (tl->titlebar_tex && !phys_tbrect.empty()) {
+                            gfx::Rect tb_src{0, 0, tl->titlebar_phys_w, tl->titlebar_phys_h};
+                            slot->backend.blit_texture_scaled(tl->titlebar_tex, tb_src, phys_tbrect,
+                                                              &clip);
+                        }
+                        DecorationRenderer::draw_border(slot->backend, phys_srect.x, phys_srect.y,
+                                                        phys_srect.w, phys_srect.h, tl->activated,
+                                                        clip, border_px, phys_tbrect.h);
+                    }
+                    slot->backend.blit_texture_scaled(surf->texture, surf->src_rect, phys_srect,
+                                                      &clip);
+                }
             }
         }
 
@@ -2746,6 +2771,7 @@ void Compositor::notify_output_changed(uint32_t output_id) {
             slot->phys_height = info.height;
             slot->width = phys_to_logical_dim(info.width, slot->scale_120);
             slot->height = phys_to_logical_dim(info.height, slot->scale_120);
+            slot->work_area = gfx::Rect{slot->x, slot->y, slot->width, slot->height};
         }
         if (info.refresh_hz > 0) {
             slot->refresh_hz = info.refresh_hz;
@@ -2770,6 +2796,7 @@ void Compositor::notify_output_changed(uint32_t output_id) {
 
     update_desktop_bounds();
     set_pointer_position(ptr_x_, ptr_y_);
+    arrange_all_layer_surfaces();
     update_all_surface_outputs();
 }
 
@@ -2972,7 +2999,8 @@ void Compositor::release_held_dmabuf_buffer(SurfaceRecord *surf, bool send_relea
 bool Compositor::client_has_xdg_surface(struct wl_client *client) const {
     const SurfaceRecord *s = nullptr;
     wl_list_for_each(s, &surfaces_, link) {
-        if (s->resource && wl_resource_get_client(s->resource) == client && s->xdg_surface) {
+        if (s->resource && wl_resource_get_client(s->resource) == client &&
+            (s->xdg_surface || s->layer_surface)) {
             return true;
         }
     }
@@ -3025,6 +3053,12 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
     }
 
     bool was_mapped = surf->mapped;
+    OutputSlot *layer_out = nullptr;
+    if (surf->layer_surface) {
+        layer_out = (surf->layer_surface->output && surf->layer_surface->output->active)
+                        ? surf->layer_surface->output
+                        : first_active_output();
+    }
     if (surf->mapped) {
         surf->mapped = false;
         if (mapped_surfaces_ > 0) {
@@ -3032,6 +3066,9 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         }
         update_surface_outputs(surf);
         add_damage_rect(old_rect);
+        if (layer_out) {
+            arrange_layer_surfaces(layer_out);
+        }
     }
 
     if (initialized_) {
@@ -3044,10 +3081,13 @@ void Compositor::unmap_surface(SurfaceRecord *surf) {
         }
         if (surf == keyboard_focus_) {
             XdgPopupRecord *top_grab = topmost_grabbed_popup();
+            SurfaceRecord *excl_layer = topmost_exclusive_layer_surface(surf);
             if (top_grab && top_grab->xdg_surface && top_grab->xdg_surface->surface &&
                 top_grab->xdg_surface->surface != surf &&
                 is_surface_visible(top_grab->xdg_surface->surface)) {
                 set_keyboard_focus(top_grab->xdg_surface->surface);
+            } else if (excl_layer) {
+                set_keyboard_focus(excl_layer);
             } else if (pre_popup_keyboard_focus_ && pre_popup_keyboard_focus_ != surf &&
                        is_surface_visible(pre_popup_keyboard_focus_)) {
                 SurfaceRecord *restore = pre_popup_keyboard_focus_;
@@ -3104,12 +3144,17 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         surf->texture = new_tex;
         surf->format = fmt;
         bool is_popup = is_popup_surface(surf);
+        bool is_layer = is_layer_surface(surf);
         if (is_popup) {
             sync_popup_global_position(surf);
+        } else if (is_layer) {
+            surf->x = surf->layer_surface->configured_x;
+            surf->y = surf->layer_surface->configured_y;
+            surf->placed = true;
         } else if (!surf->placed) {
             place_surface_default(surf);
         }
-        if (!is_popup) {
+        if (!is_popup && !is_layer) {
             surf->x += dx;
             surf->y += dy;
         }
@@ -3119,6 +3164,7 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         }
         committed_buffers_++;
         on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+        on_layer_surface_commit_post_buffer(surf);
         if (is_popup && !was_mapped) {
             raise_surface(surf);
         }
@@ -3132,8 +3178,17 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         }
         add_damage_rect(new_rect);
         if (!was_mapped && is_surface_visible(surf)) {
-            if (!is_popup) {
-                set_keyboard_focus(surf);
+            if (is_layer) {
+                if (surf->layer_surface->kb_interactivity ==
+                        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
+                    (surf->layer_surface->layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+                     surf->layer_surface->layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY)) {
+                    set_keyboard_focus(surf);
+                }
+            } else if (!is_popup) {
+                if (!topmost_exclusive_layer_surface()) {
+                    set_keyboard_focus(surf);
+                }
             } else if (surf->xdg_surface && surf->xdg_surface->popup &&
                        surf->xdg_surface->popup->grabbed &&
                        surf->xdg_surface->popup == topmost_grabbed_popup()) {
@@ -3210,9 +3265,9 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
         return true;
     }
 
-    /* Roleless surfaces on xdg-shell clients (e.g. a cursor surface committed before
-     * wl_pointer.set_cursor) must not map as windows or steal keyboard/pointer focus. */
-    if (!surf->xdg_surface && client_has_xdg_surface(client)) {
+    /* Roleless surfaces on xdg-shell or layer-shell clients (e.g. a cursor surface committed
+     * before wl_pointer.set_cursor) must not map as windows or steal keyboard/pointer focus. */
+    if (!surf->xdg_surface && !surf->layer_surface && client_has_xdg_surface(client)) {
         if (!apply_surface_geometry(surf, w, h)) {
             return false;
         }
@@ -3318,12 +3373,17 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     surf->texture = new_tex;
     surf->format = fmt;
     bool is_popup = is_popup_surface(surf);
+    bool is_layer = is_layer_surface(surf);
     if (is_popup) {
         sync_popup_global_position(surf);
+    } else if (is_layer) {
+        surf->x = surf->layer_surface->configured_x;
+        surf->y = surf->layer_surface->configured_y;
+        surf->placed = true;
     } else if (!surf->placed) {
         place_surface_default(surf);
     }
-    if (!is_popup) {
+    if (!is_popup && !is_layer) {
         surf->x += dx;
         surf->y += dy;
     }
@@ -3334,6 +3394,7 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     committed_buffers_++;
 
     on_xdg_surface_commit_post_buffer(surf, old_w, old_h);
+    on_layer_surface_commit_post_buffer(surf);
     if (is_popup && !was_mapped) {
         raise_surface(surf);
     }
@@ -3376,8 +3437,17 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     }
 
     if (!was_mapped && is_surface_visible(surf)) {
-        if (!is_popup) {
-            set_keyboard_focus(surf);
+        if (is_layer) {
+            if (surf->layer_surface->kb_interactivity ==
+                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
+                (surf->layer_surface->layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+                 surf->layer_surface->layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY)) {
+                set_keyboard_focus(surf);
+            }
+        } else if (!is_popup) {
+            if (!topmost_exclusive_layer_surface()) {
+                set_keyboard_focus(surf);
+            }
         } else if (surf->xdg_surface && surf->xdg_surface->popup &&
                    surf->xdg_surface->popup->grabbed &&
                    surf->xdg_surface->popup == topmost_grabbed_popup()) {
@@ -3573,9 +3643,9 @@ void Compositor::pointer_set_cursor(struct wl_client *client, struct wl_resource
     if (!csurf || csurf->comp != self) {
         return;
     }
-    if (csurf->xdg_surface) {
+    if (csurf->xdg_surface || csurf->layer_surface) {
         wl_resource_post_error(resource, WL_POINTER_ERROR_ROLE,
-                               "surface already has an xdg_surface role");
+                               "surface already has a shell role");
         return;
     }
 
@@ -3805,6 +3875,7 @@ void Compositor::surface_commit(struct wl_client *client, struct wl_resource *re
     }
 
     self->on_xdg_surface_commit_pre_buffer(surf);
+    self->on_layer_surface_commit_pre_buffer(surf);
 
     if (surf->pending_buffer_attached) {
         struct wl_resource *buf_res = surf->pending_buffer;
@@ -3951,6 +4022,7 @@ void Compositor::on_surface_resource_destroy(struct wl_resource *resource) {
         surf->comp->release_held_dmabuf_buffer(surf, false);
         surf->comp->unmap_surface(surf);
         surf->comp->cleanup_surface_xdg(surf);
+        surf->comp->cleanup_surface_layer(surf);
         if (surf->comp->active_surfaces_ > 0) {
             surf->comp->active_surfaces_--;
         }

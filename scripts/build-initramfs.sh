@@ -77,6 +77,7 @@ for src in \
     "$PROJECT_ROOT/src/compositor/respawn.cpp" \
     "$PROJECT_ROOT/src/compositor/vt.cpp" \
     "$PROJECT_ROOT/src/compositor/xdg_wm.cpp" \
+    "$PROJECT_ROOT/src/compositor/layer_shell.cpp" \
     "$PROJECT_ROOT/src/compositor/decoration.cpp" \
     "$PROJECT_ROOT/src/compositor/output.cpp" \
     "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
@@ -131,6 +132,27 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${UAPI[@]}" "${
     "${WAYLAND_CLIENT_LIBS[@]}" "${XKB_LIBS[@]}" "${TEXT_LIBS[@]}" "${IMAGE_LIBS[@]}" -lm \
     -o "$BUILD_DIR/ui-gallery"
 
+DESKTOP_OBJ_DIR="$BUILD_DIR/desktop_obj"
+rm -rf "$DESKTOP_OBJ_DIR"
+mkdir -p "$DESKTOP_OBJ_DIR"
+DESKTOP_OBJS=()
+for src in \
+    "$PROJECT_ROOT/src/desktop/wallpaper.cpp" \
+    "$PROJECT_ROOT/src/desktop/desktop_view.cpp" \
+    "$PROJECT_ROOT/src/desktop/main.cpp"; do
+    obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
+    REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \
+        "${WAYLAND_INC[@]}" -isystem "$BUILD_DIR/xkbcommon/include" \
+        -I"$PROJECT_ROOT/src/gfx" -I"$PROJECT_ROOT/src/ui" -I"$PROJECT_ROOT/src/desktop" \
+        -c "$src" -o "$obj"
+    DESKTOP_OBJS+=("$obj")
+done
+REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${IMAGE_INC[@]}" -I"$PROJECT_ROOT/src/gfx" \
+    "${DESKTOP_OBJS[@]}" "$BUILD_DIR/libui.a" \
+    "$COMP_OBJ_DIR/canvas.o" "$COMP_OBJ_DIR/text.o" "$PROJECT_ROOT/src/gfx/image.cpp" \
+    "${WAYLAND_CLIENT_LIBS[@]}" "${XKB_LIBS[@]}" "${TEXT_LIBS[@]}" "${IMAGE_LIBS[@]}" -lm \
+    -o "$BUILD_DIR/desktop-shell"
+
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
@@ -177,7 +199,7 @@ chmod 0755 "$STAGE_DIR/sbin/e2fsck"
 ln -s e2fsck "$STAGE_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$STAGE_DIR/etc/mtab"
 ln -s /run/resolv.conf "$STAGE_DIR/etc/resolv.conf"
-for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc ui-gallery; do
+for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc ui-gallery desktop-shell; do
     cp "$BUILD_DIR/$util" "$STAGE_DIR/bin/$util"
     chmod 0755 "$STAGE_DIR/bin/$util"
 done
@@ -208,6 +230,9 @@ chmod 0644 "$STAGE_DIR/usr/share/icons/"*
 mkdir -p "$STAGE_DIR/usr/share/locale"
 cp "$PROJECT_ROOT/share/locale/"*.lang "$STAGE_DIR/usr/share/locale/"
 chmod 0644 "$STAGE_DIR/usr/share/locale/"*
+mkdir -p "$STAGE_DIR/usr/share/wallpapers"
+cp "$PROJECT_ROOT/share/wallpapers/"*.svg "$PROJECT_ROOT/share/wallpapers/LICENSE.txt" "$STAGE_DIR/usr/share/wallpapers/"
+chmod 0644 "$STAGE_DIR/usr/share/wallpapers/"*
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

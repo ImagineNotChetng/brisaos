@@ -470,9 +470,9 @@ void Widget::ensure_child_visible(gfx::Rect) {}
 /* ---------------- WidgetHost ---------------- */
 
 WidgetHost::WidgetHost()
-    : window_(nullptr), root_(nullptr), owns_root_(false), bg_color_(gfx::Color::rgba(0, 0, 0, 0)),
-      width_(0), height_(0), layout_dirty_(true), hovered_(nullptr), captured_(nullptr),
-      focused_(nullptr) {
+    : window_(nullptr), layer_surface_(nullptr), root_(nullptr), owns_root_(false),
+      bg_color_(gfx::Color::rgba(0, 0, 0, 0)), width_(0), height_(0), layout_dirty_(true),
+      hovered_(nullptr), captured_(nullptr), focused_(nullptr) {
     a11y().register_host(this);
 }
 
@@ -490,6 +490,9 @@ WidgetHost::~WidgetHost() {
 
 void WidgetHost::attach_window(Window *win) {
     window_ = win;
+    if (win) {
+        layer_surface_ = nullptr;
+    }
     if (!win) {
         return;
     }
@@ -503,6 +506,26 @@ void WidgetHost::attach_window(Window *win) {
     win->on_pointer = [this](const PointerEvent &ev) { dispatch_pointer(ev); };
     win->on_wheel = [this](const WheelEvent &ev) { dispatch_wheel(ev); };
     win->on_key = [this](const KeyEvent &ev) { dispatch_key(ev); };
+}
+
+void WidgetHost::attach_layer_surface(LayerSurface *ls) {
+    layer_surface_ = ls;
+    if (ls) {
+        window_ = nullptr;
+    }
+    if (!ls) {
+        return;
+    }
+    ls->on_paint = [this](gfx::Canvas &canvas, gfx::Rect dirty_phys, uint32_t scale_120) {
+        paint(canvas, dirty_phys, scale_120);
+    };
+    ls->on_resize = [this](const ResizeEvent &ev) {
+        layout(ev.width, ev.height);
+        invalidate_all();
+    };
+    ls->on_pointer = [this](const PointerEvent &ev) { dispatch_pointer(ev); };
+    ls->on_wheel = [this](const WheelEvent &ev) { dispatch_wheel(ev); };
+    ls->on_key = [this](const KeyEvent &ev) { dispatch_key(ev); };
 }
 
 void WidgetHost::set_root(Widget *root, bool take_ownership) {
@@ -538,6 +561,9 @@ void WidgetHost::invalidate_all() {
     if (window_) {
         window_->invalidate();
     }
+    if (layer_surface_) {
+        layer_surface_->invalidate();
+    }
     if (on_damage) {
         on_damage(gfx::Rect{0, 0, width_, height_});
     }
@@ -550,6 +576,9 @@ void WidgetHost::invalidate_rect(gfx::Rect logical_rect) {
     damage_.add(logical_rect);
     if (window_) {
         window_->invalidate_rect(logical_rect);
+    }
+    if (layer_surface_) {
+        layer_surface_->invalidate_rect(logical_rect);
     }
     if (on_damage) {
         on_damage(logical_rect);
@@ -583,8 +612,12 @@ void WidgetHost::layout(int32_t width, int32_t height) {
 
 void WidgetHost::paint(gfx::Canvas &canvas, gfx::Rect dirty_phys, uint32_t scale_120) {
     uint32_t sc = scale_120 > 0 ? scale_120 : 120u;
-    int32_t logical_w = window_ ? window_->width() : phys_to_logical(canvas.width(), sc);
-    int32_t logical_h = window_ ? window_->height() : phys_to_logical(canvas.height(), sc);
+    int32_t logical_w = window_ ? window_->width()
+                                : (layer_surface_ ? layer_surface_->width()
+                                                  : phys_to_logical(canvas.width(), sc));
+    int32_t logical_h = window_ ? window_->height()
+                                : (layer_surface_ ? layer_surface_->height()
+                                                  : phys_to_logical(canvas.height(), sc));
     layout(logical_w, logical_h);
 
     PaintContext ctx(canvas, sc, dirty_phys);
