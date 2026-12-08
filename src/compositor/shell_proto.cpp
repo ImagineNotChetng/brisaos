@@ -448,10 +448,11 @@ void Compositor::shell_set_show_desktop(struct wl_client *client, struct wl_reso
 void Compositor::shell_snap_toplevel(struct wl_client *client, struct wl_resource *resource,
                                      uint32_t toplevel_id, uint32_t zone) {
     (void)client;
-    (void)resource;
-    (void)toplevel_id;
-    (void)zone;
-    /* Implemented fully in task 10.6 (window snapping & snap layouts). */
+    auto *node = static_cast<ResourceNode *>(wl_resource_get_user_data(resource));
+    if (!node || !node->comp) {
+        return;
+    }
+    node->comp->snap_surface_by_id(toplevel_id, zone);
 }
 
 void Compositor::shell_move_toplevel_workspace(struct wl_client *client,
