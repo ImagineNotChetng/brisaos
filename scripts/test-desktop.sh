@@ -220,6 +220,16 @@ wait_log_since "$MARK" "[OK] desktop-shell: toast open count=1" "$STEP_TIMEOUT"
 wait_log_since "$MARK" "shm commit 340x84" "$STEP_TIMEOUT"
 echo "[PASS] notify-send displayed bottom-right toast popup (340x84)"
 
+# 2e. Press Win+L to lock session via ext-session-lock-v1, then Enter to unlock.
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey meta_l-l"
+wait_log_since "$MARK" "[OK] desktop-shell: session locked mode=lock" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "shm commit 800x600" "$STEP_TIMEOUT"
+MARK=$(wc -c < "$LOG")
+mon_cmds "sendkey ret"
+wait_log_since "$MARK" "[OK] desktop-shell: session unlocked user=winlinux" "$STEP_TIMEOUT"
+echo "[PASS] Win+L locked session and Enter unlocked cleanly"
+
 printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"
 printf 'echo ds_stopped\n' >&"$QIN"

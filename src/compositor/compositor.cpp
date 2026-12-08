@@ -400,6 +400,7 @@ Compositor::Compositor()
       layer_shell_global_(nullptr),
       foreign_toplevel_list_global_(nullptr),
       winlinux_shell_global_(nullptr),
+      session_lock_manager_global_(nullptr),
       dmabuf_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
@@ -477,7 +478,10 @@ Compositor::Compositor()
     wl_list_init(&foreign_list_clients_);
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
+    wl_list_init(&lock_surfaces_);
     wl_list_init(&popup_grabs_);
+    active_lock_ = nullptr;
+    session_locked_ = false;
     show_desktop_active_ = false;
     super_tap_pending_ = false;
     alt_tab_active_ = false;
@@ -577,7 +581,10 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&foreign_list_clients_);
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
+    wl_list_init(&lock_surfaces_);
     wl_list_init(&popup_grabs_);
+    active_lock_ = nullptr;
+    session_locked_ = false;
     show_desktop_active_ = false;
     super_tap_pending_ = false;
     alt_tab_active_ = false;
@@ -593,11 +600,12 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     init_xdg_globals();
     init_layer_shell_globals();
     init_shell_proto_globals();
+    init_session_lock_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
         !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
         !fractional_scale_manager_global_ || !layer_shell_global_ ||
         !foreign_toplevel_list_global_ || !winlinux_shell_global_ ||
-        wl_display_init_shm(display_) < 0) {
+        !session_lock_manager_global_ || wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -2022,6 +2030,7 @@ void Compositor::destroy() {
             client_listener_added_ = false;
         }
         wl_display_destroy_clients(display_);
+        destroy_session_lock_globals();
         destroy_shell_proto_globals();
         destroy_layer_shell_globals();
         destroy_xdg_globals();
@@ -2122,7 +2131,10 @@ void Compositor::destroy() {
     wl_list_init(&foreign_list_clients_);
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
+    wl_list_init(&lock_surfaces_);
     wl_list_init(&popup_grabs_);
+    active_lock_ = nullptr;
+    session_locked_ = false;
     show_desktop_active_ = false;
     super_tap_pending_ = false;
     alt_tab_active_ = false;
@@ -2270,9 +2282,10 @@ bool Compositor::render_output(OutputSlot *slot) {
         }
 
         /* Paint only visible (unoccluded) damaged backdrop regions. */
+        gfx::Color backdrop = session_locked_ ? gfx::Color::rgb(14, 18, 28) : BACKDROP_COLOR;
         backdrop_px = visible.area();
         for (size_t i = 0; i < visible.count(); i++) {
-            slot->backend.fill_rect(visible.rects()[i], BACKDROP_COLOR);
+            slot->backend.fill_rect(visible.rects()[i], backdrop);
         }
 
         /* Composite visible surface slices and SSD frames bottom-to-top across stacking bands. */
@@ -2704,7 +2717,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
 
         uint32_t eff_mods = active_gfx_modifiers() | ev.modifiers;
         bool is_super_key = (ev.code == KEY_LEFTMETA || ev.code == KEY_RIGHTMETA);
-        if (ev.value == 1) {
+        if (!session_locked_ && ev.value == 1) {
             if (is_super_key && pressed_key_count_ == 0 && pressed_button_count_ == 0 &&
                 (eff_mods & ~(GFX_MOD_SUPER | GFX_MOD_CAPS | GFX_MOD_NUM)) == 0) {
                 super_tap_pending_ = true;
@@ -2724,10 +2737,10 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
                 break;
             }
         }
-        if (ev.value == 1 && handle_popup_key_press(ev.code)) {
+        if (!session_locked_ && ev.value == 1 && handle_popup_key_press(ev.code)) {
             break;
         }
-        if (ev.value == 1 && handle_wm_shortcut(ev.code, eff_mods)) {
+        if (!session_locked_ && ev.value == 1 && handle_wm_shortcut(ev.code, eff_mods)) {
             break;
         }
 
@@ -3365,7 +3378,8 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
 
     /* Roleless surfaces on xdg-shell or layer-shell clients (e.g. a cursor surface committed
      * before wl_pointer.set_cursor) must not map as windows or steal keyboard/pointer focus. */
-    if (!surf->xdg_surface && !surf->layer_surface && client_has_xdg_surface(client)) {
+    if (!surf->xdg_surface && !surf->layer_surface && !surf->lock_surface &&
+        client_has_xdg_surface(client)) {
         if (!apply_surface_geometry(surf, w, h)) {
             return false;
         }
@@ -3538,7 +3552,10 @@ bool Compositor::import_surface_buffer(SurfaceRecord *surf, struct wl_resource *
     }
 
     if (!was_mapped && is_surface_visible(surf)) {
-        if (is_layer) {
+        if (surf->lock_surface) {
+            set_keyboard_focus(surf);
+            update_pointer_focus(ptr_x_, ptr_y_, monotonic_ms(), false);
+        } else if (is_layer) {
             if (surf->layer_surface->kb_interactivity ==
                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
                 (surf->layer_surface->layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
@@ -4124,6 +4141,7 @@ void Compositor::on_surface_resource_destroy(struct wl_resource *resource) {
         surf->comp->unmap_surface(surf);
         surf->comp->cleanup_surface_xdg(surf);
         surf->comp->cleanup_surface_layer(surf);
+        surf->comp->cleanup_surface_lock(surf);
         if (surf->comp->active_surfaces_ > 0) {
             surf->comp->active_surfaces_--;
         }

@@ -1,8 +1,10 @@
 #include "alt_tab.hpp"
 #include "app.hpp"
 #include "app_registry.hpp"
+#include "auth.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "lock_screen.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
 #include "quick_settings.hpp"
@@ -33,12 +35,14 @@ namespace {
 void usage() {
     printf("Usage: desktop-shell [--theme light|dark|hc] [--lang en|es] "
            "[--wallpaper PATH] [--wallpaper-mode fill|fit|stretch|center|solid] "
-           "[--no-icons] [--wait-ms MS] [-v]\n");
+           "[--no-icons] [--login] [--auth-file PATH] [--wait-ms MS] [-v]\n");
     printf("  --theme MODE            Initial theme: light (default), dark, or hc\n");
     printf("  --lang CODE             Initial language: en or es\n");
     printf("  --wallpaper PATH        Custom PNG, JPEG, or SVG wallpaper path\n");
     printf("  --wallpaper-mode MODE   Scaling mode: fill (default), fit, stretch, center, solid\n");
     printf("  --no-icons              Hide desktop icons\n");
+    printf("  --login                 Start session on the login screen\n");
+    printf("  --auth-file PATH        Custom user/password file (default: /etc/winlinux-auth.conf)\n");
     printf("  --wait-ms MS            Wait up to MS for compositor socket (default: 4000)\n");
     printf("  -v                      Verbose lifecycle logging\n");
 }
@@ -159,6 +163,8 @@ int main(int argc, char **argv) {
     const char *wallpaper_path = nullptr;
     desktop::WallpaperMode wp_mode = desktop::WallpaperMode::Fill;
     bool show_icons = true;
+    bool start_in_login = false;
+    const char *auth_file_path = nullptr;
     int32_t wait_ms = 4000;
     bool verbose = false;
 
@@ -189,6 +195,10 @@ int main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--no-icons") == 0) {
             show_icons = false;
+        } else if (strcmp(argv[i], "--login") == 0) {
+            start_in_login = true;
+        } else if (strcmp(argv[i], "--auth-file") == 0 && i + 1 < argc) {
+            auth_file_path = argv[++i];
         } else if (strcmp(argv[i], "--wait-ms") == 0 && i + 1 < argc) {
             wait_ms = atoi(argv[++i]);
             if (wait_ms < 0) wait_ms = 0;
@@ -215,10 +225,22 @@ int main(int argc, char **argv) {
 
     ui::App app;
     desktop::ShellClient shell;
-    app.on_registry_global_ext = [&shell](struct wl_registry *reg, uint32_t name, const char *iface,
-                                          uint32_t version) {
+    desktop::SessionLockClient lock_client;
+    app.on_registry_global_ext = [&shell, &lock_client](struct wl_registry *reg, uint32_t name,
+                                                        const char *iface, uint32_t version) {
         shell.bind_global(reg, name, iface, version);
+        lock_client.bind_global(reg, name, iface, version);
     };
+    app.on_ext_pointer = [&lock_client](struct wl_surface *surf, const ui::PointerEvent &ev) {
+        lock_client.handle_pointer(surf, ev);
+    };
+    app.on_ext_wheel = [&lock_client](struct wl_surface *surf, const ui::WheelEvent &ev) {
+        lock_client.handle_wheel(surf, ev);
+    };
+    app.on_ext_key = [&lock_client](struct wl_surface *surf, const ui::KeyEvent &ev) {
+        lock_client.handle_key(surf, ev);
+    };
+    app.on_before_present = [&lock_client]() { lock_client.present_if_needed(); };
 
     bool connected = false;
     int32_t waited = 0;
@@ -301,6 +323,13 @@ int main(int argc, char **argv) {
     desktop::AppRegistry app_registry;
     app_registry.load_defaults();
 
+    desktop::LocalAuthBackend auth_backend;
+    auth_backend.load_default(auth_file_path);
+    ui::String current_user =
+        (auth_backend.user_count() > 0 && auth_backend.user_at(0))
+            ? auth_backend.user_at(0)->username
+            : ui::String("winlinux");
+
     ui::Vec<desktop::TaskbarAppSpec> known_apps;
     build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
 
@@ -342,6 +371,7 @@ int main(int argc, char **argv) {
     /* Start menu widget hosted on an on-demand Top-layer surface above the taskbar. */
     ui::WidgetHost start_host;
     auto *start_view = new desktop::StartMenuView();
+    start_view->set_username(current_user.c_str());
     start_host.set_root(start_view, true);
     ui::LayerSurface *start_surface = nullptr;
     bool start_close_queued = false;
@@ -857,6 +887,7 @@ int main(int argc, char **argv) {
         ui::set_theme(mode);
         sys_ctrl.save_theme_mode(mode);
         desktop_view->on_theme_changed(mode);
+        lock_client.on_theme_changed(mode);
         bg_host.invalidate_all();
         bar_host.invalidate_all();
         start_host.invalidate_all();
@@ -867,6 +898,39 @@ int main(int argc, char **argv) {
         sync_quick_settings();
         qs_host.invalidate_all();
     };
+
+    auto trigger_lock = [&](desktop::LockMode mode) {
+        close_start_menu();
+        close_alt_tab();
+        close_snap_layouts();
+        close_notif_center();
+        close_quick_settings();
+        if (lock_client.lock(app, auth_backend, mode, current_user.c_str())) {
+            if (verbose) {
+                printf("[OK] desktop-shell: session locked mode=%s\n",
+                       mode == desktop::LockMode::Login ? "login" : "lock");
+                fflush(stdout);
+            }
+        }
+    };
+
+    lock_client.on_unlocked = [&](const ui::String &user) {
+        current_user = user;
+        start_view->set_username(current_user.c_str());
+        if (verbose) {
+            printf("[OK] desktop-shell: session unlocked user=%s\n", current_user.c_str());
+            fflush(stdout);
+        }
+    };
+    lock_client.on_power_action = [verbose](desktop::PowerAction act) {
+        bool ok = desktop::execute_power_action(act);
+        if (verbose) {
+            printf("[OK] desktop-shell: lock power action=%u ok=%d\n", static_cast<unsigned>(act),
+                   ok ? 1 : 0);
+            fflush(stdout);
+        }
+    };
+    lock_client.on_request_theme = [&](ui::ThemeMode mode) { apply_theme_all(mode); };
 
     qs_view->on_toggle_network = [&]() {
         sys_ctrl.toggle_network();
@@ -966,7 +1030,13 @@ int main(int argc, char **argv) {
         taskbar->set_pinned(app_id.c_str(), pinned);
         sync_start_apps();
     };
-    start_view->on_power_action = [verbose](desktop::PowerAction act) {
+    start_view->on_power_action = [verbose, &app, &trigger_lock](desktop::PowerAction act) {
+        if (act == desktop::PowerAction::Lock) {
+            app.loop().add_timer(0, 0, [&trigger_lock]() {
+                trigger_lock(desktop::LockMode::Lock);
+            });
+            return;
+        }
         bool ok = desktop::execute_power_action(act);
         if (verbose) {
             printf("[OK] desktop-shell: power action=%u ok=%d\n", static_cast<unsigned>(act),
@@ -1020,8 +1090,7 @@ int main(int argc, char **argv) {
             }
             break;
         case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK:
-            close_start_menu();
-            close_alt_tab();
+            trigger_lock(desktop::LockMode::Lock);
             if (verbose) {
                 printf("[OK] desktop-shell: hotkey lock\n");
                 fflush(stdout);
@@ -1065,8 +1134,10 @@ int main(int argc, char **argv) {
     bar_host.set_root(taskbar, true);
 
     /* Demand-driven minute-aligned clock timer (~0% idle CPU: wakes once per minute). */
-    app.loop().add_timer(ms_until_next_minute(), 60000u, [taskbar]() {
-        taskbar->update_clock(time(nullptr));
+    app.loop().add_timer(ms_until_next_minute(), 60000u, [taskbar, &lock_client]() {
+        time_t now = time(nullptr);
+        taskbar->update_clock(now);
+        lock_client.update_clock(now);
     });
 
     bool bg_ready = false;
@@ -1096,6 +1167,10 @@ int main(int argc, char **argv) {
     };
     bg_surface->on_closed = [&app]() { app.quit(0); };
 
+    if (start_in_login) {
+        trigger_lock(desktop::LockMode::Login);
+    }
+
     if (verbose) {
         printf("[OK] desktop-shell: started (pid=%d)\n", static_cast<int>(getpid()));
         fflush(stdout);
@@ -1120,6 +1195,7 @@ int main(int argc, char **argv) {
     close_start_menu();
     bar_host.attach_layer_surface(nullptr);
     bg_host.attach_layer_surface(nullptr);
+    lock_client.reset();
     shell.reset();
     app.destroy_layer_surface(bar_surface);
     app.destroy_layer_surface(bg_surface);

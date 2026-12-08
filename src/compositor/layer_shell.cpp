@@ -143,6 +143,9 @@ int Compositor::surface_stack_band(const SurfaceRecord *surf) const {
     if (!surf) {
         return 2;
     }
+    if (surf->lock_surface) {
+        return 5;
+    }
     if (surf->layer_surface) {
         switch (surf->layer_surface->layer) {
         case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:

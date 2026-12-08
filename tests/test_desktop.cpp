@@ -1,9 +1,11 @@
 #include "alt_tab.hpp"
 #include "app.hpp"
 #include "app_registry.hpp"
+#include "auth.hpp"
 #include "compositor.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "lock_screen.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
 #include "output.hpp"
@@ -1635,6 +1637,178 @@ void test_quick_settings_and_system_controls() {
     rmdir(tmp_dir);
 }
 
+void test_session_lock_and_auth() {
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+
+    /* 1. LocalAuthBackend: default account + custom salted SHA-256 auth file. */
+    desktop::LocalAuthBackend def_auth;
+    def_auth.load_default("/tmp/nonexistent-winlinux-auth.conf");
+    assert(def_auth.user_count() == 1);
+    assert(strcmp(def_auth.user_at(0)->username.c_str(), "winlinux") == 0);
+    assert(def_auth.authenticate("winlinux", ""));
+
+    char tmp_dir[] = "/tmp/winlinux-lock-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    ui::String auth_path = ui::String::format("%s/auth.conf", tmp_dir);
+    ui::String alice_hash = desktop::LocalAuthBackend::hash_password_hex("s1", "secret123");
+    assert(alice_hash.size() == 64);
+    {
+        FILE *f = fopen(auth_path.c_str(), "w");
+        assert(f != nullptr);
+        fprintf(f, "# Test accounts\nalice:Alice Dev:s1:%s\nbob:Bob Guest::\n", alice_hash.c_str());
+        fclose(f);
+    }
+
+    desktop::LocalAuthBackend auth;
+    assert(auth.load_file(auth_path.c_str()));
+    assert(auth.user_count() == 2);
+    assert(auth.user_at(0)->password_required);
+    assert(!auth.user_at(1)->password_required);
+    assert(auth.authenticate("alice", "secret123"));
+    assert(!auth.authenticate("alice", "wrong"));
+    assert(!auth.authenticate("alice", ""));
+    assert(auth.authenticate("bob", ""));
+    assert(!auth.authenticate("ghost", ""));
+
+    /* 2. LockScreenView widget: rejected vs accepted password + rendering. */
+    ui::WidgetHost lhost;
+    auto *lv = new desktop::LockScreenView();
+    lv->set_auth_backend(&auth);
+    lv->configure(desktop::LockMode::Login, "alice");
+    lhost.set_root(lv, true);
+    lhost.layout(800, 600);
+
+    ui::String authed_user;
+    lv->on_authenticated = [&](const ui::String &u) { authed_user = u; };
+    lv->password_box()->set_text("badpass");
+    assert(!lv->attempt_authenticate());
+    assert(!lv->error_message().empty());
+    assert(authed_user.empty());
+
+    lv->password_box()->set_text("secret123");
+    assert(lv->attempt_authenticate());
+    assert(lv->error_message().empty());
+    assert(strcmp(authed_user.c_str(), "alice") == 0);
+
+    auto *lpx = static_cast<uint32_t *>(calloc(800u * 600u, sizeof(uint32_t)));
+    assert(lpx != nullptr);
+    gfx::Canvas lcanvas(lpx, 800, 600);
+    lhost.invalidate_all();
+    lhost.paint(lcanvas, gfx::Rect{0, 0, 800, 600}, 120u);
+    assert(lcanvas.get_pixel(400, 300) != 0);
+    free(lpx);
+
+    /* 3. End-to-end ext-session-lock-v1: lock, shortcut isolation, crash safety, and unlock. */
+    setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
+    comp::HeadlessOutput hout;
+    assert(hout.init(800, 600, 60));
+    comp::Compositor comp;
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-lock-test";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    assert(comp.init(hout.output(), cfg));
+
+    /* Child 1 locks the session and abruptly exits without unlock_and_destroy() (crash test). */
+    pid_t p1 = fork();
+    assert(p1 >= 0);
+    if (p1 == 0) {
+        ui::App app;
+        desktop::SessionLockClient lc;
+        app.on_registry_global_ext = [&](struct wl_registry *r, uint32_t n, const char *iface,
+                                         uint32_t v) { lc.bind_global(r, n, iface, v); };
+        app.on_before_present = [&]() { lc.present_if_needed(); };
+        if (!app.connect("wayland-lock-test") || !lc.available()) _exit(1);
+        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "winlinux")) _exit(2);
+        for (int i = 0; i < 10; i++) {
+            app.roundtrip();
+            lc.present_if_needed();
+        }
+        /* Simulate crash without calling unlock_and_destroy(). */
+        _exit(0);
+    }
+
+    int st1 = 0;
+    bool saw_locked_during_p1 = false;
+    for (int i = 0; i < 200; i++) {
+        comp.step(10);
+        if (comp.session_locked()) {
+            saw_locked_during_p1 = true;
+        }
+        if (waitpid(p1, &st1, WNOHANG) == p1) {
+            break;
+        }
+    }
+    assert(WIFEXITED(st1) && WEXITSTATUS(st1) == 0);
+    assert(saw_locked_during_p1);
+    /* Pump compositor after client 1 disconnected: MUST stay locked per ext-session-lock-v1! */
+    for (int i = 0; i < 10; i++) {
+        comp.step(5);
+    }
+    assert(comp.session_locked());
+
+    /* Verify WM shortcuts (Win+D) cannot bypass the locked session. */
+    struct gfx_input_event ev{};
+    ev.type = GFX_INPUT_KEY;
+    ev.code = KEY_LEFTMETA;
+    ev.value = 1;
+    comp.feed_input_event(ev);
+    ev.code = KEY_D;
+    ev.value = 1;
+    ev.modifiers = GFX_MOD_SUPER;
+    comp.feed_input_event(ev);
+    ev.code = KEY_D;
+    ev.value = 0;
+    comp.feed_input_event(ev);
+    ev.code = KEY_LEFTMETA;
+    ev.value = 0;
+    ev.modifiers = 0;
+    comp.feed_input_event(ev);
+    assert(comp.session_locked());
+
+    /* Child 2 takes over lock and explicitly unlocks via unlock_and_destroy(). */
+    pid_t p2 = fork();
+    assert(p2 >= 0);
+    if (p2 == 0) {
+        ui::App app;
+        desktop::SessionLockClient lc;
+        app.on_registry_global_ext = [&](struct wl_registry *r, uint32_t n, const char *iface,
+                                         uint32_t v) { lc.bind_global(r, n, iface, v); };
+        app.on_before_present = [&]() { lc.present_if_needed(); };
+        if (!app.connect("wayland-lock-test") || !lc.available()) _exit(1);
+        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "winlinux")) _exit(2);
+        for (int i = 0; i < 8; i++) {
+            app.roundtrip();
+            lc.present_if_needed();
+        }
+        lc.unlock_and_destroy();
+        app.roundtrip();
+        lc.reset();
+        app.disconnect();
+        _exit(0);
+    }
+
+    int st2 = 0;
+    for (int i = 0; i < 200; i++) {
+        comp.step(10);
+        if (waitpid(p2, &st2, WNOHANG) == p2) {
+            break;
+        }
+    }
+    assert(WIFEXITED(st2) && WEXITSTATUS(st2) == 0);
+    for (int i = 0; i < 10; i++) {
+        comp.step(5);
+    }
+    assert(!comp.session_locked());
+
+    comp.destroy();
+    hout.destroy();
+    unlink(auth_path.c_str());
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -1649,6 +1823,7 @@ int main() {
     test_window_snapping_and_snap_layouts();
     test_notifications_and_center();
     test_quick_settings_and_system_controls();
+    test_session_lock_and_auth();
     printf("[PASS] test_desktop\n");
     return 0;
 }

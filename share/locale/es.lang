@@ -114,3 +114,10 @@ qs.offline = Sin conexión
 qs.dark_mode = Modo oscuro
 qs.battery = Batería
 qs.ac_power = Corriente AC
+
+lock.title = Pantalla de bloqueo
+lock.password_placeholder = Contraseña
+lock.unlock = Desbloquear
+lock.sign_in = Iniciar sesión
+lock.invalid_password = Contraseña incorrecta. Inténtalo de nuevo.
+lock.press_enter = Presiona Enter para desbloquear
