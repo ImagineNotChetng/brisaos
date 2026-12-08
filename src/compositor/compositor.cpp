@@ -401,6 +401,7 @@ Compositor::Compositor()
       foreign_toplevel_list_global_(nullptr),
       winlinux_shell_global_(nullptr),
       session_lock_manager_global_(nullptr),
+      workspace_manager_global_(nullptr),
       dmabuf_global_(nullptr),
       client_listener_added_(false),
       drm_source_count_(0),
@@ -479,7 +480,13 @@ Compositor::Compositor()
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
     wl_list_init(&lock_surfaces_);
+    wl_list_init(&workspace_clients_);
+    wl_list_init(&workspace_handles_);
     wl_list_init(&popup_grabs_);
+    memset(workspaces_, 0, sizeof(workspaces_));
+    workspace_count_ = 0;
+    active_workspace_id_ = 0;
+    next_workspace_id_ = 1u;
     active_lock_ = nullptr;
     session_locked_ = false;
     show_desktop_active_ = false;
@@ -582,7 +589,13 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
     wl_list_init(&lock_surfaces_);
+    wl_list_init(&workspace_clients_);
+    wl_list_init(&workspace_handles_);
     wl_list_init(&popup_grabs_);
+    memset(workspaces_, 0, sizeof(workspaces_));
+    workspace_count_ = 0;
+    active_workspace_id_ = 0;
+    next_workspace_id_ = 1u;
     active_lock_ = nullptr;
     session_locked_ = false;
     show_desktop_active_ = false;
@@ -601,11 +614,13 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     init_layer_shell_globals();
     init_shell_proto_globals();
     init_session_lock_globals();
+    init_workspace_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
         !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
         !fractional_scale_manager_global_ || !layer_shell_global_ ||
         !foreign_toplevel_list_global_ || !winlinux_shell_global_ ||
-        !session_lock_manager_global_ || wl_display_init_shm(display_) < 0) {
+        !session_lock_manager_global_ || !workspace_manager_global_ ||
+        wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
         destroy();
         return false;
@@ -2030,6 +2045,7 @@ void Compositor::destroy() {
             client_listener_added_ = false;
         }
         wl_display_destroy_clients(display_);
+        destroy_workspace_globals();
         destroy_session_lock_globals();
         destroy_shell_proto_globals();
         destroy_layer_shell_globals();
@@ -2132,7 +2148,13 @@ void Compositor::destroy() {
     wl_list_init(&foreign_handles_);
     wl_list_init(&shell_clients_);
     wl_list_init(&lock_surfaces_);
+    wl_list_init(&workspace_clients_);
+    wl_list_init(&workspace_handles_);
     wl_list_init(&popup_grabs_);
+    memset(workspaces_, 0, sizeof(workspaces_));
+    workspace_count_ = 0;
+    active_workspace_id_ = 0;
+    next_workspace_id_ = 1u;
     active_lock_ = nullptr;
     session_locked_ = false;
     show_desktop_active_ = false;

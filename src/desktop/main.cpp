@@ -12,6 +12,7 @@
 #include "snap_layouts.hpp"
 #include "start_menu.hpp"
 #include "sys_controls.hpp"
+#include "task_view.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "widget.hpp"
@@ -226,10 +227,13 @@ int main(int argc, char **argv) {
     ui::App app;
     desktop::ShellClient shell;
     desktop::SessionLockClient lock_client;
-    app.on_registry_global_ext = [&shell, &lock_client](struct wl_registry *reg, uint32_t name,
-                                                        const char *iface, uint32_t version) {
+    desktop::WorkspaceClient workspaces;
+    app.on_registry_global_ext = [&shell, &lock_client, &workspaces](
+                                     struct wl_registry *reg, uint32_t name, const char *iface,
+                                     uint32_t version) {
         shell.bind_global(reg, name, iface, version);
         lock_client.bind_global(reg, name, iface, version);
+        workspaces.bind_global(reg, name, iface, version);
     };
     app.on_ext_pointer = [&lock_client](struct wl_surface *surf, const ui::PointerEvent &ev) {
         lock_client.handle_pointer(surf, ev);
@@ -358,6 +362,7 @@ int main(int argc, char **argv) {
     populate_desktop_icons(*desktop_view, app_registry, ui::i18n().current_locale());
 
     auto *taskbar = new desktop::TaskbarView();
+    taskbar->set_task_view_visible(true);
     taskbar->set_known_apps(known_apps);
     {
         ui::Vec<ui::String> init_pins;
@@ -493,11 +498,25 @@ int main(int argc, char **argv) {
         });
     };
 
+    auto filter_active_toplevels = [&]() -> ui::Vec<desktop::ToplevelInfo> {
+        uint32_t active_ws = workspaces.active_workspace_id();
+        ui::Vec<desktop::ToplevelInfo> out;
+        const ui::Vec<desktop::ToplevelInfo> &all = shell.toplevels();
+        for (size_t i = 0; i < all.size(); i++) {
+            uint32_t ws = all[i].workspace_id > 0 ? all[i].workspace_id : 1u;
+            if (active_ws == 0 || ws == active_ws) {
+                out.push_back(all[i]);
+            }
+        }
+        return out;
+    };
+
     auto open_alt_tab = [&](bool backwards) {
-        if (shell.toplevels().empty()) {
+        ui::Vec<desktop::ToplevelInfo> active_tls = filter_active_toplevels();
+        if (active_tls.empty()) {
             return;
         }
-        alttab_view->begin_session(shell.toplevels(), &app_registry, backwards);
+        alttab_view->begin_session(active_tls, &app_registry, backwards);
         ui::Size pref = alttab_view->preferred_panel_size();
         if (alttab_surface) {
             alttab_surface->set_size(pref.w, pref.h);
@@ -883,6 +902,114 @@ int main(int argc, char **argv) {
         }
     };
 
+    /* Task View full-screen overlay for virtual desktops (10.10). */
+    ui::WidgetHost tv_host;
+    auto *tv_view = new desktop::TaskView();
+    tv_host.set_root(tv_view, true);
+    ui::LayerSurface *tv_surface = nullptr;
+    bool tv_close_queued = false;
+
+    auto close_task_view = [&]() {
+        if (!tv_surface) {
+            return;
+        }
+        tv_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(tv_surface);
+        tv_surface = nullptr;
+        taskbar->set_task_view_open(false);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: task-view closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_task_view = [&]() {
+        if (!tv_surface || tv_close_queued) {
+            return;
+        }
+        tv_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            tv_close_queued = false;
+            close_task_view();
+        });
+    };
+
+    auto sync_windows_and_workspaces = [&]() {
+        taskbar->sync_toplevels(filter_active_toplevels());
+        tv_view->sync(workspaces.workspaces(), shell.toplevels(), &app_registry);
+    };
+    sync_windows_and_workspaces();
+
+    auto open_task_view = [&]() {
+        if (tv_surface) {
+            return;
+        }
+        close_start_menu();
+        close_alt_tab();
+        close_snap_layouts();
+        close_notif_center();
+        close_quick_settings();
+        tv_view->sync(workspaces.workspaces(), shell.toplevels(), &app_registry);
+
+        ui::LayerSurfaceOptions tvopts;
+        tvopts.layer = ui::Layer::Overlay;
+        tvopts.anchor = ui::LAYER_ANCHOR_TOP | ui::LAYER_ANCHOR_BOTTOM | ui::LAYER_ANCHOR_LEFT |
+                        ui::LAYER_ANCHOR_RIGHT;
+        tvopts.exclusive_zone = -1;
+        tvopts.keyboard = ui::LayerKeyboard::Exclusive;
+        tvopts.ns = "winlinux-task-view";
+        tvopts.transparent = true;
+
+        tv_surface = app.create_layer_surface(tvopts);
+        if (!tv_surface) {
+            return;
+        }
+        tv_host.attach_layer_surface(tv_surface);
+        tv_surface->on_closed = [&]() { schedule_close_task_view(); };
+        taskbar->set_task_view_open(true);
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: task-view open workspaces=%zu windows=%zu\n",
+                   workspaces.workspaces().size(), tv_view->window_card_count());
+            fflush(stdout);
+        }
+    };
+
+    auto toggle_task_view = [&]() {
+        if (tv_surface) {
+            close_task_view();
+        } else {
+            open_task_view();
+        }
+    };
+
+    tv_view->on_activate_window = [&shell, &app](uint32_t tid) {
+        shell.activate(tid);
+        app.flush();
+    };
+    tv_view->on_close_window = [&shell, &app](uint32_t tid) {
+        shell.close(tid);
+        app.flush();
+    };
+    tv_view->on_move_window = [&shell, &app](uint32_t tid, uint32_t target_ws) {
+        shell.move_to_workspace(tid, target_ws);
+        app.flush();
+    };
+    tv_view->on_activate_workspace = [&workspaces, &app](uint32_t ws_id) {
+        workspaces.activate(ws_id);
+        app.flush();
+    };
+    tv_view->on_remove_workspace = [&workspaces, &app](uint32_t ws_id) {
+        workspaces.remove(ws_id);
+        app.flush();
+    };
+    tv_view->on_create_workspace = [&workspaces, &app]() {
+        workspaces.create_workspace(nullptr);
+        app.flush();
+    };
+    tv_view->on_request_close = [&]() { schedule_close_task_view(); };
+
     auto apply_theme_all = [&](ui::ThemeMode mode) {
         ui::set_theme(mode);
         sys_ctrl.save_theme_mode(mode);
@@ -895,6 +1022,7 @@ int main(int argc, char **argv) {
         snap_host.invalidate_all();
         toast_host.invalidate_all();
         notif_host.invalidate_all();
+        tv_host.invalidate_all();
         sync_quick_settings();
         qs_host.invalidate_all();
     };
@@ -905,6 +1033,7 @@ int main(int argc, char **argv) {
         close_snap_layouts();
         close_notif_center();
         close_quick_settings();
+        close_task_view();
         if (lock_client.lock(app, auth_backend, mode, current_user.c_str())) {
             if (verbose) {
                 printf("[OK] desktop-shell: session locked mode=%s\n",
@@ -970,14 +1099,17 @@ int main(int argc, char **argv) {
         close_snap_layouts();
         close_notif_center();
         close_quick_settings();
+        close_task_view();
     };
     desktop_view->on_request_theme = [&](ui::ThemeMode mode) { apply_theme_all(mode); };
 
     taskbar->on_start_clicked = [&]() {
         close_notif_center();
         close_quick_settings();
+        close_task_view();
         toggle_start_menu();
     };
+    taskbar->on_task_view_clicked = [&]() { toggle_task_view(); };
     taskbar->on_quick_settings_clicked = [&]() { toggle_quick_settings(); };
     taskbar->on_notifications_clicked = [&]() {
         close_quick_settings();
@@ -1046,8 +1178,14 @@ int main(int argc, char **argv) {
     };
     start_view->on_request_close = [&]() { schedule_close_start(); };
 
-    shell.on_toplevels_changed = [taskbar, &shell]() {
-        taskbar->sync_toplevels(shell.toplevels());
+    shell.on_toplevels_changed = [&]() { sync_windows_and_workspaces(); };
+    workspaces.on_changed = [&]() {
+        sync_windows_and_workspaces();
+        if (verbose) {
+            printf("[OK] desktop-shell: workspace changed active=%u count=%zu\n",
+                   workspaces.active_workspace_id(), workspaces.workspaces().size());
+            fflush(stdout);
+        }
     };
     shell.on_snap_hover = [&](uint32_t tid, gfx::Rect btn_rect, bool active) {
         if (active && tid > 0) {
@@ -1125,6 +1263,16 @@ int main(int argc, char **argv) {
         case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL:
             close_alt_tab();
             break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_TASK_VIEW:
+            toggle_task_view();
+            break;
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV:
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT:
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW:
+        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE:
+            close_start_menu();
+            close_alt_tab();
+            break;
         default:
             break;
         }
@@ -1187,6 +1335,7 @@ int main(int argc, char **argv) {
         notify_fd_watch = 0;
     }
     notify_server.close();
+    close_task_view();
     close_quick_settings();
     close_toast_surface();
     close_notif_center();
@@ -1196,6 +1345,7 @@ int main(int argc, char **argv) {
     bar_host.attach_layer_surface(nullptr);
     bg_host.attach_layer_surface(nullptr);
     lock_client.reset();
+    workspaces.reset();
     shell.reset();
     app.destroy_layer_surface(bar_surface);
     app.destroy_layer_surface(bg_surface);

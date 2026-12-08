@@ -259,7 +259,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 - [x] **10.7** Notifications: popups and a notification center.
 - [x] **10.8** Quick settings panel: volume, brightness, network, battery, dark mode.
 - [x] **10.9** Login screen and lock screen (depends on 12.1).
-- [ ] **10.10** Virtual desktops (optional for 1.0; decide).
+- [x] **10.10** Virtual desktops ([ADR 0018](docs/decisions/0018-virtual-desktops.md): `ext-workspace-v1`, Task View `Win+Tab`, `Win+Ctrl+Left/Right/D/F4`).
 - [ ] **10.11** Document the desktop shell in `docs/15-desktop-shell.md`.
 
 ---

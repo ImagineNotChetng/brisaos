@@ -121,3 +121,9 @@ lock.unlock = Desbloquear
 lock.sign_in = Iniciar sesión
 lock.invalid_password = Contraseña incorrecta. Inténtalo de nuevo.
 lock.press_enter = Presiona Enter para desbloquear
+
+taskview.title = Vista de tareas
+taskview.empty = No hay ventanas abiertas en este escritorio
+taskview.new_desktop = Nuevo escritorio
+taskview.desktop_empty = Vacío
+taskview.move = Mover >

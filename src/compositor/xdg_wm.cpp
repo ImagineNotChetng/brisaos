@@ -529,12 +529,26 @@ bool Compositor::is_surface_visible(const SurfaceRecord *surf) const {
     if (surf->lock_surface != nullptr) {
         return false;
     }
-    if (surf->xdg_surface && surf->xdg_surface->toplevel &&
-        surf->xdg_surface->toplevel->minimized) {
-        return false;
+    if (surf->xdg_surface && surf->xdg_surface->toplevel) {
+        if (surf->xdg_surface->toplevel->minimized) {
+            return false;
+        }
+        uint32_t ws = surf->xdg_surface->toplevel->workspace_id;
+        if (ws != 0 && active_workspace_id_ != 0 && ws != active_workspace_id_) {
+            return false;
+        }
     }
-    if (surf->xdg_surface && surf->xdg_surface->popup && surf->xdg_surface->popup->dismissed) {
-        return false;
+    if (surf->xdg_surface && surf->xdg_surface->popup) {
+        if (surf->xdg_surface->popup->dismissed) {
+            return false;
+        }
+        SurfaceRecord *root = popup_root_ancestor(surf);
+        if (root && root != surf && root->xdg_surface && root->xdg_surface->toplevel) {
+            uint32_t ws = root->xdg_surface->toplevel->workspace_id;
+            if (ws != 0 && active_workspace_id_ != 0 && ws != active_workspace_id_) {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -1632,9 +1646,46 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         return true;
     }
 
-    /* Win (Super) shortcuts: Win+E (Explorer), Win+D (Show Desktop), Win+L (Lock). */
+    /* Win+Ctrl virtual desktop shortcuts: Left/Right switch, D new desktop, F4 close desktop. */
+    if ((eff_mods & GFX_MOD_SUPER) != 0 && (eff_mods & GFX_MOD_CTRL) != 0 &&
+        (eff_mods & GFX_MOD_ALT) == 0) {
+        if (keycode == KEY_LEFT) {
+            activate_adjacent_workspace(-1);
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV, eff_mods);
+            }
+            return true;
+        }
+        if (keycode == KEY_RIGHT) {
+            activate_adjacent_workspace(1);
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT, eff_mods);
+            }
+            return true;
+        }
+        if (keycode == KEY_D) {
+            create_workspace(nullptr);
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW, eff_mods);
+            }
+            return true;
+        }
+        if (keycode == KEY_F4) {
+            remove_workspace(active_workspace_id_);
+            if (has_shell_client()) {
+                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE, eff_mods);
+            }
+            return true;
+        }
+    }
+
+    /* Win (Super) shortcuts: Win+Tab, Win+E, Win+D, Win+L, and Win+Arrows snapping. */
     if ((eff_mods & GFX_MOD_SUPER) != 0 && (eff_mods & GFX_MOD_ALT) == 0 &&
         (eff_mods & GFX_MOD_CTRL) == 0) {
+        if (keycode == KEY_TAB && has_shell_client()) {
+            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_TASK_VIEW, eff_mods);
+            return true;
+        }
         if (keycode == KEY_E && has_shell_client()) {
             broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER, eff_mods);
             return true;

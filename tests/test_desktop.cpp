@@ -15,6 +15,7 @@
 #include "snap_layouts.hpp"
 #include "start_menu.hpp"
 #include "sys_controls.hpp"
+#include "task_view.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
 #include "wallpaper.hpp"
@@ -1809,6 +1810,265 @@ void test_session_lock_and_auth() {
     rmdir(tmp_dir);
 }
 
+void test_virtual_desktops_and_task_view() {
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::i18n().set_locale("en");
+
+    /* 1. TaskView widget: multi-desktop sync, active filtering, Move/New/Activate/Close + paint. */
+    ui::Vec<desktop::WorkspaceInfo> ws_list;
+    desktop::WorkspaceInfo w1;
+    w1.id = 1;
+    w1.name = "Desktop 1";
+    w1.coord = 0;
+    w1.active = true;
+    ws_list.push_back(w1);
+    desktop::WorkspaceInfo w2;
+    w2.id = 2;
+    w2.name = "Desktop 2";
+    w2.coord = 1;
+    w2.active = false;
+    ws_list.push_back(w2);
+
+    ui::Vec<desktop::ToplevelInfo> tls;
+    desktop::ToplevelInfo t1;
+    t1.id = 10;
+    t1.title = "Editor";
+    t1.app_id = "org.winlinux.editor";
+    t1.workspace_id = 1;
+    tls.push_back(t1);
+    desktop::ToplevelInfo t2;
+    t2.id = 20;
+    t2.title = "Terminal";
+    t2.app_id = "org.winlinux.terminal";
+    t2.workspace_id = 2;
+    tls.push_back(t2);
+
+    ui::WidgetHost tv_host;
+    auto *tv = new desktop::TaskView();
+    tv_host.set_root(tv, true);
+    tv_host.layout(800, 600);
+    tv->sync(ws_list, tls);
+
+    assert(tv->desktop_card_count() == 2);
+    assert(tv->window_card_count() == 1); /* only Desktop 1's window shown */
+    assert(tv->desktop_card(0).window_count == 1);
+    assert(tv->desktop_card(1).window_count == 1);
+
+    uint32_t moved_tid = 0;
+    uint32_t moved_ws = 0;
+    uint32_t activated_ws = 0;
+    bool created_ws = false;
+    tv->on_move_window = [&](uint32_t tid, uint32_t target) {
+        moved_tid = tid;
+        moved_ws = target;
+    };
+    tv->on_activate_workspace = [&](uint32_t id) { activated_ws = id; };
+    tv->on_create_workspace = [&]() { created_ws = true; };
+
+    /* Click Move > button on window card 0 -> targets Desktop 2. */
+    gfx::Rect mr = tv->window_card(0).move_rect;
+    assert(!mr.empty());
+    ui::PointerEvent click{};
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = mr.x + mr.w / 2;
+    click.y = mr.y + mr.h / 2;
+    tv_host.dispatch_pointer(click);
+    assert(moved_tid == 10 && moved_ws == 2);
+
+    /* Click Desktop 2 card -> activates workspace 2. */
+    gfx::Rect d2r = tv->desktop_card(1).card_rect;
+    click.x = d2r.x + 20;
+    click.y = d2r.y + 40;
+    tv_host.dispatch_pointer(click);
+    assert(activated_ws == 2);
+
+    /* Click "+ New desktop" card -> requests workspace creation. */
+    gfx::Rect ndr = tv->new_desktop_rect();
+    assert(!ndr.empty());
+    click.x = ndr.x + ndr.w / 2;
+    click.y = ndr.y + ndr.h / 2;
+    tv_host.dispatch_pointer(click);
+    assert(created_ws);
+
+    auto *tpx = static_cast<uint32_t *>(calloc(800u * 600u, sizeof(uint32_t)));
+    assert(tpx != nullptr);
+    gfx::Canvas tv_canvas(tpx, 800, 600);
+    tv_host.invalidate_all();
+    tv_host.paint(tv_canvas, gfx::Rect{0, 0, 800, 600}, 120u);
+    assert(tv_canvas.get_pixel(400, 560) != 0);
+    free(tpx);
+
+    /* 2. End-to-end compositor ext-workspace-v1 + zwinlinux_shell_v1 + Win+Ctrl shortcuts. */
+    char tmp_dir[] = "/tmp/winlinux-ws-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
+
+    comp::HeadlessOutput hout;
+    assert(hout.init(800, 600, 60));
+    comp::Compositor comp;
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-ws-test";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    assert(comp.init(hout.output(), cfg));
+    assert(comp.workspace_count() == 1 && comp.active_workspace_id() == 1);
+
+    int ready_pipe[2];
+    int done_pipe[2];
+    assert(pipe(ready_pipe) == 0 && pipe(done_pipe) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(ready_pipe[0]);
+        close(done_pipe[1]);
+
+        ui::App app;
+        desktop::ShellClient shell;
+        desktop::WorkspaceClient ws;
+        app.on_registry_global_ext = [&](struct wl_registry *r, uint32_t n, const char *iface,
+                                         uint32_t v) {
+            shell.bind_global(r, n, iface, v);
+            ws.bind_global(r, n, iface, v);
+        };
+        if (!app.connect("wayland-ws-test") || !shell.bound() || !ws.available()) _exit(1);
+        app.roundtrip();
+        if (ws.workspaces().size() != 1 || ws.active_workspace_id() != 1) _exit(2);
+
+        /* Map Win A on Desktop 1. */
+        ui::WindowOptions wopts;
+        wopts.width = 240;
+        wopts.height = 160;
+        wopts.title = "WinA";
+        wopts.app_id = "app.a";
+        ui::Window *win_a = app.create_window(wopts);
+        if (!win_a) _exit(3);
+        win_a->on_paint = [](gfx::Canvas &c, gfx::Rect, uint32_t) {
+            c.clear(gfx::Color::rgb(60, 120, 180));
+        };
+        for (int i = 0; i < 6; i++) {
+            app.roundtrip();
+            win_a->present_if_needed();
+        }
+        if (shell.toplevels().size() != 1 || shell.toplevels()[0].workspace_id != 1) _exit(4);
+        uint32_t tid_a = shell.toplevels()[0].id;
+
+        /* Create Desktop 2 via ext-workspace-v1 and verify auto-activation. */
+        if (!ws.create_workspace("Work")) _exit(5);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (ws.workspaces().size() != 2 || ws.active_workspace_id() != 2) _exit(6);
+
+        /* Move Win A to Desktop 2 via zwinlinux_shell_v1.move_toplevel_workspace. */
+        shell.move_to_workspace(tid_a, 2);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        const desktop::ToplevelInfo *tla = shell.find_toplevel(tid_a);
+        if (!tla || tla->workspace_id != 2) _exit(7);
+
+        /* Remove Desktop 2 via ext-workspace-v1 -> Win A must migrate back to Desktop 1. */
+        if (!ws.remove(2)) _exit(8);
+        for (int i = 0; i < 6; i++) app.roundtrip();
+        if (ws.workspaces().size() != 1 || ws.active_workspace_id() != 1) _exit(9);
+        tla = shell.find_toplevel(tid_a);
+        if (!tla || tla->workspace_id != 1) _exit(10);
+
+        /* Signal parent to test Win+Ctrl+D / Left / Right / F4 shortcuts. */
+        char ok = 'R';
+        if (write(ready_pipe[1], &ok, 1) != 1) _exit(11);
+        close(ready_pipe[1]);
+
+        struct pollfd pfd;
+        pfd.fd = done_pipe[0];
+        pfd.events = POLLIN;
+        for (int i = 0; i < 200; i++) {
+            app.step(10);
+            if (poll(&pfd, 1, 0) > 0) break;
+        }
+        close(done_pipe[0]);
+        app.destroy_window(win_a);
+        ws.reset();
+        shell.reset();
+        app.disconnect();
+        _exit(0);
+    }
+
+    close(ready_pipe[1]);
+    close(done_pipe[0]);
+    bool client_ready = false;
+    for (int i = 0; i < 300 && !client_ready; i++) {
+        comp.step(10);
+        struct pollfd pfd{ready_pipe[0], POLLIN, 0};
+        if (poll(&pfd, 1, 0) > 0) {
+            char ch = 0;
+            if (read(ready_pipe[0], &ch, 1) == 1) client_ready = true;
+        }
+    }
+    close(ready_pipe[0]);
+    assert(client_ready);
+    assert(comp.workspace_count() == 1 && comp.active_workspace_id() == 1);
+
+    /* Send Win+Ctrl+D -> creates and activates workspace 3 (next_workspace_id_). */
+    auto send_win_ctrl_key = [&comp](uint16_t code) {
+        struct gfx_input_event ev{};
+        ev.type = GFX_INPUT_KEY;
+        ev.code = KEY_LEFTMETA;
+        ev.value = 1;
+        comp.feed_input_event(ev);
+        ev.code = KEY_LEFTCTRL;
+        ev.value = 1;
+        ev.modifiers = GFX_MOD_SUPER;
+        comp.feed_input_event(ev);
+        ev.code = code;
+        ev.value = 1;
+        ev.modifiers = GFX_MOD_SUPER | GFX_MOD_CTRL;
+        comp.feed_input_event(ev);
+        ev.value = 0;
+        comp.feed_input_event(ev);
+        ev.code = KEY_LEFTCTRL;
+        ev.value = 0;
+        ev.modifiers = GFX_MOD_SUPER;
+        comp.feed_input_event(ev);
+        ev.code = KEY_LEFTMETA;
+        ev.value = 0;
+        ev.modifiers = 0;
+        comp.feed_input_event(ev);
+    };
+
+    send_win_ctrl_key(KEY_D);
+    assert(comp.workspace_count() == 2);
+    uint32_t ws_new = comp.active_workspace_id();
+    assert(ws_new != 1);
+
+    send_win_ctrl_key(KEY_LEFT);
+    assert(comp.active_workspace_id() == 1);
+
+    send_win_ctrl_key(KEY_RIGHT);
+    assert(comp.active_workspace_id() == ws_new);
+
+    send_win_ctrl_key(KEY_F4);
+    assert(comp.workspace_count() == 1 && comp.active_workspace_id() == 1);
+
+    /* Removing the last remaining workspace must fail cleanly. */
+    send_win_ctrl_key(KEY_F4);
+    assert(comp.workspace_count() == 1 && comp.active_workspace_id() == 1);
+
+    char done = 'D';
+    assert(write(done_pipe[1], &done, 1) == 1);
+    close(done_pipe[1]);
+
+    int st = 0;
+    for (int i = 0; i < 200; i++) {
+        comp.step(10);
+        if (waitpid(pid, &st, WNOHANG) == pid) break;
+    }
+    assert(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    comp.destroy();
+    hout.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -1824,6 +2084,7 @@ int main() {
     test_notifications_and_center();
     test_quick_settings_and_system_controls();
     test_session_lock_and_auth();
+    test_virtual_desktops_and_task_view();
     printf("[PASS] test_desktop\n");
     return 0;
 }
