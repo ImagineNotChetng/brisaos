@@ -6,6 +6,7 @@
 #include "input.h"
 #include "output.hpp"
 #include "region.hpp"
+#include "snap.hpp"
 #include "vt.hpp"
 
 #include <stddef.h>
@@ -149,6 +150,8 @@ class Compositor {
     bool minimize_surface_by_id(uint32_t surface_id);
     bool restore_surface_by_id(uint32_t surface_id);
     bool close_surface_by_id(uint32_t surface_id);
+    bool snap_surface_by_id(uint32_t surface_id, uint32_t zone);
+    uint32_t surface_snap_zone(uint32_t surface_id) const;
     bool surface_is_minimized(uint32_t surface_id) const;
     bool surface_is_maximized(uint32_t surface_id) const;
     bool surface_has_ssd(uint32_t surface_id) const;
@@ -431,6 +434,7 @@ class Compositor {
         bool minimized;
         bool minimized_by_show_desktop;
         bool shell_announced;
+        SnapZone snap_zone;
         uint32_t workspace_id;
         uint64_t foreign_gen;
         bool pending_maximized;
@@ -625,6 +629,12 @@ class Compositor {
     void ensure_titlebar_texture(SurfaceRecord *surf, uint32_t scale_120);
     void update_deco_hover(SurfaceRecord *surf, WindowHit hit);
     void clear_deco_hover();
+    bool snap_toplevel(SurfaceRecord *surf, SnapZone zone);
+    void update_drag_snap_preview(int32_t ptr_x, int32_t ptr_y);
+    void clear_drag_snap_preview();
+    void arm_snap_hover_timer(SurfaceRecord *surf);
+    void cancel_snap_hover_timer(bool notify_hide);
+    static int on_snap_hover_timer(void *data);
     void begin_interactive_move(SurfaceRecord *surf, uint32_t button);
     void begin_interactive_resize(SurfaceRecord *surf, uint32_t button, uint32_t edges);
     void cancel_window_grab();
@@ -1004,6 +1014,7 @@ class Compositor {
     struct wl_event_source *sigusr2_source_;
     struct wl_event_source *timer_source_;
     struct wl_event_source *key_repeat_timer_;
+    struct wl_event_source *snap_hover_timer_;
     VtSession vt_session_;
 
     SurfaceRecord *pointer_focus_;
@@ -1019,6 +1030,10 @@ class Compositor {
 
     WindowGrab grab_;
     SurfaceRecord *hovered_surface_;
+    SnapZone drag_snap_zone_;
+    gfx::Rect drag_snap_preview_rect_;
+    uint32_t snap_hover_surface_id_;
+    bool snap_hover_active_;
 
     uint32_t pressed_buttons_[MAX_PRESSED_BUTTONS];
     size_t pressed_button_count_;

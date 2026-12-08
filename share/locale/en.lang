@@ -100,3 +100,5 @@ start.power.shutdown = Shut down
 alttab.title = Switch windows
 alttab.minimized = Minimized
 alttab.empty = No open windows
+
+snap.title = Snap layouts

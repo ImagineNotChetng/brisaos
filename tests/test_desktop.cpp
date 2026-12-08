@@ -6,6 +6,8 @@
 #include "i18n.hpp"
 #include "output.hpp"
 #include "shell_client.hpp"
+#include "snap.hpp"
+#include "snap_layouts.hpp"
 #include "start_menu.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
@@ -22,6 +24,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace {
@@ -646,12 +649,15 @@ void test_foreign_toplevel_and_shell_protocol() {
             break;
         }
     }
-    if (!WIFEXITED(status)) {
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "snap child failed: wifexited=%d code=%d\n", WIFEXITED(status) ? 1 : 0,
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        if (!WIFEXITED(status)) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+        }
         assert(false);
     }
-    assert(WEXITSTATUS(status) == 0);
 
     comp.destroy();
     rmdir(tmp_dir);
@@ -936,7 +942,7 @@ void test_alt_tab_and_win_shortcuts() {
     cfg.open_evdev = false;
     cfg.install_signals = false;
     cfg.verbose = false;
-    assert(comp.init(hout.output(), cfg, comp::SCALE_100));
+    assert(comp.init(hout.output(), cfg));
     const char *sock = comp.socket_name();
 
     int ready_pipe[2];
@@ -1108,12 +1114,258 @@ void test_alt_tab_and_win_shortcuts() {
             break;
         }
     }
-    if (!WIFEXITED(status)) {
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "snap child failed: wifexited=%d code=%d\n", WIFEXITED(status) ? 1 : 0,
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        if (!WIFEXITED(status)) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+        }
         assert(false);
     }
-    assert(WEXITSTATUS(status) == 0);
+
+    comp.destroy();
+    rmdir(tmp_dir);
+}
+
+void test_window_snapping_and_snap_layouts() {
+    /* 1. Pure snap geometry & drag edge/corner zone detection. */
+    gfx::Rect wa{0, 0, 800, 552};
+    assert(comp::detect_drag_snap_zone(4, 250, wa) == comp::SnapZone::LeftHalf);
+    assert(comp::detect_drag_snap_zone(4, 20, wa) == comp::SnapZone::TopLeft);
+    assert(comp::detect_drag_snap_zone(4, 540, wa) == comp::SnapZone::BottomLeft);
+    assert(comp::detect_drag_snap_zone(796, 250, wa) == comp::SnapZone::RightHalf);
+    assert(comp::detect_drag_snap_zone(796, 20, wa) == comp::SnapZone::TopRight);
+    assert(comp::detect_drag_snap_zone(796, 540, wa) == comp::SnapZone::BottomRight);
+    assert(comp::detect_drag_snap_zone(400, 4, wa) == comp::SnapZone::Maximize);
+    assert(comp::detect_drag_snap_zone(400, 250, wa) == comp::SnapZone::None);
+
+    gfx::Rect lh = comp::compute_snap_frame_rect(comp::SnapZone::LeftHalf, wa);
+    assert(lh.x == 0 && lh.y == 0 && lh.w == 400 && lh.h == 552);
+    gfx::Rect br = comp::compute_snap_frame_rect(comp::SnapZone::BottomRight, wa);
+    assert(br.x == 400 && br.y == 276 && br.w == 400 && br.h == 276);
+    gfx::Rect l67 = comp::compute_snap_frame_rect(comp::SnapZone::LeftTwoThirds, wa);
+    gfx::Rect r33 = comp::compute_snap_frame_rect(comp::SnapZone::RightOneThird, wa);
+    assert(l67.w + r33.w == wa.w && r33.x == l67.w);
+
+    /* 2. SnapLayoutsView tiles, hit-testing, click dispatch, and painting. */
+    ui::set_theme(ui::ThemeMode::Light);
+    ui::WidgetHost host;
+    auto *sv = new desktop::SnapLayoutsView();
+    sv->set_target_toplevel(77);
+    host.set_root(sv, true);
+    host.layout(desktop::SnapLayoutsView::PANEL_W, desktop::SnapLayoutsView::PANEL_H);
+    assert(sv->tile_count() == 11); /* 2 + 2 + 3 + 4 */
+
+    uint32_t picked_id = 0;
+    uint32_t picked_zone = 0;
+    bool closed = false;
+    sv->on_select_zone = [&](uint32_t id, uint32_t z) {
+        picked_id = id;
+        picked_zone = z;
+    };
+    sv->on_request_close = [&]() { closed = true; };
+
+    gfx::Rect first_tile = sv->tile_at(0).rect;
+    ui::PointerEvent click{};
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = first_tile.x + first_tile.w / 2;
+    click.y = first_tile.y + first_tile.h / 2;
+    host.dispatch_pointer(click);
+    assert(picked_id == 77);
+    assert(picked_zone == ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_HALF);
+    assert(closed);
+
+    const int32_t sw = desktop::SnapLayoutsView::PANEL_W;
+    const int32_t sh = desktop::SnapLayoutsView::PANEL_H;
+    auto *px = static_cast<uint32_t *>(calloc(static_cast<size_t>(sw * sh), sizeof(uint32_t)));
+    assert(px != nullptr);
+    gfx::Canvas canvas(px, sw, sh);
+    host.invalidate_all();
+    host.paint(canvas, gfx::Rect{0, 0, sw, sh}, 120u);
+    uint32_t bg = canvas.get_pixel(6, 6);
+    assert(((bg >> 16) & 0xffu) == 248u && ((bg >> 8) & 0xffu) == 250u && (bg & 0xffu) == 254u);
+    free(px);
+
+    /* 3. End-to-end compositor snapping + shell_snap_toplevel + Maximize hover timer. */
+    char tmp_dir[] = "/tmp/winlinux-snap-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
+
+    comp::HeadlessOutput hout;
+    assert(hout.init(800, 600, 60));
+    comp::Compositor comp;
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-snap-test";
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    assert(comp.init(hout.output(), cfg));
+
+    int ready_pipe[2];
+    int done_pipe[2];
+    assert(pipe(ready_pipe) == 0 && pipe(done_pipe) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(ready_pipe[0]);
+        close(done_pipe[1]);
+
+        ui::App app;
+        desktop::ShellClient shell;
+        uint32_t hover_tid = 0;
+        gfx::Rect hover_rect{};
+        app.on_registry_global_ext = [&](struct wl_registry *r, uint32_t n, const char *iface,
+                                         uint32_t v) { shell.bind_global(r, n, iface, v); };
+        shell.on_snap_hover = [&](uint32_t tid, gfx::Rect br, bool active) {
+            if (active) {
+                hover_tid = tid;
+                hover_rect = br;
+            }
+        };
+        if (!app.connect("wayland-snap-test") || !shell.bound()) _exit(1);
+
+        ui::WindowOptions wopts;
+        wopts.width = 300;
+        wopts.height = 200;
+        wopts.title = "SnapWin";
+        wopts.app_id = "app.snap";
+        ui::Window *win = app.create_window(wopts);
+        if (!win) _exit(2);
+        win->on_paint = [](gfx::Canvas &c, gfx::Rect, uint32_t) { c.clear(gfx::Color::rgb(40, 80, 120)); };
+        for (int i = 0; i < 8; i++) {
+            app.roundtrip();
+            win->present_if_needed();
+        }
+        if (shell.toplevels().size() != 1) _exit(3);
+        uint32_t tid = shell.toplevels()[0].id;
+
+        /* Request LeftHalf snap over zwinlinux_shell_v1 and verify window resizes to 400 x (600-32). */
+        shell.snap(tid, ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_HALF);
+        for (int i = 0; i < 10; i++) {
+            app.roundtrip();
+            win->present_if_needed();
+        }
+        if (win->width() != 400 || win->height() != 600 - comp::SSD_TITLEBAR_HEIGHT) _exit(4);
+
+        /* Request unsnap (None) and verify saved 300x200 size restores. */
+        shell.snap(tid, ZWINLINUX_SHELL_V1_SNAP_ZONE_NONE);
+        for (int i = 0; i < 10; i++) {
+            app.roundtrip();
+            win->present_if_needed();
+        }
+        if (win->width() != 300 || win->height() != 200) _exit(5);
+
+        /* Signal parent to hover over Maximize button for 400ms and wait for snap_hover event. */
+        char ok = 'R';
+        if (write(ready_pipe[1], &ok, 1) != 1) _exit(6);
+        close(ready_pipe[1]);
+
+        struct pollfd pfd;
+        pfd.fd = done_pipe[0];
+        pfd.events = POLLIN;
+        for (int i = 0; i < 200; i++) {
+            app.step(10);
+            if (hover_tid == tid) break;
+            if (poll(&pfd, 1, 0) > 0) break;
+        }
+        app.roundtrip();
+        close(done_pipe[0]);
+        if (hover_tid != tid || hover_rect.w != comp::SSD_BUTTON_WIDTH) {
+            fprintf(stderr, "snap_hover mismatch: hover_tid=%u tid=%u w=%d\n", hover_tid, tid,
+                    hover_rect.w);
+            _exit(7);
+        }
+
+        app.destroy_window(win);
+        shell.reset();
+        app.disconnect();
+        _exit(0);
+    }
+
+    close(ready_pipe[1]);
+    close(done_pipe[0]);
+
+    struct pollfd rpfd;
+    rpfd.fd = ready_pipe[0];
+    rpfd.events = POLLIN;
+    bool ready = false;
+    for (int i = 0; i < 400; i++) {
+        comp.step(5);
+        if (poll(&rpfd, 1, 0) > 0) {
+            char ch = 0;
+            if (read(ready_pipe[0], &ch, 1) == 1) ready = true;
+            break;
+        }
+    }
+    close(ready_pipe[0]);
+    assert(ready);
+
+    /* Find the single mapped window and move pointer onto its SSD Maximize button. */
+    uint32_t wid = 0;
+    for (uint32_t id = 1; id < 16; id++) {
+        gfx::Rect g = comp.surface_geometry_by_id(id);
+        if (!g.empty()) {
+            wid = id;
+            break;
+        }
+    }
+    assert(wid > 0);
+    gfx::Rect g = comp.surface_geometry_by_id(wid);
+    int32_t max_bx = g.x + g.w - (comp::SSD_BUTTON_WIDTH * 3) / 2;
+    int32_t max_by = g.y - comp::SSD_TITLEBAR_HEIGHT / 2;
+    gfx_input_event mev{};
+    mev.type = GFX_INPUT_POINTER_ABS;
+    mev.x = max_bx;
+    mev.y = max_by;
+    comp.feed_input_event(mev);
+
+    /* Pump compositor until child receives snap_hover and exits (or 800ms timeout). */
+    int status = 0;
+    bool child_exited = false;
+    struct timespec ts0{};
+    clock_gettime(CLOCK_MONOTONIC, &ts0);
+    for (;;) {
+        comp.step(20);
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            child_exited = true;
+            break;
+        }
+        struct timespec ts1{};
+        clock_gettime(CLOCK_MONOTONIC, &ts1);
+        int64_t elapsed_ms = (ts1.tv_sec - ts0.tv_sec) * 1000 + (ts1.tv_nsec - ts0.tv_nsec) / 1000000;
+        if (elapsed_ms >= 800) {
+            break;
+        }
+    }
+    char done = 'D';
+    if (!child_exited) {
+        ssize_t wr = write(done_pipe[1], &done, 1);
+        (void)wr;
+    }
+    close(done_pipe[1]);
+
+    if (!child_exited) {
+        for (int i = 0; i < 300; i++) {
+            comp.step(5);
+            if (waitpid(pid, &status, WNOHANG) == pid) {
+                child_exited = true;
+                break;
+            }
+        }
+    }
+    if (!child_exited || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "snap child failed: exited=%d wifexited=%d code=%d\n",
+                child_exited ? 1 : 0, WIFEXITED(status) ? 1 : 0,
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        if (!child_exited) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+        }
+        assert(false);
+    }
 
     comp.destroy();
     rmdir(tmp_dir);
@@ -1130,6 +1382,7 @@ int main() {
     test_start_menu_and_power_actions();
     test_app_registry();
     test_alt_tab_and_win_shortcuts();
+    test_window_snapping_and_snap_layouts();
     printf("[PASS] test_desktop\n");
     return 0;
 }

@@ -895,6 +895,7 @@ void Compositor::ensure_titlebar_texture(SurfaceRecord *surf, uint32_t scale_120
 }
 
 void Compositor::clear_deco_hover() {
+    cancel_snap_hover_timer(false);
     if (!hovered_surface_) {
         return;
     }
@@ -926,7 +927,177 @@ void Compositor::update_deco_hover(SurfaceRecord *surf, WindowHit hit) {
         tl->titlebar_dirty = true;
         hovered_surface_ = target;
         add_damage_rect(ssd_titlebar_rect(target->x, target->y, target->width));
+        if (btn == DecoButton::Maximize && grab_.mode == GrabMode::None) {
+            arm_snap_hover_timer(target);
+        } else {
+            cancel_snap_hover_timer(false);
+        }
     }
+}
+
+void Compositor::arm_snap_hover_timer(SurfaceRecord *surf) {
+    if (!snap_hover_timer_ || !surf || !has_shell_client()) {
+        return;
+    }
+    snap_hover_surface_id_ = surf->id;
+    wl_event_source_timer_update(snap_hover_timer_, 350);
+}
+
+void Compositor::cancel_snap_hover_timer(bool notify_hide) {
+    if (snap_hover_timer_) {
+        wl_event_source_timer_update(snap_hover_timer_, 0);
+    }
+    if (notify_hide && snap_hover_active_) {
+        broadcast_shell_snap_hover(snap_hover_surface_id_, 0, 0, 0, 0, false);
+        snap_hover_active_ = false;
+    }
+    snap_hover_surface_id_ = 0;
+}
+
+int Compositor::on_snap_hover_timer(void *data) {
+    auto *self = static_cast<Compositor *>(data);
+    if (!self || !self->initialized_ || !self->has_shell_client() ||
+        self->grab_.mode != GrabMode::None) {
+        return 0;
+    }
+    SurfaceRecord *surf = self->hovered_surface_;
+    if (!surf || surf->id != self->snap_hover_surface_id_ || !self->is_surface_visible(surf) ||
+        !self->has_ssd(surf) || !surf->xdg_surface || !surf->xdg_surface->toplevel ||
+        surf->xdg_surface->toplevel->hovered_btn != DecoButton::Maximize) {
+        return 0;
+    }
+    int32_t btn_x = surf->x + surf->width - 2 * SSD_BUTTON_WIDTH;
+    int32_t btn_y = surf->y - SSD_TITLEBAR_HEIGHT;
+    self->snap_hover_active_ = true;
+    self->broadcast_shell_snap_hover(surf->id, btn_x, btn_y, SSD_BUTTON_WIDTH, SSD_TITLEBAR_HEIGHT,
+                                     true);
+    return 0;
+}
+
+bool Compositor::snap_toplevel(SurfaceRecord *surf, SnapZone zone) {
+    if (!surf || !surf->mapped || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
+        return false;
+    }
+    XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+    if (tl->fullscreen) {
+        set_toplevel_fullscreen(surf, false, nullptr);
+    }
+    if (zone == SnapZone::Maximize) {
+        tl->snap_zone = SnapZone::None;
+        set_toplevel_maximized(surf, true);
+        raise_surface(surf);
+        set_keyboard_focus(surf);
+        return true;
+    }
+    if (zone == SnapZone::None) {
+        if (tl->maximized) {
+            set_toplevel_maximized(surf, false);
+            return true;
+        }
+        if (tl->snap_zone == SnapZone::None) {
+            return false;
+        }
+        gfx::Rect old_frame = window_frame_rect(surf);
+        tl->snap_zone = SnapZone::None;
+        int32_t tw = tl->has_saved_geom && tl->saved_w > 0 ? tl->saved_w : surf->width;
+        int32_t th = tl->has_saved_geom && tl->saved_h > 0 ? tl->saved_h : surf->height;
+        if (tl->has_saved_geom) {
+            surf->x = tl->saved_x;
+            surf->y = tl->saved_y;
+            surf->placed = true;
+        }
+        add_damage_rect(old_frame);
+        add_damage_rect(window_frame_rect(surf));
+        update_surface_outputs(surf);
+        send_toplevel_configure(surf, tw, th);
+        notify_shell_toplevel_changed(surf);
+        return true;
+    }
+
+    OutputSlot *target = output_for_surface(surf);
+    gfx::Rect wa = output_work_area_rect(target);
+    gfx::Rect frame = compute_snap_frame_rect(zone, wa);
+    if (frame.empty()) {
+        return false;
+    }
+
+    gfx::Rect old_frame = window_frame_rect(surf);
+    if (!tl->maximized && tl->snap_zone == SnapZone::None) {
+        tl->saved_x = surf->x;
+        tl->saved_y = surf->y;
+        tl->saved_w = surf->width;
+        tl->saved_h = surf->height;
+        tl->has_saved_geom = true;
+    }
+    if (tl->maximized) {
+        tl->pending_maximized = false;
+        tl->maximized = false;
+        tl->titlebar_dirty = true;
+    }
+    tl->snap_zone = zone;
+    int32_t top_off = has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0;
+    int32_t cw = frame.w;
+    int32_t ch = frame.h - top_off;
+    if (cw < MIN_WINDOW_WIDTH) cw = MIN_WINDOW_WIDTH;
+    if (ch < MIN_WINDOW_HEIGHT) ch = MIN_WINDOW_HEIGHT;
+    surf->x = frame.x;
+    surf->y = frame.y + top_off;
+    surf->placed = true;
+    add_damage_rect(old_frame);
+    add_damage_rect(frame);
+    update_surface_outputs(surf);
+    send_toplevel_configure(surf, cw, ch);
+    raise_surface(surf);
+    set_keyboard_focus(surf);
+    notify_shell_toplevel_changed(surf);
+    return true;
+}
+
+bool Compositor::snap_surface_by_id(uint32_t surface_id, uint32_t zone) {
+    SurfaceRecord *surf = find_surface_by_id(surface_id);
+    if (!surf) {
+        return false;
+    }
+    return snap_toplevel(surf, snap_zone_from_u32(zone));
+}
+
+uint32_t Compositor::surface_snap_zone(uint32_t surface_id) const {
+    const SurfaceRecord *surf = find_surface_by_id(surface_id);
+    if (!surf || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
+        return 0;
+    }
+    return static_cast<uint32_t>(surf->xdg_surface->toplevel->snap_zone);
+}
+
+void Compositor::update_drag_snap_preview(int32_t ptr_x, int32_t ptr_y) {
+    OutputSlot *out = output_at_point(ptr_x, ptr_y);
+    if (!out) {
+        out = first_active_output();
+    }
+    gfx::Rect wa = output_work_area_rect(out);
+    SnapZone z = detect_drag_snap_zone(ptr_x, ptr_y, wa);
+    gfx::Rect next_rect = (z != SnapZone::None) ? compute_snap_frame_rect(z, wa) : gfx::Rect{0, 0, 0, 0};
+    if (z == drag_snap_zone_ && next_rect.x == drag_snap_preview_rect_.x &&
+        next_rect.y == drag_snap_preview_rect_.y && next_rect.w == drag_snap_preview_rect_.w &&
+        next_rect.h == drag_snap_preview_rect_.h) {
+        return;
+    }
+    if (!drag_snap_preview_rect_.empty()) {
+        add_damage_rect(drag_snap_preview_rect_);
+    }
+    drag_snap_zone_ = z;
+    drag_snap_preview_rect_ = next_rect;
+    if (!drag_snap_preview_rect_.empty()) {
+        add_damage_rect(drag_snap_preview_rect_);
+    }
+}
+
+void Compositor::clear_drag_snap_preview() {
+    if (!drag_snap_preview_rect_.empty()) {
+        add_damage_rect(drag_snap_preview_rect_);
+    }
+    drag_snap_zone_ = SnapZone::None;
+    drag_snap_preview_rect_ = gfx::Rect{0, 0, 0, 0};
 }
 
 void Compositor::send_toplevel_configure(SurfaceRecord *surf, int32_t width, int32_t height) {
@@ -1156,12 +1327,17 @@ void Compositor::begin_interactive_move(SurfaceRecord *surf, uint32_t button) {
         return;
     }
     if (surf->xdg_surface && surf->xdg_surface->toplevel &&
-        surf->xdg_surface->toplevel->maximized) {
+        (surf->xdg_surface->toplevel->maximized ||
+         surf->xdg_surface->toplevel->snap_zone != SnapZone::None)) {
         XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
         int32_t restore_w = tl->has_saved_geom && tl->saved_w > 0 ? tl->saved_w : surf->width;
         OutputSlot *out = output_at_point(ptr_x_, ptr_y_);
         gfx::Rect out_r = out ? output_slot_rect(out) : desktop_bounds();
-        set_toplevel_maximized(surf, false);
+        if (tl->maximized) {
+            set_toplevel_maximized(surf, false);
+        } else {
+            snap_toplevel(surf, SnapZone::None);
+        }
         int32_t new_x = ptr_x_ - restore_w / 2;
         if (new_x < out_r.x) new_x = out_r.x;
         int32_t new_y = out_r.y + (has_ssd(surf) ? SSD_TITLEBAR_HEIGHT : 0);
@@ -1227,6 +1403,7 @@ void Compositor::begin_interactive_resize(SurfaceRecord *surf, uint32_t button, 
 }
 
 void Compositor::cancel_window_grab() {
+    clear_drag_snap_preview();
     if (grab_.mode == GrabMode::Resize && grab_.surface && grab_.surface->xdg_surface &&
         grab_.surface->xdg_surface->toplevel) {
         XdgToplevelRecord *tl = grab_.surface->xdg_surface->toplevel;
@@ -1257,6 +1434,7 @@ bool Compositor::handle_grab_motion(int32_t x, int32_t y) {
         if (nx + grab_.surface->width < bb.x + 32) nx = bb.x + 32 - grab_.surface->width;
         if (bb.w > 0 && nx > bb.right() - 32) nx = static_cast<int32_t>(bb.right()) - 32;
         move_surface(grab_.surface, nx, ny);
+        update_drag_snap_preview(x, y);
         return true;
     }
 
@@ -1396,6 +1574,8 @@ bool Compositor::handle_wm_button_release(uint32_t button, uint32_t time_ms) {
     GrabMode mode = grab_.mode;
     SurfaceRecord *surf = grab_.surface;
     DecoButton deco_btn = grab_.deco_btn;
+    SnapZone pending_snap = drag_snap_zone_;
+    clear_drag_snap_preview();
 
     if (mode == GrabMode::Resize && surf && surf->xdg_surface && surf->xdg_surface->toplevel) {
         XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
@@ -1406,6 +1586,11 @@ bool Compositor::handle_wm_button_release(uint32_t button, uint32_t time_ms) {
 
     memset(&grab_, 0, sizeof(grab_));
     grab_.mode = GrabMode::None;
+
+    if (mode == GrabMode::Move && surf && is_surface_visible(surf) &&
+        pending_snap != SnapZone::None) {
+        snap_toplevel(surf, pending_snap);
+    }
 
     if (mode == GrabMode::DecoButtonPress && surf && is_surface_visible(surf)) {
         SurfaceRecord *hit_surf = nullptr;
@@ -1452,6 +1637,40 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         if (keycode == KEY_L && has_shell_client()) {
             broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK, eff_mods);
             return true;
+        }
+        if (keyboard_focus_ && keyboard_focus_->xdg_surface &&
+            keyboard_focus_->xdg_surface->toplevel) {
+            XdgToplevelRecord *tl = keyboard_focus_->xdg_surface->toplevel;
+            if (keycode == KEY_LEFT) {
+                snap_toplevel(keyboard_focus_,
+                              tl->snap_zone == SnapZone::RightHalf ? SnapZone::None
+                                                                   : SnapZone::LeftHalf);
+                return true;
+            }
+            if (keycode == KEY_RIGHT) {
+                snap_toplevel(keyboard_focus_,
+                              tl->snap_zone == SnapZone::LeftHalf ? SnapZone::None
+                                                                  : SnapZone::RightHalf);
+                return true;
+            }
+            if (keycode == KEY_UP) {
+                if (tl->snap_zone == SnapZone::BottomLeft) {
+                    snap_toplevel(keyboard_focus_, SnapZone::TopLeft);
+                } else if (tl->snap_zone == SnapZone::BottomRight) {
+                    snap_toplevel(keyboard_focus_, SnapZone::TopRight);
+                } else {
+                    snap_toplevel(keyboard_focus_, SnapZone::Maximize);
+                }
+                return true;
+            }
+            if (keycode == KEY_DOWN) {
+                if (tl->maximized || tl->snap_zone != SnapZone::None) {
+                    snap_toplevel(keyboard_focus_, SnapZone::None);
+                } else {
+                    set_toplevel_minimized(keyboard_focus_, true);
+                }
+                return true;
+            }
         }
     }
 

@@ -100,3 +100,5 @@ start.power.shutdown = Apagar
 alttab.title = Cambiar ventana
 alttab.minimized = Minimizada
 alttab.empty = No hay ventanas abiertas
+
+snap.title = Diseños de ajuste

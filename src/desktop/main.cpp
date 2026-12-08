@@ -4,6 +4,7 @@
 #include "desktop_view.hpp"
 #include "i18n.hpp"
 #include "shell_client.hpp"
+#include "snap_layouts.hpp"
 #include "start_menu.hpp"
 #include "taskbar.hpp"
 #include "theme.hpp"
@@ -495,21 +496,108 @@ int main(int argc, char **argv) {
     };
     alttab_view->on_cancel = [&]() { schedule_close_alt_tab(); };
 
+    /* Snap Layouts flyout hosted on an on-demand Overlay-layer surface under Maximize button. */
+    ui::WidgetHost snap_host;
+    auto *snap_view = new desktop::SnapLayoutsView();
+    snap_host.set_root(snap_view, true);
+    ui::LayerSurface *snap_surface = nullptr;
+    bool snap_close_queued = false;
+
+    auto close_snap_layouts = [&]() {
+        if (!snap_surface) {
+            return;
+        }
+        snap_host.attach_layer_surface(nullptr);
+        app.destroy_layer_surface(snap_surface);
+        snap_surface = nullptr;
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: snap-layouts closed\n");
+            fflush(stdout);
+        }
+    };
+
+    auto schedule_close_snap = [&]() {
+        if (!snap_surface || snap_close_queued) {
+            return;
+        }
+        snap_close_queued = true;
+        app.loop().add_timer(0, 0, [&]() {
+            snap_close_queued = false;
+            close_snap_layouts();
+        });
+    };
+
+    auto open_snap_layouts = [&](uint32_t tid, gfx::Rect btn_rect) {
+        snap_view->set_target_toplevel(tid);
+        int32_t out_w = bg_surface->width() > 0 ? bg_surface->width() : 800;
+        int32_t out_h = bg_surface->height() > 0 ? bg_surface->height() : 600;
+        int32_t mx = btn_rect.x + btn_rect.w - desktop::SnapLayoutsView::PANEL_W;
+        if (mx < 8) mx = 8;
+        if (mx + desktop::SnapLayoutsView::PANEL_W > out_w - 8) {
+            mx = out_w - desktop::SnapLayoutsView::PANEL_W - 8;
+        }
+        int32_t my = btn_rect.y + btn_rect.h + 4;
+        if (my < 4) my = 4;
+        if (my + desktop::SnapLayoutsView::PANEL_H > out_h - desktop::TaskbarView::BAR_HEIGHT - 8) {
+            my = out_h - desktop::TaskbarView::BAR_HEIGHT - desktop::SnapLayoutsView::PANEL_H - 8;
+        }
+
+        if (snap_surface) {
+            snap_surface->set_margin(my, 0, 0, mx);
+            snap_surface->commit_config();
+            snap_host.invalidate_all();
+            app.flush();
+            return;
+        }
+        ui::LayerSurfaceOptions snopts;
+        snopts.layer = ui::Layer::Overlay;
+        snopts.anchor = ui::LAYER_ANCHOR_TOP | ui::LAYER_ANCHOR_LEFT;
+        snopts.width = desktop::SnapLayoutsView::PANEL_W;
+        snopts.height = desktop::SnapLayoutsView::PANEL_H;
+        snopts.margin_top = my;
+        snopts.margin_left = mx;
+        snopts.exclusive_zone = 0;
+        snopts.keyboard = ui::LayerKeyboard::OnDemand;
+        snopts.ns = "winlinux-snap-layouts";
+        snopts.transparent = true;
+
+        snap_surface = app.create_layer_surface(snopts);
+        if (!snap_surface) {
+            return;
+        }
+        snap_host.attach_layer_surface(snap_surface);
+        snap_surface->on_closed = [&]() { schedule_close_snap(); };
+        app.flush();
+        if (verbose) {
+            printf("[OK] desktop-shell: snap-layouts open toplevel=%u\n", tid);
+            fflush(stdout);
+        }
+    };
+
+    snap_view->on_select_zone = [&shell, &app](uint32_t tid, uint32_t zone) {
+        shell.snap(tid, zone);
+        app.flush();
+    };
+    snap_view->on_request_close = [&]() { schedule_close_snap(); };
+
     desktop_view->on_launch = [verbose](const desktop::DesktopItem &item) {
         launch_command(item.exec_cmd.c_str(), verbose);
     };
     desktop_view->on_desktop_clicked = [&]() {
         close_start_menu();
         close_alt_tab();
+        close_snap_layouts();
     };
-    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, &alttab_host, desktop_view](
-                                         ui::ThemeMode mode) {
+    desktop_view->on_request_theme = [&bg_host, &bar_host, &start_host, &alttab_host, &snap_host,
+                                      desktop_view](ui::ThemeMode mode) {
         ui::set_theme(mode);
         desktop_view->on_theme_changed(mode);
         bg_host.invalidate_all();
         bar_host.invalidate_all();
         start_host.invalidate_all();
         alttab_host.invalidate_all();
+        snap_host.invalidate_all();
     };
 
     taskbar->on_start_clicked = [&]() { toggle_start_menu(); };
@@ -572,6 +660,14 @@ int main(int argc, char **argv) {
 
     shell.on_toplevels_changed = [taskbar, &shell]() {
         taskbar->sync_toplevels(shell.toplevels());
+    };
+    shell.on_snap_hover = [&](uint32_t tid, gfx::Rect btn_rect, bool active) {
+        if (active && tid > 0) {
+            close_start_menu();
+            open_snap_layouts(tid, btn_rect);
+        } else {
+            close_snap_layouts();
+        }
     };
     shell.on_hotkey = [&](uint32_t action, uint32_t) {
         switch (action) {
@@ -689,6 +785,7 @@ int main(int argc, char **argv) {
 
     int rc = app.run();
 
+    close_snap_layouts();
     close_alt_tab();
     close_start_menu();
     bar_host.attach_layer_surface(nullptr);

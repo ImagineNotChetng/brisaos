@@ -80,6 +80,7 @@ for src in \
     "$PROJECT_ROOT/src/compositor/layer_shell.cpp" \
     "$PROJECT_ROOT/src/compositor/shell_proto.cpp" \
     "$PROJECT_ROOT/src/compositor/decoration.cpp" \
+    "$PROJECT_ROOT/src/compositor/snap.cpp" \
     "$PROJECT_ROOT/src/compositor/output.cpp" \
     "$PROJECT_ROOT/src/compositor/drm_output.cpp" \
     "$PROJECT_ROOT/src/compositor/gbm_output.cpp" \
@@ -145,6 +146,7 @@ for src in \
     "$PROJECT_ROOT/src/desktop/start_menu.cpp" \
     "$PROJECT_ROOT/src/desktop/app_registry.cpp" \
     "$PROJECT_ROOT/src/desktop/alt_tab.cpp" \
+    "$PROJECT_ROOT/src/desktop/snap_layouts.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \

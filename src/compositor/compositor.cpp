@@ -412,6 +412,7 @@ Compositor::Compositor()
       sigusr2_source_(nullptr),
       timer_source_(nullptr),
       key_repeat_timer_(nullptr),
+      snap_hover_timer_(nullptr),
       pointer_focus_(nullptr),
       keyboard_focus_(nullptr),
       pre_popup_keyboard_focus_(nullptr),
@@ -423,6 +424,10 @@ Compositor::Compositor()
       cursor_hot_y_(0),
       cursor_client_controlled_(false),
       hovered_surface_(nullptr),
+      drag_snap_zone_(SnapZone::None),
+      drag_snap_preview_rect_{0, 0, 0, 0},
+      snap_hover_surface_id_(0),
+      snap_hover_active_(false),
       pressed_button_count_(0),
       pressed_key_count_(0),
       mod_lshift_(false),
@@ -660,8 +665,9 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     }
 
     key_repeat_timer_ = wl_event_loop_add_timer(loop_, &Compositor::on_key_repeat_timer, this);
-    if (!key_repeat_timer_) {
-        printf("[ERR] compositor: failed to create key repeat timer\n");
+    snap_hover_timer_ = wl_event_loop_add_timer(loop_, &Compositor::on_snap_hover_timer, this);
+    if (!key_repeat_timer_ || !snap_hover_timer_) {
+        printf("[ERR] compositor: failed to create compositor timers\n");
         destroy();
         return false;
     }
@@ -1995,6 +2001,14 @@ void Compositor::destroy() {
         wl_event_source_remove(key_repeat_timer_);
         key_repeat_timer_ = nullptr;
     }
+    if (snap_hover_timer_) {
+        wl_event_source_remove(snap_hover_timer_);
+        snap_hover_timer_ = nullptr;
+    }
+    drag_snap_zone_ = SnapZone::None;
+    drag_snap_preview_rect_ = gfx::Rect{0, 0, 0, 0};
+    snap_hover_surface_id_ = 0;
+    snap_hover_active_ = false;
 
     pointer_focus_ = nullptr;
     keyboard_focus_ = nullptr;
@@ -2294,6 +2308,33 @@ bool Compositor::render_output(OutputSlot *slot) {
                     slot->backend.blit_texture_scaled(surf->texture, surf->src_rect, phys_srect,
                                                       &clip);
                 }
+            }
+        }
+
+        /* Draw translucent Fluent snap-zone preview during edge/corner window drag (10.6). */
+        if (!drag_snap_preview_rect_.empty()) {
+            gfx::Rect local_pr{drag_snap_preview_rect_.x - ox, drag_snap_preview_rect_.y - oy,
+                               drag_snap_preview_rect_.w, drag_snap_preview_rect_.h};
+            gfx::Rect phys_pr = logical_to_phys_rect(local_pr, sc120);
+            int32_t bw = border_px * 2;
+            if (bw < 2) bw = 2;
+            gfx::Color fill_col = gfx::Color::rgba(0, 120, 212, 56);
+            gfx::Color edge_col = gfx::Color::rgba(0, 120, 212, 220);
+            for (size_t i = 0; i < repaint.count(); i++) {
+                gfx::Rect clip = repaint.rects()[i].intersect(phys_pr);
+                if (clip.empty()) {
+                    continue;
+                }
+                slot->backend.fill_rect(clip, fill_col);
+                gfx::Rect top{phys_pr.x, phys_pr.y, phys_pr.w, bw};
+                gfx::Rect bot{phys_pr.x, phys_pr.y + phys_pr.h - bw, phys_pr.w, bw};
+                gfx::Rect lft{phys_pr.x, phys_pr.y, bw, phys_pr.h};
+                gfx::Rect rgt{phys_pr.x + phys_pr.w - bw, phys_pr.y, bw, phys_pr.h};
+                gfx::Rect c;
+                c = top.intersect(clip); if (!c.empty()) slot->backend.fill_rect(c, edge_col);
+                c = bot.intersect(clip); if (!c.empty()) slot->backend.fill_rect(c, edge_col);
+                c = lft.intersect(clip); if (!c.empty()) slot->backend.fill_rect(c, edge_col);
+                c = rgt.intersect(clip); if (!c.empty()) slot->backend.fill_rect(c, edge_col);
             }
         }
 
