@@ -18,8 +18,8 @@ fail() {
     exit 1
 }
 
-if [ ! -x "$BUILD_DIR/terminal" ]; then
-    echo "[SKIP] build/terminal not present (external brisa-apps/terminal repo not found)"
+if [ ! -x "$BUILD_DIR/apps/terminal/bterm" ]; then
+    echo "[SKIP] build/apps/terminal/bterm not present (external brisa-apps/terminal repo not found)"
     exit 0
 fi
 
@@ -147,7 +147,7 @@ EOF
 wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted BrisaOS for terminal test"
 
-check_command "ls /bin/terminal" "/bin/terminal"
+check_command "ls /bin/bterm" "/bin/bterm"
 
 # 1. Start compositor in 800x600 software mode.
 printf 'compositor -m 800x600 -B sw -P sw -v -t 0 &\n' >&"$QIN"
@@ -157,9 +157,9 @@ COMP_PID="$(grep '\[OK\] compositor: listening' "$LOG" | tail -n 1 | grep -o 'pi
 [ -n "$COMP_PID" ] || fail "could not extract compositor PID"
 mon_cmds "mouse_move 398 298"
 
-# 2. Launch /bin/terminal in Light mode, verify pixels, real PTY input, and multi-tab.
-printf 'terminal --theme light --no-anim -v &\n' >&"$QIN"
-wait_for "[READY] terminal theme=light lang=en size=760x520" "$STEP_TIMEOUT"
+# 2. Launch /bin/bterm in Light mode, verify pixels, real PTY input, and multi-tab.
+printf 'bterm --theme light --no-anim -v &\n' >&"$QIN"
+wait_for "[READY] bterm theme=light lang=en size=760x520" "$STEP_TIMEOUT"
 sleep 0.4
 screendump "$DUMP_LIGHT"
 verify_terminal_ppm "$DUMP_LIGHT" "light"
@@ -169,7 +169,7 @@ sleep 0.4
 printf '\n' >&"$QIN"
 wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "cat /tmp/t1" "term_ok"
-echo "[PASS] real PS/2 keyboard input executed command inside terminal PTY"
+echo "[PASS] real PS/2 keyboard input executed command inside bterm PTY"
 
 # Open a second tab with Ctrl+Shift+T, run command there, then close tab with Ctrl+Shift+W.
 type_keys ctrl-shift-t
@@ -182,19 +182,19 @@ check_command "cat /tmp/t2" "tab2_ok"
 type_keys ctrl-shift-w
 sleep 0.2
 type_keys alt-f4
-wait_for "[OK] terminal: exiting" "$STEP_TIMEOUT"
+wait_for "[OK] bterm: exiting" "$STEP_TIMEOUT"
 wait_for "[COMP] client disconnected" "$STEP_TIMEOUT"
 echo "[PASS] multi-tab (Ctrl+Shift+T / Ctrl+Shift+W) and Alt+F4 clean close verified"
 
-# 3. Launch /bin/terminal in Dark mode and verify pixels.
-printf 'terminal --theme dark --no-anim -v &\n' >&"$QIN"
-wait_for "[READY] terminal theme=dark lang=en size=760x520" "$STEP_TIMEOUT"
+# 3. Launch /bin/bterm in Dark mode and verify pixels.
+printf 'bterm --theme dark --no-anim -v &\n' >&"$QIN"
+wait_for "[READY] bterm theme=dark lang=en size=760x520" "$STEP_TIMEOUT"
 sleep 0.4
 screendump "$DUMP_DARK"
 verify_terminal_ppm "$DUMP_DARK" "dark"
 
 type_keys alt-f4
-wait_for "[OK] terminal: exiting" "$STEP_TIMEOUT"
+wait_for "[OK] bterm: exiting" "$STEP_TIMEOUT"
 wait_for "[COMP] client disconnected" "$STEP_TIMEOUT"
 
 printf 'kill %s\n' "$COMP_PID" >&"$QIN"

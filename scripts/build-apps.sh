@@ -45,7 +45,6 @@ case "$CMD" in
             app_build="$BUILD_DIR/apps/$app_name"
             echo "[APP] Building $app_name..."
             make -C "$app_dir" BRISA_OS_DIR="$PROJECT_ROOT" BUILD_DIR="$app_build"
-            cp "$app_build/$app_name" "$BUILD_DIR/$app_name"
         done < <(discover_apps)
         ;;
     install)
@@ -55,21 +54,8 @@ case "$CMD" in
         fi
         while IFS= read -r app_dir; do
             app_name="$(basename "$app_dir")"
-            if [ -x "$BUILD_DIR/$app_name" ]; then
-                mkdir -p "$DESTDIR/bin"
-                cp "$BUILD_DIR/$app_name" "$DESTDIR/bin/$app_name"
-                chmod 0755 "$DESTDIR/bin/$app_name"
-            fi
-            if [ -d "$app_dir/share/apps" ]; then
-                mkdir -p "$DESTDIR/usr/share/apps"
-                cp "$app_dir/share/apps/"*.app "$DESTDIR/usr/share/apps/" 2>/dev/null || true
-                chmod 0644 "$DESTDIR/usr/share/apps/"*.app 2>/dev/null || true
-            fi
-            if [ -d "$app_dir/share/icons" ]; then
-                mkdir -p "$DESTDIR/usr/share/icons"
-                cp "$app_dir/share/icons/"*.svg "$DESTDIR/usr/share/icons/" 2>/dev/null || true
-                chmod 0644 "$DESTDIR/usr/share/icons/"*.svg 2>/dev/null || true
-            fi
+            app_build="$BUILD_DIR/apps/$app_name"
+            make -C "$app_dir" BRISA_OS_DIR="$PROJECT_ROOT" BUILD_DIR="$app_build" install DESTDIR="$DESTDIR"
         done < <(discover_apps)
         ;;
     test)

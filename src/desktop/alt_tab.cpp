@@ -18,7 +18,7 @@ bool rect_contains(gfx::Rect r, int32_t x, int32_t y) {
 }
 
 const char *fallback_icon_name(const char *app_id, const char *title) {
-    if (app_id && (strstr(app_id, "havoc") || strstr(app_id, "terminal"))) {
+    if (app_id && (strstr(app_id, "havoc") || strstr(app_id, "terminal") || strstr(app_id, "bterm"))) {
         return "terminal";
     }
     if (app_id && strstr(app_id, "gallery")) {
