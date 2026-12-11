@@ -110,6 +110,7 @@ chmod 0644 "$ROOTFS_DIR/usr/share/wallpapers/"*
 mkdir -p "$ROOTFS_DIR/usr/share/apps"
 cp "$PROJECT_ROOT/share/apps/"*.app "$ROOTFS_DIR/usr/share/apps/"
 chmod 0644 "$ROOTFS_DIR/usr/share/apps/"*
+bash "$PROJECT_ROOT/scripts/build-apps.sh" install "$ROOTFS_DIR"
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do

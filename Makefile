@@ -119,12 +119,14 @@ unit-test: $(INITRAMFS)
 	musl-gcc -no-pie -Wl,-rpath,$(CURDIR)/$(BUILD_DIR)/mesa/lib -Wl,--gc-sections $(BUILD_DIR)/test_desktop.o $(BUILD_DIR)/desktop_obj/wallpaper.o $(BUILD_DIR)/desktop_obj/desktop_view.o $(BUILD_DIR)/desktop_obj/shell_client.o $(BUILD_DIR)/desktop_obj/taskbar.o $(BUILD_DIR)/desktop_obj/start_menu.o $(BUILD_DIR)/desktop_obj/app_registry.o $(BUILD_DIR)/desktop_obj/alt_tab.o $(BUILD_DIR)/desktop_obj/snap_layouts.o $(BUILD_DIR)/desktop_obj/notify_store.o $(BUILD_DIR)/desktop_obj/notify_ui.o $(BUILD_DIR)/desktop_obj/sys_controls.o $(BUILD_DIR)/desktop_obj/quick_settings.o $(BUILD_DIR)/desktop_obj/auth.o $(BUILD_DIR)/desktop_obj/lock_screen.o $(BUILD_DIR)/desktop_obj/task_view.o $(BUILD_DIR)/libui.a $(BUILD_DIR)/comp_test_obj/*.o $(BUILD_DIR)/gfx_drm.o $(BUILD_DIR)/gfx_input.o $(BUILD_DIR)/gfx_keymap.o $(WAYLAND_PROTO_LIB) $(BUILD_DIR)/wayland/lib/libwayland-server.a $(BUILD_DIR)/wayland/lib/libwayland-client.a $(BUILD_DIR)/wayland/lib/libffi.a $(XKB_LIBS) $(TEXT_LIBS) $(IMAGE_LIBS) -lm -o $(BUILD_DIR)/test_desktop
 	./$(BUILD_DIR)/test_desktop
 	python3 tests/test_screenshot_harness.py
+	bash scripts/build-apps.sh test
 
 # Headless QEMU screenshot regression tests against tests/screenshots/*.png.
 screenshot-test: $(INITRAMFS)
 	bash scripts/test-screenshots.sh
 	bash scripts/test-ui-gallery.sh
 	bash scripts/test-desktop.sh
+	bash scripts/test-terminal.sh
 
 # Captures and updates committed reference PNGs under tests/screenshots/.
 update-screenshots: $(INITRAMFS)
@@ -158,6 +160,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-compositor-gpu.sh
 	bash scripts/test-ui-gallery.sh
 	bash scripts/test-desktop.sh
+	bash scripts/test-terminal.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
@@ -175,4 +178,4 @@ check:
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
 	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/gfxdemo $(BUILD_DIR)/compositor $(BUILD_DIR)/ui-gallery $(BUILD_DIR)/desktop-shell $(BUILD_DIR)/libui.a $(BUILD_DIR)/drm_cursor_test.o $(BUILD_DIR)/gfx_*.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
-	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj $(BUILD_DIR)/desktop_obj
+	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj $(BUILD_DIR)/desktop_obj $(BUILD_DIR)/apps $(BUILD_DIR)/terminal

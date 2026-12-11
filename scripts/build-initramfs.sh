@@ -170,6 +170,8 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${IMAGE_INC[@]}
     "${WAYLAND_CLIENT_LIBS[@]}" "${XKB_LIBS[@]}" "${TEXT_LIBS[@]}" "${IMAGE_LIBS[@]}" -lm \
     -o "$BUILD_DIR/desktop-shell"
 
+bash "$PROJECT_ROOT/scripts/build-apps.sh" build
+
 echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
     "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
@@ -253,6 +255,7 @@ chmod 0644 "$STAGE_DIR/usr/share/wallpapers/"*
 mkdir -p "$STAGE_DIR/usr/share/apps"
 cp "$PROJECT_ROOT/share/apps/"*.app "$STAGE_DIR/usr/share/apps/"
 chmod 0644 "$STAGE_DIR/usr/share/apps/"*
+bash "$PROJECT_ROOT/scripts/build-apps.sh" install "$STAGE_DIR"
 # Kernel modules: the tree plus the text indexes modprobe reads (built by `make kernel`).
 if [ -d "$BUILD_DIR/modules" ]; then
     for kdir in "$BUILD_DIR/modules"/*; do
