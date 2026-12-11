@@ -2476,6 +2476,19 @@ void test_xdg_wm_move_resize_maximize_minimize_close_and_decorations() {
     close(w1_c2p[0]);
     assert(pump_until_exit(compositor, pid1) == 0);
     assert(compositor.stats().mapped_surfaces == 0);
+    uint32_t wm_backdrop = gfx::Color::rgb(18, 28, 46).to_argb();
+    assert(pixel_at(headless, g1.x + g1.w - 4, g1.y - comp::SSD_TITLEBAR_HEIGHT + 4) ==
+           wm_backdrop);
+    assert(pixel_at(headless, g1.x - 1, g1.y - comp::SSD_TITLEBAR_HEIGHT - 1) == wm_backdrop);
+    assert(pixel_at(headless, g1.x + g1.w, g1.y + g1.h) == wm_backdrop);
+    send_abs(10, 10);
+    pump_ms(4);
+    assert(pixel_at(headless, g1.x + 10, g1.y - comp::SSD_TITLEBAR_HEIGHT / 2) == wm_backdrop);
+    assert(pixel_at(headless, g1.x + g1.w - 4, g1.y - comp::SSD_TITLEBAR_HEIGHT + 4) ==
+           wm_backdrop);
+    assert(pixel_at(headless, g1.x - 1, g1.y - comp::SSD_TITLEBAR_HEIGHT - 1) == wm_backdrop);
+    assert(pixel_at(headless, g1.x + g1.w, g1.y + g1.h) == wm_backdrop);
+    assert(pixel_at(headless, g1.x + 20, g1.y + 20) == wm_backdrop);
 
     compositor.destroy();
     rmdir(tmp_dir);
@@ -5039,6 +5052,14 @@ void test_third_party_havoc_client() {
 
     assert(pump_until_exit(compositor, pid) == 0);
     assert(compositor.mapped_surface_count() == 0);
+    for (int i = 0; i < 4; i++) {
+        compositor.step(10);
+    }
+    assert(pixel_at(out, (geom.x * 150) / 100 + 20,
+                    ((geom.y - comp::SSD_TITLEBAR_HEIGHT / 2) * 150) / 100) == backdrop);
+    assert(pixel_at(out, (geom.x * 150) / 100 - 1,
+                    ((geom.y - comp::SSD_TITLEBAR_HEIGHT) * 150) / 100 - 1) == backdrop);
+    assert(pixel_at(out, (geom.x * 150) / 100 + 20, (geom.y * 150) / 100 + 20) == backdrop);
 
     unlink(marker_path);
     compositor.destroy();
