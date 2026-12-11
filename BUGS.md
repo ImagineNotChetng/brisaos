@@ -73,3 +73,11 @@ Bugs discovered during WinLinux development and testing.
 - **Cause:** `import_surface_buffer()` in `src/compositor/compositor.cpp` mapped any roleless `wl_surface` (legacy bare-surface compatibility for pre-XDG tests) and gave it keyboard focus. When `pointer_set_cursor()` subsequently marked the surface `is_cursor = true` and cleared `mapped`, it neither prevented roleless surfaces on XDG clients from mapping nor restored `keyboard_focus_`/`pointer_focus_`.
 - **Fix:** In `import_surface_buffer()`, cache the SHM cursor sprite without mapping or stealing focus when a roleless `wl_surface` belongs to a client that already owns an `xdg_surface`; in `pointer_set_cursor()`, reject surfaces that already have an `xdg_surface` role (`WL_POINTER_ERROR_ROLE`) and restore keyboard/pointer focus if a legacy non-XDG surface was mapped before becoming a cursor.
 - **Status:** Fixed (`8.11`)
+
+## BUG-010: Closing an SSD window left its titlebar and 1 px border visible over the wallpaper
+
+- **Found in:** Desktop session testing (apps launched from taskbar/shell and closed via titlebar `×` or `xdg_toplevel.close`)
+- **Symptom:** After closing an SSD application (`ui-gallery`, `havoc`, etc.), the client content area was repainted with the desktop wallpaper, but the 32 px SSD titlebar (including the hovered red `×` close button) and the 1 px window border remained stranded on screen.
+- **Cause:** Compliant clients destroy `xdg_toplevel` and `xdg_surface` before `wl_surface`. `on_xdg_toplevel_destroy()` and `on_xdg_surface_destroy()` in `src/compositor/xdg_wm.cpp` cleared `xdg_surface->toplevel` and `surface->xdg_surface` without calling `unmap_surface(surf)`. When `on_surface_resource_destroy()` subsequently ran `unmap_surface(surf)`, `has_ssd(surf)` returned `false` because the role pointers were already `nullptr`, so `window_frame_rect(surf)` only returned the client content rect and omitted the titlebar and 1 px border from damage.
+- **Fix:** Call `unmap_surface(surf)` in `on_xdg_toplevel_destroy()` and `on_xdg_surface_destroy()` before clearing the role pointers, matching `on_xdg_popup_destroy()` and `on_layer_surface_destroy()`, so `window_frame_rect(surf)` includes the full SSD frame when queueing damage.
+- **Status:** Fixed

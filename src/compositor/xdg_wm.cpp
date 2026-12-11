@@ -2092,6 +2092,9 @@ void Compositor::on_xdg_surface_destroy(struct wl_resource *resource) {
     if (!xdg) {
         return;
     }
+    if (xdg->comp && xdg->surface) {
+        xdg->comp->unmap_surface(xdg->surface);
+    }
     /* Clear parent pointer on any child popups referencing this xdg_surface. */
     if (xdg->comp) {
         SurfaceRecord *s = nullptr;
@@ -2409,22 +2412,25 @@ void Compositor::on_xdg_toplevel_destroy(struct wl_resource *resource) {
         tl->decoration = nullptr;
     }
     if (tl->xdg_surface) {
-        if (tl->titlebar_tex && tl->xdg_surface->comp) {
-            OutputSlot *tex_out = tl->xdg_surface->comp->first_active_output();
+        Compositor *comp = tl->xdg_surface->comp;
+        SurfaceRecord *surf = tl->xdg_surface->surface;
+        if (surf && comp) {
+            /* Unmap before detaching tl so window_frame_rect() still includes SSD titlebar/border. */
+            comp->unmap_surface(surf);
+            comp->notify_shell_toplevel_closed(surf);
+            if (comp->grab_.surface == surf) {
+                comp->cancel_window_grab();
+            }
+            if (comp->hovered_surface_ == surf) {
+                comp->hovered_surface_ = nullptr;
+            }
+        }
+        if (tl->titlebar_tex && comp) {
+            OutputSlot *tex_out = comp->first_active_output();
             if (tex_out) {
                 tex_out->backend.destroy_texture(tl->titlebar_tex);
             }
             tl->titlebar_tex = nullptr;
-        }
-        if (tl->xdg_surface->surface && tl->xdg_surface->comp) {
-            SurfaceRecord *surf = tl->xdg_surface->surface;
-            tl->xdg_surface->comp->notify_shell_toplevel_closed(surf);
-            if (tl->xdg_surface->comp->grab_.surface == surf) {
-                tl->xdg_surface->comp->cancel_window_grab();
-            }
-            if (tl->xdg_surface->comp->hovered_surface_ == surf) {
-                tl->xdg_surface->comp->hovered_surface_ = nullptr;
-            }
         }
         if (tl->xdg_surface->toplevel == tl) {
             tl->xdg_surface->toplevel = nullptr;
