@@ -157,7 +157,7 @@ EOF
 
 # 2b. Click the Start button on the taskbar and verify Start menu opens & closes with Escape.
 MARK=$(wc -c < "$LOG")
-mon_cmds "mouse_move -110 19" "mouse_move -110 19" "mouse_move -110 19" "mouse_move -126 19" "mouse_button 1" "mouse_button 0"
+mon_cmds "mouse_move -110 19" "mouse_move -110 19" "mouse_move -110 19" "mouse_move -144 19" "mouse_button 1" "mouse_button 0"
 wait_log_since "$MARK" "[OK] desktop-shell: start-menu open" "$STEP_TIMEOUT"
 wait_log_since "$MARK" "shm commit 520x488" "$STEP_TIMEOUT"
 sleep 0.3
