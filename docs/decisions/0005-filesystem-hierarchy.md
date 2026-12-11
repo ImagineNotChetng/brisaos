@@ -6,7 +6,7 @@
 
 ## Context
 
-Phase 4 moves WinLinux from a RAM-only `initramfs` onto a persistent GPT/ext4 disk image (`4.2`, `4.3`). Before creating the disk image layout, `/etc/fstab` (`4.5`), persistent logging in `/var/log` (`4.6`), and `switch_root`, we must decide the directory layout of the root filesystem. Constraints include compatibility with POSIX/Linux tools, future third-party Linux/Wayland/Wine applications (Phases 8, 11, and post-1.0), and keeping the root filesystem clean and minimal.
+Phase 4 moves BrisaOS from a RAM-only `initramfs` onto a persistent GPT/ext4 disk image (`4.2`, `4.3`). Before creating the disk image layout, `/etc/fstab` (`4.5`), persistent logging in `/var/log` (`4.6`), and `switch_root`, we must decide the directory layout of the root filesystem. Constraints include compatibility with POSIX/Linux tools, future third-party Linux/Wayland/Wine applications (Phases 8, 11, and post-1.0), and keeping the root filesystem clean and minimal.
 
 ## Options considered
 

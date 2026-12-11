@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_TASK_VIEW_HPP
-#define WINLINUX_DESKTOP_TASK_VIEW_HPP
+#ifndef BRISA_DESKTOP_TASK_VIEW_HPP
+#define BRISA_DESKTOP_TASK_VIEW_HPP
 
 #include "app_registry.hpp"
 #include "base.hpp"

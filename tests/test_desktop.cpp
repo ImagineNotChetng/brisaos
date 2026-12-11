@@ -21,7 +21,7 @@
 #include "wallpaper.hpp"
 #include "widget.hpp"
 
-#include <winlinux-shell-v1-client-protocol.h>
+#include <brisa-shell-v1-client-protocol.h>
 
 #include <assert.h>
 #include <linux/input-event-codes.h>
@@ -104,7 +104,7 @@ void test_wallpaper_modes_and_rendering() {
 
     /* Explicit SVG load and rejection of missing files. */
     assert(!wp.load_file("/nonexistent/wallpaper.png"));
-    assert(wp.load_file("share/wallpapers/winlinux-bloom-dark.svg"));
+    assert(wp.load_file("share/wallpapers/brisa-bloom-dark.svg"));
     assert(wp.has_custom_file());
 
     free(buf);
@@ -218,7 +218,7 @@ void test_desktop_view_icons_and_interaction() {
 
 /* End-to-end wlr-layer-shell + ui::LayerSurface test against live comp::Compositor. */
 void test_layer_shell_protocol_and_work_area() {
-    char tmp_dir[] = "/tmp/winlinux-desktop-test-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-desktop-test-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
     setenv("WAYLAND_DISPLAY", "wayland-desktop-test", 1);
@@ -427,7 +427,7 @@ void test_layer_shell_protocol_and_work_area() {
 
 void test_pin_store_and_taskbar_view() {
     /* PinStore roundtrip */
-    char pin_path[] = "/tmp/winlinux-pins-test-XXXXXX";
+    char pin_path[] = "/tmp/brisa-pins-test-XXXXXX";
     int fd = mkstemp(pin_path);
     assert(fd >= 0);
     close(fd);
@@ -465,7 +465,7 @@ void test_pin_store_and_taskbar_view() {
     s2.id = "ui-gallery";
     s2.label = "Widget Gallery";
     s2.icon_name = "star";
-    s2.app_id = "org.winlinux.ui-gallery";
+    s2.app_id = "org.brisa.ui-gallery";
     s2.exec_cmd = "/bin/ui-gallery";
     specs.push_back(ui::move(s2));
 
@@ -474,7 +474,7 @@ void test_pin_store_and_taskbar_view() {
     pins.push_back(ui::String("terminal"));
     bar->set_pinned_ids(pins);
 
-    /* Add running toplevels: 1 matching pinned 'havoc', 1 unpinned 'org.winlinux.ui-gallery'. */
+    /* Add running toplevels: 1 matching pinned 'havoc', 1 unpinned 'org.brisa.ui-gallery'. */
     ui::Vec<desktop::ToplevelInfo> tls;
     desktop::ToplevelInfo t1;
     t1.id = 10;
@@ -486,7 +486,7 @@ void test_pin_store_and_taskbar_view() {
     desktop::ToplevelInfo t2;
     t2.id = 11;
     t2.title = "Gallery";
-    t2.app_id = "org.winlinux.ui-gallery";
+    t2.app_id = "org.brisa.ui-gallery";
     t2.activated = false;
     t2.minimized = true;
     tls.push_back(ui::move(t2));
@@ -566,7 +566,7 @@ void test_pin_store_and_taskbar_view() {
 }
 
 void test_foreign_toplevel_and_shell_protocol() {
-    char tmp_dir[] = "/tmp/winlinux-shellproto-test-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-shellproto-test-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
     setenv("WAYLAND_DISPLAY", "wayland-shellproto-test", 1);
@@ -599,7 +599,7 @@ void test_foreign_toplevel_and_shell_protocol() {
 
         ui::WindowOptions wopts;
         wopts.title = "ShellTarget";
-        wopts.app_id = "org.winlinux.target";
+        wopts.app_id = "org.brisa.target";
         wopts.width = 200;
         wopts.height = 120;
         ui::Window *win = app.create_window(wopts);
@@ -615,7 +615,7 @@ void test_foreign_toplevel_and_shell_protocol() {
         if (shell.foreign_toplevel_count() != 1) _exit(5);
         uint32_t tid = shell.toplevels()[0].id;
         if (strcmp(shell.toplevels()[0].title.c_str(), "ShellTarget") != 0) _exit(6);
-        if (strcmp(shell.toplevels()[0].app_id.c_str(), "org.winlinux.target") != 0) _exit(7);
+        if (strcmp(shell.toplevels()[0].app_id.c_str(), "org.brisa.target") != 0) _exit(7);
         if (!shell.toplevels()[0].activated || shell.toplevels()[0].minimized) _exit(8);
 
         /* Minimize via shell protocol */
@@ -798,7 +798,7 @@ void test_start_menu_and_power_actions() {
     assert(!menu->power_menu_open());
 
     /* Verify execute_power_action(Sleep) writes "mem\n" to a mock /sys/power/state file. */
-    char sleep_path[] = "/tmp/winlinux-sleep-XXXXXX";
+    char sleep_path[] = "/tmp/brisa-sleep-XXXXXX";
     int fd = mkstemp(sleep_path);
     assert(fd >= 0);
     close(fd);
@@ -839,7 +839,7 @@ void test_app_registry() {
     assert(strcmp(exp->format_exec("/home/a b").c_str(), "/bin/explorer '/home/a b'") == 0);
 
     /* User override directory replaces matching ID and adds custom app with extensions. */
-    char tmp_dir[] = "/tmp/winlinux-apps-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-apps-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     char custom_path[256];
     snprintf(custom_path, sizeof(custom_path), "%s/notes.app", tmp_dir);
@@ -892,7 +892,7 @@ void test_alt_tab_and_win_shortcuts() {
         desktop::ToplevelInfo b;
         b.id = 20;
         b.title = "Second Window";
-        b.app_id = "org.winlinux.ui-gallery";
+        b.app_id = "org.brisa.ui-gallery";
         b.activated = true;
         b.mru_seq = 5;
         tls.push_back(ui::move(b));
@@ -938,7 +938,7 @@ void test_alt_tab_and_win_shortcuts() {
     free(px);
 
     /* 2. Test compositor global Win shortcuts and Alt+Tab protocol events with a shell client. */
-    char tmp_dir[] = "/tmp/winlinux-keys-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-keys-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
 
@@ -1021,15 +1021,15 @@ void test_alt_tab_and_win_shortcuts() {
          * 8: ALT_TAB_CANCEL (Esc)
          */
         const uint32_t expected[] = {
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
-            ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_START,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_EXPLORER,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_LOCK,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT,
+            ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL,
         };
         if (hotkeys.size() != sizeof(expected) / sizeof(expected[0])) {
             _exit(10 + static_cast<int>(hotkeys.size()));
@@ -1183,7 +1183,7 @@ void test_window_snapping_and_snap_layouts() {
     click.y = first_tile.y + first_tile.h / 2;
     host.dispatch_pointer(click);
     assert(picked_id == 77);
-    assert(picked_zone == ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_HALF);
+    assert(picked_zone == ZBRISA_SHELL_V1_SNAP_ZONE_LEFT_HALF);
     assert(closed);
 
     const int32_t sw = desktop::SnapLayoutsView::PANEL_W;
@@ -1198,7 +1198,7 @@ void test_window_snapping_and_snap_layouts() {
     free(px);
 
     /* 3. End-to-end compositor snapping + shell_snap_toplevel + Maximize hover timer. */
-    char tmp_dir[] = "/tmp/winlinux-snap-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-snap-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
 
@@ -1251,8 +1251,8 @@ void test_window_snapping_and_snap_layouts() {
         if (shell.toplevels().size() != 1) _exit(3);
         uint32_t tid = shell.toplevels()[0].id;
 
-        /* Request LeftHalf snap over zwinlinux_shell_v1 and verify window resizes to 400 x (600-32). */
-        shell.snap(tid, ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_HALF);
+        /* Request LeftHalf snap over zbrisa_shell_v1 and verify window resizes to 400 x (600-32). */
+        shell.snap(tid, ZBRISA_SHELL_V1_SNAP_ZONE_LEFT_HALF);
         for (int i = 0; i < 10; i++) {
             app.roundtrip();
             win->present_if_needed();
@@ -1260,7 +1260,7 @@ void test_window_snapping_and_snap_layouts() {
         if (win->width() != 400 || win->height() != 600 - comp::SSD_TITLEBAR_HEIGHT) _exit(4);
 
         /* Request unsnap (None) and verify saved 300x200 size restores. */
-        shell.snap(tid, ZWINLINUX_SHELL_V1_SNAP_ZONE_NONE);
+        shell.snap(tid, ZBRISA_SHELL_V1_SNAP_ZONE_NONE);
         for (int i = 0; i < 10; i++) {
             app.roundtrip();
             win->present_if_needed();
@@ -1411,7 +1411,7 @@ void test_notifications_and_center() {
     assert(store.next_expire_ms() == 0);
 
     /* 2. NotifyServer Unix socket IPC: NOTIFY, COUNT, CLOSE, CLEAR. */
-    char tmp_dir[] = "/tmp/winlinux-notify-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-notify-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     char sock_path[96];
     snprintf(sock_path, sizeof(sock_path), "%s/notify.sock", tmp_dir);
@@ -1491,7 +1491,7 @@ void test_quick_settings_and_system_controls() {
     ui::set_theme(ui::ThemeMode::Light);
     ui::i18n().set_locale("en");
 
-    char tmp_dir[] = "/tmp/winlinux-qs-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-qs-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
 
     /* Create mock sysfs power_supply/BAT0 and backlight/panel0 directories. */
@@ -1644,12 +1644,12 @@ void test_session_lock_and_auth() {
 
     /* 1. LocalAuthBackend: default account + custom salted SHA-256 auth file. */
     desktop::LocalAuthBackend def_auth;
-    def_auth.load_default("/tmp/nonexistent-winlinux-auth.conf");
+    def_auth.load_default("/tmp/nonexistent-brisa-auth.conf");
     assert(def_auth.user_count() == 1);
-    assert(strcmp(def_auth.user_at(0)->username.c_str(), "winlinux") == 0);
-    assert(def_auth.authenticate("winlinux", ""));
+    assert(strcmp(def_auth.user_at(0)->username.c_str(), "brisa") == 0);
+    assert(def_auth.authenticate("brisa", ""));
 
-    char tmp_dir[] = "/tmp/winlinux-lock-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-lock-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     ui::String auth_path = ui::String::format("%s/auth.conf", tmp_dir);
     ui::String alice_hash = desktop::LocalAuthBackend::hash_password_hex("s1", "secret123");
@@ -1722,7 +1722,7 @@ void test_session_lock_and_auth() {
                                          uint32_t v) { lc.bind_global(r, n, iface, v); };
         app.on_before_present = [&]() { lc.present_if_needed(); };
         if (!app.connect("wayland-lock-test") || !lc.available()) _exit(1);
-        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "winlinux")) _exit(2);
+        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "brisa")) _exit(2);
         for (int i = 0; i < 10; i++) {
             app.roundtrip();
             lc.present_if_needed();
@@ -1779,7 +1779,7 @@ void test_session_lock_and_auth() {
                                          uint32_t v) { lc.bind_global(r, n, iface, v); };
         app.on_before_present = [&]() { lc.present_if_needed(); };
         if (!app.connect("wayland-lock-test") || !lc.available()) _exit(1);
-        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "winlinux")) _exit(2);
+        if (!lc.lock(app, def_auth, desktop::LockMode::Lock, "brisa")) _exit(2);
         for (int i = 0; i < 8; i++) {
             app.roundtrip();
             lc.present_if_needed();
@@ -1833,13 +1833,13 @@ void test_virtual_desktops_and_task_view() {
     desktop::ToplevelInfo t1;
     t1.id = 10;
     t1.title = "Editor";
-    t1.app_id = "org.winlinux.editor";
+    t1.app_id = "org.brisa.editor";
     t1.workspace_id = 1;
     tls.push_back(t1);
     desktop::ToplevelInfo t2;
     t2.id = 20;
     t2.title = "Terminal";
-    t2.app_id = "org.winlinux.terminal";
+    t2.app_id = "org.brisa.terminal";
     t2.workspace_id = 2;
     tls.push_back(t2);
 
@@ -1899,8 +1899,8 @@ void test_virtual_desktops_and_task_view() {
     assert(tv_canvas.get_pixel(400, 560) != 0);
     free(tpx);
 
-    /* 2. End-to-end compositor ext-workspace-v1 + zwinlinux_shell_v1 + Win+Ctrl shortcuts. */
-    char tmp_dir[] = "/tmp/winlinux-ws-XXXXXX";
+    /* 2. End-to-end compositor ext-workspace-v1 + zbrisa_shell_v1 + Win+Ctrl shortcuts. */
+    char tmp_dir[] = "/tmp/brisa-ws-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     setenv("XDG_RUNTIME_DIR", tmp_dir, 1);
 
@@ -1960,7 +1960,7 @@ void test_virtual_desktops_and_task_view() {
         for (int i = 0; i < 6; i++) app.roundtrip();
         if (ws.workspaces().size() != 2 || ws.active_workspace_id() != 2) _exit(6);
 
-        /* Move Win A to Desktop 2 via zwinlinux_shell_v1.move_toplevel_workspace. */
+        /* Move Win A to Desktop 2 via zbrisa_shell_v1.move_toplevel_workspace. */
         shell.move_to_workspace(tid_a, 2);
         for (int i = 0; i < 6; i++) app.roundtrip();
         const desktop::ToplevelInfo *tla = shell.find_toplevel(tid_a);

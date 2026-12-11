@@ -1,5 +1,5 @@
-#ifndef WINLINUX_NET_STATE_H
-#define WINLINUX_NET_STATE_H
+#ifndef BRISA_NET_STATE_H
+#define BRISA_NET_STATE_H
 
 #include <arpa/inet.h>
 #include <linux/if.h>

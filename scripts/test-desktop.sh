@@ -92,8 +92,8 @@ screendump() {
     fail "screendump did not produce $path"
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
-echo "[PASS] booted WinLinux for desktop shell test"
+wait_for "brisa> " "$BOOT_TIMEOUT"
+echo "[PASS] booted BrisaOS for desktop shell test"
 
 # 1. Start compositor at 800x600 software mode.
 printf 'compositor -m 800x600 -B sw -P sw -v -t 0 &\n' >&"$QIN"
@@ -215,7 +215,7 @@ echo "[PASS] Win key toggled Start menu open and closed"
 
 # 2d. Send a notification via notify-send and verify toast popup renders on screen.
 MARK=$(wc -c < "$LOG")
-printf 'notify-send -a TestApp "WinLinux Notice" "Toast works"\n' >&"$QIN"
+printf 'notify-send -a TestApp "BrisaOS Notice" "Toast works"\n' >&"$QIN"
 wait_log_since "$MARK" "[OK] desktop-shell: toast open count=1" "$STEP_TIMEOUT"
 wait_log_since "$MARK" "shm commit 340x84" "$STEP_TIMEOUT"
 echo "[PASS] notify-send displayed bottom-right toast popup (340x84)"
@@ -227,7 +227,7 @@ wait_log_since "$MARK" "[OK] desktop-shell: session locked mode=lock" "$STEP_TIM
 wait_log_since "$MARK" "shm commit 800x600" "$STEP_TIMEOUT"
 MARK=$(wc -c < "$LOG")
 mon_cmds "sendkey ret"
-wait_log_since "$MARK" "[OK] desktop-shell: session unlocked user=winlinux" "$STEP_TIMEOUT"
+wait_log_since "$MARK" "[OK] desktop-shell: session unlocked user=brisa" "$STEP_TIMEOUT"
 echo "[PASS] Win+L locked session and Enter unlocked cleanly"
 
 # 2f. Open Task View via Win+Tab, create & close a virtual desktop via Win+Ctrl+D / Win+Ctrl+F4.
@@ -250,7 +250,7 @@ printf 'kill %s\n' "$DS_PID" >&"$QIN"
 wait_for "[OK] desktop-shell: exiting" "$STEP_TIMEOUT"
 printf 'echo ds_stopped\n' >&"$QIN"
 wait_for "ds_stopped" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 
 # 3. Launch desktop-shell in Dark mode without desktop icons (--no-icons).
 printf 'desktop-shell --theme dark --no-icons -v &\n' >&"$QIN"
@@ -301,7 +301,7 @@ printf 'kill %s %s\n' "$DS_PID" "$COMP_PID" >&"$QIN"
 wait_for "[OK] compositor: exiting" "$STEP_TIMEOUT"
 printf 'echo comp_stopped\n' >&"$QIN"
 wait_for "comp_stopped" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

@@ -1,4 +1,4 @@
-# WinLinux App Descriptor
+# BrisaOS App Descriptor
 id = gfxdemo
 name = Graphics Demo
 name_es = Demo de gráficos

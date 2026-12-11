@@ -32,4 +32,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0015](0015-third-party-wayland-client.md) | Third-party Wayland client (`havoc` + `libxkbcommon`, static `musl`) | Accepted |
 | [0016](0016-mesa-gpu-build.md) | Mesa GPU build, dynamic linking, and CI testing (follow-up to 0012 for 8.14) | Accepted |
 | [0017](0017-ui-toolkit.md) | UI toolkit (own retained-mode toolkit on `gfx`, `libwayland-client` and `libxkbcommon`) | Accepted |
-| [0018](0018-virtual-desktops.md) | Virtual desktops in 1.0 (`ext-workspace-v1`, `zwinlinux_shell_v1`, and Task View) | Accepted |
+| [0018](0018-virtual-desktops.md) | Virtual desktops in 1.0 (`ext-workspace-v1`, `zbrisa_shell_v1`, and Task View) | Accepted |

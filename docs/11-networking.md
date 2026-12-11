@@ -1,6 +1,6 @@
 # Networking
 
-This document describes how WinLinux configures and manages networking (roadmap Phase 6, milestone `v0.7`): interface setup, DHCPv4, DNS resolution, network diagnostics and HTTP/HTTPS transfer, TLS trust, the network manager daemon, and the default `nf_tables` firewall.
+This document describes how BrisaOS configures and manages networking (roadmap Phase 6, milestone `v0.7`): interface setup, DHCPv4, DNS resolution, network diagnostics and HTTP/HTTPS transfer, TLS trust, the network manager daemon, and the default `nf_tables` firewall.
 
 ---
 
@@ -47,7 +47,7 @@ Shared netlink operations used by `dhcpc` and `netd` live in [`src/net/nl.h`](..
 
 ## DHCPv4 Client (`/sbin/dhcpc`)
 
-Per [ADR 0007](decisions/0007-dhcp-client.md), WinLinux implements its own minimal RFC 2131 DHCPv4 client in [`src/net/dhcp.c`](../src/net/dhcp.c) (packet encoding/decoding and UDP/IPv4 framing) and [`src/net/dhcpc.c`](../src/net/dhcpc.c) (state machine and daemon).
+Per [ADR 0007](decisions/0007-dhcp-client.md), BrisaOS implements its own minimal RFC 2131 DHCPv4 client in [`src/net/dhcp.c`](../src/net/dhcp.c) (packet encoding/decoding and UDP/IPv4 framing) and [`src/net/dhcpc.c`](../src/net/dhcpc.c) (state machine and daemon).
 
 - **Discovery (`DORA`):** uses `AF_PACKET` (`SOCK_DGRAM`, `ETH_P_IP`) bound to the target `ifindex` so discovery and lease selection work before an IP address or `255.255.255.255` route exists on the interface, and without interfering with other interfaces.
 - **Renewal:** sleeps until `T1` (defaulting to 50% of lease time; `SIGUSR1` triggers immediate renewal), sends unicast `DHCPREQUEST` to `server_id`, and falls back to full `DORA` if renewal fails.
@@ -58,7 +58,7 @@ Per [ADR 0007](decisions/0007-dhcp-client.md), WinLinux implements its own minim
 
 ## DNS Resolution
 
-- [`etc/hosts`](../etc/hosts) provides static `localhost` (`127.0.0.1`, `::1`) and `winlinux` mappings so local resolution works offline.
+- [`etc/hosts`](../etc/hosts) provides static `localhost` (`127.0.0.1`, `::1`) and `brisa` mappings so local resolution works offline.
 - `/etc/resolv.conf` is a symlink to `/run/resolv.conf` (writable `tmpfs`), allowing `dhcpc` to update DNS configuration even if `/` is mounted read-only during recovery.
 - `musl`'s `getaddrinfo()` reads `/etc/hosts` and up to 3 `nameserver` entries from `/etc/resolv.conf` ([ADR 0003](decisions/0003-c-library.md)).
 - [`src/utils/nslookup.c`](../src/utils/nslookup.c) (`/bin/nslookup HOST`) resolves hostnames through `getaddrinfo()` and prints every IPv4/IPv6 address returned.
@@ -88,7 +88,7 @@ Per [ADR 0007](decisions/0007-dhcp-client.md), WinLinux implements its own minim
 
 ## Default Firewall (`fwctl` and `nf_tables`)
 
-WinLinux enables `CONFIG_NF_TABLES`, `CONFIG_NF_TABLES_INET`, `CONFIG_NFT_CT`, `CONFIG_NFT_REJECT`, and `CONFIG_NFT_REJECT_INET` in [`kernel/minimal.config`](../kernel/minimal.config). Instead of bundling external `nftables`/`libnftnl` packages, [`src/net/fwrule.c`](../src/net/fwrule.c) and [`src/net/fwctl.c`](../src/net/fwctl.c) (`/sbin/fwctl`) talk directly to `NETLINK_NETFILTER` (`NFNL_SUBSYS_NFTABLES`) using atomic netlink batches.
+BrisaOS enables `CONFIG_NF_TABLES`, `CONFIG_NF_TABLES_INET`, `CONFIG_NFT_CT`, `CONFIG_NFT_REJECT`, and `CONFIG_NFT_REJECT_INET` in [`kernel/minimal.config`](../kernel/minimal.config). Instead of bundling external `nftables`/`libnftnl` packages, [`src/net/fwrule.c`](../src/net/fwrule.c) and [`src/net/fwctl.c`](../src/net/fwctl.c) (`/sbin/fwctl`) talk directly to `NETLINK_NETFILTER` (`NFNL_SUBSYS_NFTABLES`) using atomic netlink batches.
 
 At boot, [`etc/services.d/firewall.conf`](../etc/services.d/firewall.conf) runs `/sbin/fwctl apply`, creating the `inet` table `filter`:
 

@@ -5,7 +5,7 @@
 #include "widgets.hpp"
 
 #include <linux/input-event-codes.h>
-#include <winlinux-shell-v1-client-protocol.h>
+#include <brisa-shell-v1-client-protocol.h>
 
 namespace desktop {
 
@@ -54,33 +54,33 @@ void SnapLayoutsView::rebuild_tiles() {
     int32_t gx0 = bounds_.x + PAD;
     int32_t gy0 = bounds_.y + PAD;
     int32_t half_w = (gw - g) / 2;
-    add(gx0, gy0, half_w, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_HALF);
-    add(gx0 + half_w + g, gy0, gw - half_w - g, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_RIGHT_HALF);
+    add(gx0, gy0, half_w, gh, ZBRISA_SHELL_V1_SNAP_ZONE_LEFT_HALF);
+    add(gx0 + half_w + g, gy0, gw - half_w - g, gh, ZBRISA_SHELL_V1_SNAP_ZONE_RIGHT_HALF);
 
     /* Group 1 (top-right): 67 / 33 split. */
     int32_t gx1 = gx0 + gw + GROUP_GAP_X;
     int32_t gy1 = gy0;
     int32_t w67 = ((gw - g) * 2) / 3;
-    add(gx1, gy1, w67, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_TWO_THIRDS);
-    add(gx1 + w67 + g, gy1, gw - w67 - g, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_RIGHT_ONE_THIRD);
+    add(gx1, gy1, w67, gh, ZBRISA_SHELL_V1_SNAP_ZONE_LEFT_TWO_THIRDS);
+    add(gx1 + w67 + g, gy1, gw - w67 - g, gh, ZBRISA_SHELL_V1_SNAP_ZONE_RIGHT_ONE_THIRD);
 
     /* Group 2 (bottom-left): 3 equal columns. */
     int32_t gx2 = gx0;
     int32_t gy2 = gy0 + gh + GROUP_GAP_Y;
     int32_t tw = (gw - g * 2) / 3;
-    add(gx2, gy2, tw, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_LEFT_THIRD);
-    add(gx2 + tw + g, gy2, tw, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_CENTER_THIRD);
-    add(gx2 + (tw + g) * 2, gy2, gw - (tw + g) * 2, gh, ZWINLINUX_SHELL_V1_SNAP_ZONE_RIGHT_THIRD);
+    add(gx2, gy2, tw, gh, ZBRISA_SHELL_V1_SNAP_ZONE_LEFT_THIRD);
+    add(gx2 + tw + g, gy2, tw, gh, ZBRISA_SHELL_V1_SNAP_ZONE_CENTER_THIRD);
+    add(gx2 + (tw + g) * 2, gy2, gw - (tw + g) * 2, gh, ZBRISA_SHELL_V1_SNAP_ZONE_RIGHT_THIRD);
 
     /* Group 3 (bottom-right): 4 quadrants. */
     int32_t gx3 = gx1;
     int32_t gy3 = gy2;
     int32_t qh = (gh - g) / 2;
-    add(gx3, gy3, half_w, qh, ZWINLINUX_SHELL_V1_SNAP_ZONE_TOP_LEFT);
-    add(gx3 + half_w + g, gy3, gw - half_w - g, qh, ZWINLINUX_SHELL_V1_SNAP_ZONE_TOP_RIGHT);
-    add(gx3, gy3 + qh + g, half_w, gh - qh - g, ZWINLINUX_SHELL_V1_SNAP_ZONE_BOTTOM_LEFT);
+    add(gx3, gy3, half_w, qh, ZBRISA_SHELL_V1_SNAP_ZONE_TOP_LEFT);
+    add(gx3 + half_w + g, gy3, gw - half_w - g, qh, ZBRISA_SHELL_V1_SNAP_ZONE_TOP_RIGHT);
+    add(gx3, gy3 + qh + g, half_w, gh - qh - g, ZBRISA_SHELL_V1_SNAP_ZONE_BOTTOM_LEFT);
     add(gx3 + half_w + g, gy3 + qh + g, gw - half_w - g, gh - qh - g,
-        ZWINLINUX_SHELL_V1_SNAP_ZONE_BOTTOM_RIGHT);
+        ZBRISA_SHELL_V1_SNAP_ZONE_BOTTOM_RIGHT);
 }
 
 int32_t SnapLayoutsView::hit_test_tile(int32_t x, int32_t y) const {

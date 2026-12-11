@@ -111,11 +111,11 @@ static void test_font_loading_and_metrics(void) {
     assert(regular.ascent() > 8 && regular.descent() > 0);
     assert(regular.line_height() >= regular.ascent() + regular.descent());
 
-    gfx::TextMetrics m16 = regular.measure_text("WinLinux");
+    gfx::TextMetrics m16 = regular.measure_text("BrisaOS");
     assert(m16.width > 30 && m16.line_count == 1 && m16.height == regular.line_height());
 
     assert(regular.set_pixel_size(32));
-    gfx::TextMetrics m32 = regular.measure_text("WinLinux");
+    gfx::TextMetrics m32 = regular.measure_text("BrisaOS");
     assert(m32.width > m16.width + 20);
 
     gfx::Font semibold;
@@ -198,7 +198,7 @@ static void test_utf8_wrapping_alignment_clipping(void) {
     gfx::TextOptions wrap{};
     wrap.max_width = 100;
     gfx::TextMetrics wm =
-        font.measure_text("WinLinux renders clean antialiased UTF-8 text with wrapping.", wrap);
+        font.measure_text("BrisaOS renders clean antialiased UTF-8 text with wrapping.", wrap);
     assert(wm.line_count >= 3);
     assert(wm.width <= 100);
 
@@ -230,7 +230,7 @@ static void test_utf8_wrapping_alignment_clipping(void) {
     /* Clipping strictly blocks writes outside clip rectangle. */
     c.clear(gfx::Color::rgb(20, 24, 30));
     c.set_clip(gfx::Rect{20, 10, 60, 24});
-    font.draw_text(c, 5, 5, "Clipped WinLinux text that extends past clip bounds",
+    font.draw_text(c, 5, 5, "Clipped BrisaOS text that extends past clip bounds",
                    gfx::Color::rgb(255, 255, 255));
     uint32_t bg = gfx::Color::rgb(20, 24, 30).to_argb();
     for (int32_t y = 0; y < 120; y++) {
@@ -257,7 +257,7 @@ static void render_scene_text_layout(uint32_t *buf) {
     c.stroke_rounded_rect(gfx::Rect{6, 6, SCENE_W - 12, SCENE_H - 12}, 8, 1,
                           gfx::Color::rgba(140, 180, 255, 160));
 
-    title_font.draw_text(c, 16, 14, "WinLinux \xc3\x97 AV To", gfx::Color::rgb(245, 248, 255));
+    title_font.draw_text(c, 16, 14, "BrisaOS \xc3\x97 AV To", gfx::Color::rgb(245, 248, 255));
 
     gfx::TextOptions body_opts{};
     body_opts.max_width = SCENE_W - 32;

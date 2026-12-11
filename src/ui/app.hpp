@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_APP_HPP
-#define WINLINUX_UI_APP_HPP
+#ifndef BRISA_UI_APP_HPP
+#define BRISA_UI_APP_HPP
 
 #include "base.hpp"
 #include "event.hpp"
@@ -67,8 +67,8 @@ enum PopupConstraint : uint32_t {
 };
 
 struct WindowOptions {
-    const char *title = "WinLinux";
-    const char *app_id = "org.winlinux.app";
+    const char *title = "BrisaOS";
+    const char *app_id = "org.brisa.app";
     int32_t width = 640;
     int32_t height = 480;
     int32_t min_width = 0;
@@ -126,7 +126,7 @@ struct LayerSurfaceOptions {
     int32_t margin_bottom = 0;
     int32_t margin_left = 0;
     LayerKeyboard keyboard = LayerKeyboard::None;
-    const char *ns = "winlinux-shell";
+    const char *ns = "brisa-shell";
     bool transparent = true;
     bool bind_output = false;
     size_t output_index = 0;

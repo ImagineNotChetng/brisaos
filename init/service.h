@@ -1,5 +1,5 @@
-#ifndef WINLINUX_SERVICE_H
-#define WINLINUX_SERVICE_H
+#ifndef BRISA_SERVICE_H
+#define BRISA_SERVICE_H
 
 #include <stddef.h>
 #include <sys/types.h>

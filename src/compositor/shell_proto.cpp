@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <winlinux-shell-v1-server-protocol.h>
+#include <brisa-shell-v1-server-protocol.h>
 
 namespace comp {
 
@@ -18,15 +18,15 @@ void Compositor::init_shell_proto_globals() {
     foreign_toplevel_list_global_ =
         wl_global_create(display_, &ext_foreign_toplevel_list_v1_interface, 1, this,
                          &Compositor::bind_foreign_toplevel_list);
-    winlinux_shell_global_ =
-        wl_global_create(display_, &zwinlinux_shell_v1_interface, 1, this,
-                         &Compositor::bind_winlinux_shell);
+    brisa_shell_global_ =
+        wl_global_create(display_, &zbrisa_shell_v1_interface, 1, this,
+                         &Compositor::bind_brisa_shell);
 }
 
 void Compositor::destroy_shell_proto_globals() {
-    if (winlinux_shell_global_) {
-        wl_global_destroy(winlinux_shell_global_);
-        winlinux_shell_global_ = nullptr;
+    if (brisa_shell_global_) {
+        wl_global_destroy(brisa_shell_global_);
+        brisa_shell_global_ = nullptr;
     }
     if (foreign_toplevel_list_global_) {
         wl_global_destroy(foreign_toplevel_list_global_);
@@ -90,15 +90,15 @@ void Compositor::send_shell_state_to(struct wl_resource *shell_res, SurfaceRecor
     }
     XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
     uint32_t flags = 0;
-    if (tl->activated) flags |= ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_ACTIVATED;
-    if (tl->minimized) flags |= ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_MINIMIZED;
-    if (tl->maximized) flags |= ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_MAXIMIZED;
-    if (tl->fullscreen) flags |= ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_FULLSCREEN;
+    if (tl->activated) flags |= ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_ACTIVATED;
+    if (tl->minimized) flags |= ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_MINIMIZED;
+    if (tl->maximized) flags |= ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_MAXIMIZED;
+    if (tl->fullscreen) flags |= ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_FULLSCREEN;
 
     OutputSlot *out = output_for_surface(surf);
     uint32_t out_id = out ? out->id : 0;
     uint32_t ws_id = tl->workspace_id > 0 ? tl->workspace_id : 1u;
-    zwinlinux_shell_v1_send_toplevel_state(shell_res, surf->id, tl->title, tl->app_id, flags,
+    zbrisa_shell_v1_send_toplevel_state(shell_res, surf->id, tl->title, tl->app_id, flags,
                                            out_id, ws_id);
 }
 
@@ -156,7 +156,7 @@ void Compositor::notify_shell_toplevel_closed(SurfaceRecord *surf) {
     ResourceNode *sn = nullptr;
     wl_list_for_each(sn, &shell_clients_, link) {
         if (sn->resource) {
-            zwinlinux_shell_v1_send_toplevel_closed(sn->resource, surf->id);
+            zbrisa_shell_v1_send_toplevel_closed(sn->resource, surf->id);
         }
     }
 }
@@ -203,7 +203,7 @@ void Compositor::set_show_desktop(bool enable) {
     ResourceNode *sn = nullptr;
     wl_list_for_each(sn, &shell_clients_, link) {
         if (sn->resource) {
-            zwinlinux_shell_v1_send_show_desktop_changed(sn->resource,
+            zbrisa_shell_v1_send_show_desktop_changed(sn->resource,
                                                          show_desktop_active_ ? 1u : 0u);
         }
     }
@@ -213,7 +213,7 @@ void Compositor::broadcast_shell_hotkey(uint32_t action, uint32_t modifiers) {
     ResourceNode *sn = nullptr;
     wl_list_for_each(sn, &shell_clients_, link) {
         if (sn->resource) {
-            zwinlinux_shell_v1_send_hotkey(sn->resource, action, modifiers);
+            zbrisa_shell_v1_send_hotkey(sn->resource, action, modifiers);
         }
     }
 }
@@ -223,7 +223,7 @@ void Compositor::broadcast_shell_snap_hover(uint32_t toplevel_id, int32_t x, int
     ResourceNode *sn = nullptr;
     wl_list_for_each(sn, &shell_clients_, link) {
         if (sn->resource) {
-            zwinlinux_shell_v1_send_snap_hover(sn->resource, toplevel_id, x, y, w, h,
+            zbrisa_shell_v1_send_snap_hover(sn->resource, toplevel_id, x, y, w, h,
                                                active ? 1u : 0u);
         }
     }
@@ -326,14 +326,14 @@ void Compositor::on_foreign_handle_destroy(struct wl_resource *resource) {
     free(hn);
 }
 
-/* ---------------- zwinlinux_shell_v1 callbacks ---------------- */
+/* ---------------- zbrisa_shell_v1 callbacks ---------------- */
 
-void Compositor::bind_winlinux_shell(struct wl_client *client, void *data, uint32_t version,
+void Compositor::bind_brisa_shell(struct wl_client *client, void *data, uint32_t version,
                                      uint32_t id) {
     auto *self = static_cast<Compositor *>(data);
     uint32_t ver = version < 1u ? version : 1u;
     struct wl_resource *res =
-        wl_resource_create(client, &zwinlinux_shell_v1_interface, static_cast<int>(ver), id);
+        wl_resource_create(client, &zbrisa_shell_v1_interface, static_cast<int>(ver), id);
     if (!res) {
         wl_client_post_no_memory(client);
         return;
@@ -348,7 +348,7 @@ void Compositor::bind_winlinux_shell(struct wl_client *client, void *data, uint3
     node->resource = res;
     wl_list_insert(self->shell_clients_.prev, &node->link);
 
-    static struct zwinlinux_shell_v1_interface impl;
+    static struct zbrisa_shell_v1_interface impl;
     static bool ready = false;
     if (!ready) {
         memset(&impl, 0, sizeof(impl));
@@ -379,7 +379,7 @@ void Compositor::bind_winlinux_shell(struct wl_client *client, void *data, uint3
             self->send_shell_state_to(res, surf);
         }
     }
-    zwinlinux_shell_v1_send_show_desktop_changed(res, self->show_desktop_active_ ? 1u : 0u);
+    zbrisa_shell_v1_send_show_desktop_changed(res, self->show_desktop_active_ ? 1u : 0u);
 }
 
 void Compositor::shell_activate_toplevel(struct wl_client *client, struct wl_resource *resource,
@@ -410,7 +410,7 @@ void Compositor::shell_activate_toplevel(struct wl_client *client, struct wl_res
         ResourceNode *sn = nullptr;
         wl_list_for_each(sn, &self->shell_clients_, link) {
             if (sn->resource) {
-                zwinlinux_shell_v1_send_show_desktop_changed(sn->resource, 0u);
+                zbrisa_shell_v1_send_show_desktop_changed(sn->resource, 0u);
             }
         }
     }

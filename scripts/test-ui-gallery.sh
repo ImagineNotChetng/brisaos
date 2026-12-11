@@ -30,7 +30,7 @@ stop_compositor() {
     sleep 0.2
     ss_send "echo comp_stopped"
     ss_wait_for "comp_stopped"
-    ss_wait_for "winlinux> "
+    ss_wait_for "brisa> "
 }
 
 capture_gallery() {
@@ -46,7 +46,7 @@ capture_gallery() {
     ss_wait_for "[COMP] client disconnected"
     ss_send "echo gallery_done"
     ss_wait_for "gallery_done"
-    ss_wait_for "winlinux> "
+    ss_wait_for "brisa> "
 }
 
 ss_init "ui-gallery"

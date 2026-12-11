@@ -1,4 +1,4 @@
-# WinLinux UI Toolkit — Español (es) string catalog
+# BrisaOS UI Toolkit — Español (es) string catalog
 
 common.ok = Aceptar
 common.cancel = Cancelar
@@ -28,7 +28,7 @@ menu.view = Ver
 menu.help = Ayuda
 menu.new = Nuevo
 menu.exit = Salir
-menu.about = Acerca de WinLinux
+menu.about = Acerca de BrisaOS
 
 theme.light = Claro
 theme.dark = Oscuro
@@ -44,7 +44,7 @@ items.one = {0} elemento
 items.other = {0} elementos
 status.selected = En {1} se seleccionó {0}
 
-gallery.title = Galería de UI de WinLinux
+gallery.title = Galería de UI de BrisaOS
 gallery.subtitle = Kit de controles nativo en C++ inspirado en Fluent
 gallery.section.buttons = Botones e interruptores
 gallery.section.inputs = Texto y selección

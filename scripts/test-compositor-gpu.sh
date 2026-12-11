@@ -12,7 +12,7 @@ SW_PPM="$BUILD_DIR/test-comp-gpu-sw.ppm"
 GL_PPM="$BUILD_DIR/test-comp-gpu-gl.ppm"
 GL_PNG="$BUILD_DIR/test-comp-gpu-gl.png"
 DIFF_PNG="$BUILD_DIR/test-comp-gpu-diff.png"
-OVERLAY_STAGE="/tmp/winlinux-test-comp-gpu-overlay"
+OVERLAY_STAGE="/tmp/brisa-test-comp-gpu-overlay"
 OVERLAY_CPIO="$BUILD_DIR/test-comp-gpu-overlay.cpio.gz"
 TEST_INITRAMFS="$BUILD_DIR/test-compositor-gpu.cpio.gz"
 BOOT_TIMEOUT=180
@@ -74,7 +74,7 @@ wait_for() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -238,7 +238,7 @@ run_parity_scene() {
 
     printf 'kill %s %s %s; wait %s 2>/dev/null || true\n' "$c1_pid" "$c2_pid" "$comp_pid" "$comp_pid" >&"$QIN"
     wait_for "[OK] compositor: exiting (flips=" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     check_command "ls /run/user/0 | grep wayland-0 || echo socket_unlinked" "socket_unlinked"
 }
 
@@ -254,7 +254,7 @@ coproc QEMU_SW {
 VM_PID=$QEMU_SW_PID
 exec {QOUT}<&"${QEMU_SW[0]}" {QIN}>&"${QEMU_SW[1]}"
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted plain virtio-gpu for software fallback check"
 
 check_command "ls /lib/ld-musl-x86_64.so.1 /lib/libEGL.so.1 /lib/libGLESv2.so.2 /lib/libgbm.so.1 /lib/gbm/dri_gbm.so" "dri_gbm.so"
@@ -286,7 +286,7 @@ if [ -r "${RENDER_NODES[0]:-}" ] && [ -w "${RENDER_NODES[0]:-}" ] && \
     GL_DISPLAY_ARGS=(-display egl-headless)
 elif [ -n "${DISPLAY:-}" ] || [ -S /mnt/wslg/.X11-unix/X0 ]; then
     GL_X11_DISPLAY="${DISPLAY:-:0}"
-    GL_WIN_NAME="winlinux-gpu-$$"
+    GL_WIN_NAME="brisa-gpu-$$"
     GL_CAPTURE_MODE="x11"
     GL_DISPLAY_ARGS=(-name "$GL_WIN_NAME" -display sdl,gl=on)
     GL_ENV=(env "DISPLAY=$GL_X11_DISPLAY" "SDL_VIDEODRIVER=x11" "LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}")
@@ -307,7 +307,7 @@ coproc QEMU_GL {
 VM_PID=$QEMU_GL_PID
 exec {QOUT}<&"${QEMU_GL[0]}" {QIN}>&"${QEMU_GL[1]}"
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted virtio-gpu-gl (${GL_DISPLAY_ARGS[*]})"
 
 check_command "compositor -B sw -m 800x600 -P sw -t 1" "backend=sw"

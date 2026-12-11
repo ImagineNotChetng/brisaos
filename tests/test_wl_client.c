@@ -757,7 +757,7 @@ int main(int argc, char **argv) {
         xdg_surface_add_listener(st.xdg_surf, &xdg_surface_listener, &st);
         st.xdg_toplevel = xdg_surface_get_toplevel(st.xdg_surf);
         xdg_toplevel_add_listener(st.xdg_toplevel, &xdg_toplevel_listener, &st);
-        xdg_toplevel_set_title(st.xdg_toplevel, title ? title : "WinLinux Window");
+        xdg_toplevel_set_title(st.xdg_toplevel, title ? title : "BrisaOS Window");
         if (st.deco_mgr) {
             st.xdg_deco = zxdg_decoration_manager_v1_get_toplevel_decoration(st.deco_mgr,
                                                                              st.xdg_toplevel);
@@ -778,7 +778,7 @@ int main(int argc, char **argv) {
 
     int32_t stride = buf_w * 4;
     shm_size = (size_t)stride * (size_t)buf_h;
-    shm_fd = memfd_create("winlinux-wl-client", MFD_CLOEXEC);
+    shm_fd = memfd_create("brisa-wl-client", MFD_CLOEXEC);
     if (shm_fd < 0 || ftruncate(shm_fd, (off_t)shm_size) < 0) {
         printf("[ERR] wl_client: memfd_create/ftruncate failed: %s\n", strerror(errno));
         goto cleanup;
@@ -880,7 +880,7 @@ int main(int argc, char **argv) {
         int32_t pw = st.popup_w > 0 ? st.popup_w : 100;
         int32_t ph = st.popup_h > 0 ? st.popup_h : 60;
         st.popup_shm_size = (size_t)pw * (size_t)ph * 4u;
-        st.popup_shm_fd = memfd_create("winlinux-wl-popup", MFD_CLOEXEC);
+        st.popup_shm_fd = memfd_create("brisa-wl-popup", MFD_CLOEXEC);
         if (st.popup_shm_fd < 0 || ftruncate(st.popup_shm_fd, (off_t)st.popup_shm_size) < 0) {
             goto cleanup;
         }

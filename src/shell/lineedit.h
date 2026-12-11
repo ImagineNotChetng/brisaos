@@ -1,5 +1,5 @@
-#ifndef WINLINUX_SHELL_LINEEDIT_H
-#define WINLINUX_SHELL_LINEEDIT_H
+#ifndef BRISA_SHELL_LINEEDIT_H
+#define BRISA_SHELL_LINEEDIT_H
 
 #include <stddef.h>
 

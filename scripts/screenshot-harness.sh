@@ -65,7 +65,7 @@ ss_vm_start() {
     exec {SS_QOUT}<&"${SS_QEMU[0]}" {SS_QIN}>&"${SS_QEMU[1]}"
     trap ss_cleanup EXIT
 
-    ss_wait_for "winlinux> " "$SS_BOOT_TIMEOUT"
+    ss_wait_for "brisa> " "$SS_BOOT_TIMEOUT"
     echo "[PASS] booted to shell prompt with virtio-gpu"
 }
 

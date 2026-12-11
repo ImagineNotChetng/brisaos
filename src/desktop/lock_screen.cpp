@@ -28,8 +28,8 @@ LockScreenView::LockScreenView()
       password_box_(nullptr),
       submit_btn_(nullptr),
       mode_(LockMode::Lock),
-      selected_user_("winlinux"),
-      display_name_("WinLinux User"),
+      selected_user_("brisa"),
+      display_name_("BrisaOS User"),
       password_required_(false),
       power_open_(false),
       hovered_hc_(false),
@@ -63,7 +63,7 @@ void LockScreenView::configure(LockMode mode, const char *active_user) {
     password_box_->set_placeholder(ui::tr("lock.password_placeholder"));
     submit_btn_->set_label(ui::tr(mode == LockMode::Login ? "lock.sign_in" : "lock.unlock"));
 
-    selected_user_ = (active_user && active_user[0]) ? active_user : "winlinux";
+    selected_user_ = (active_user && active_user[0]) ? active_user : "brisa";
     display_name_ = selected_user_;
     password_required_ = false;
 

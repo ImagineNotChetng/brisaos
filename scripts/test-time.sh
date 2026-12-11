@@ -50,13 +50,13 @@ wait_for() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
 wait_for "[OK] System clock set from RTC: 2031-06-15 10:00" "$BOOT_TIMEOUT"
 echo "[PASS] init set the system clock from the RTC"
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 
 check_command "date -u +%Y-%m-%d" "2031-06-15"
 check_command "date" "UTC 2031"

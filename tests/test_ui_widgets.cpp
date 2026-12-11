@@ -63,7 +63,7 @@ void test_basic_controls() {
     col->set_padding(ui::Insets::all(12));
     col->set_gap(8);
 
-    auto *lbl = new ui::Label("Hello WinLinux", ui::TextStyle::Title);
+    auto *lbl = new ui::Label("Hello BrisaOS", ui::TextStyle::Title);
     auto *btn = new ui::Button("Click Me", ui::ButtonVariant::Accent);
     int clicks = 0;
     btn->on_click = [&]() { clicks++; };

@@ -1,5 +1,5 @@
-#ifndef WINLINUX_COMPOSITOR_XKB_KEYMAP_HPP
-#define WINLINUX_COMPOSITOR_XKB_KEYMAP_HPP
+#ifndef BRISA_COMPOSITOR_XKB_KEYMAP_HPP
+#define BRISA_COMPOSITOR_XKB_KEYMAP_HPP
 
 #include "keymap.h"
 
@@ -7,7 +7,7 @@
 
 namespace comp {
 
-/* Generates a valid XKB v1 text keymap from WinLinux's gfx_keymap (.map table) into out_buf.
+/* Generates a valid XKB v1 text keymap from BrisaOS's gfx_keymap (.map table) into out_buf.
  * Returns the byte length excluding NUL terminator (0 on truncation or error).
  */
 size_t generate_xkb_keymap(const struct gfx_keymap *km, char *out_buf, size_t out_cap);

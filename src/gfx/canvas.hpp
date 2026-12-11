@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_CANVAS_HPP
-#define WINLINUX_GFX_CANVAS_HPP
+#ifndef BRISA_GFX_CANVAS_HPP
+#define BRISA_GFX_CANVAS_HPP
 
 #include <stddef.h>
 #include <stdint.h>

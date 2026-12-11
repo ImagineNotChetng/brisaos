@@ -129,7 +129,7 @@ bool execute_power_action(PowerAction action, const char *sleep_path, pid_t init
 
 StartMenuView::StartMenuView()
     : search_box_(nullptr),
-      username_("winlinux"),
+      username_("brisa"),
       showing_all_(false),
       power_menu_open_(false),
       scroll_y_(0),
@@ -166,7 +166,7 @@ void StartMenuView::set_apps(const ui::Vec<StartAppEntry> &apps) {
 }
 
 void StartMenuView::set_username(const char *name) {
-    username_.assign((name && name[0]) ? name : "winlinux");
+    username_.assign((name && name[0]) ? name : "brisa");
     invalidate();
 }
 

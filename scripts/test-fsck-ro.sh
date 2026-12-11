@@ -4,7 +4,7 @@ set -u
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-TEST_STAGE="/tmp/winlinux-test-fsck-ro"
+TEST_STAGE="/tmp/brisa-test-fsck-ro"
 TEST_INITRAMFS="$BUILD_DIR/test-fsck-ro.cpio.gz"
 LOG="$BUILD_DIR/test-fsck-ro.log"
 BOOT_TIMEOUT=180
@@ -40,10 +40,10 @@ coproc QEMU {
         -m 512M \
         -kernel "$BUILD_DIR/bzImage" \
         -initrd "$TEST_INITRAMFS" \
-        -drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio" \
+        -drive "file=$BUILD_DIR/brisa.img,format=raw,if=virtio" \
         -snapshot \
         -nographic \
-        -append "console=ttyS0 root=LABEL=winlinux-root rw" 2>&1
+        -append "console=ttyS0 root=LABEL=brisa-root rw" 2>&1
 }
 VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
@@ -72,17 +72,17 @@ wait_for() {
 
 wait_for "[ERR] Filesystem check failed (/dev/vda2); mounting read-only" "$BOOT_TIMEOUT"
 echo "[PASS] fsck failure triggered read-only fallback"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] system booted to shell in read-only fallback"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
 wait_for "/ ext4 ro," "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] / is mounted read-only (ro)"
 
 printf 'touch /ro_probe; echo rc:$?\n' >&"$QIN"
 wait_for "rc:1" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] writes to / fail on read-only fallback"
 
 printf 'poweroff\n' >&"$QIN"

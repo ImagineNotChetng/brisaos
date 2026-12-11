@@ -27,7 +27,7 @@ PLUTOSVG_URL="https://github.com/sammycage/plutosvg/archive/refs/tags/v${PLUTOSV
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 OUT_DIR="$BUILD_DIR/imagelibs"
-WORK_DIR="${IMAGELIBS_WORK_DIR:-$HOME/.cache/winlinux-imagelibs}"
+WORK_DIR="${IMAGELIBS_WORK_DIR:-$HOME/.cache/brisa-imagelibs}"
 
 if [ -f "$OUT_DIR/lib/libz.a" ] && [ -f "$OUT_DIR/lib/libpng.a" ] && \
    [ -f "$OUT_DIR/lib/libjpeg.a" ] && [ -f "$OUT_DIR/lib/libplutovg.a" ] && \

@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DEVD_RULES_H
-#define WINLINUX_DEVD_RULES_H
+#ifndef BRISA_DEVD_RULES_H
+#define BRISA_DEVD_RULES_H
 
 #include <stddef.h>
 #include <sys/types.h>

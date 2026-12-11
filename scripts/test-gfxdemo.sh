@@ -60,7 +60,7 @@ wait_for() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -85,7 +85,7 @@ screendump() {
     fail "screendump did not produce $path"
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt with virtio-gpu"
 
 # Launch gfxdemo at 800x600 with software cursor so screendump captures window + text + cursor.
@@ -108,7 +108,7 @@ screendump "$DUMP2"
 # Release button and exit via Esc key over PS/2 keyboard.
 mon_cmds "mouse_button 0" "sendkey esc"
 wait_for "[OK] gfxdemo: exiting" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Verify both captured screendumps (dimensions, window move, text ink, cursor, click accent).

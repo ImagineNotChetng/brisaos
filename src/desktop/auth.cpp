@@ -189,14 +189,14 @@ void LocalAuthBackend::load_default(const char *override_path) {
     if (override_path && override_path[0] && load_file(override_path)) {
         return;
     }
-    if (load_file("/etc/winlinux-auth.conf")) {
+    if (load_file("/etc/brisa-auth.conf")) {
         return;
     }
     /* Local single-user default until Phase 12.1 multi-user /etc/shadow lands. */
     records_.clear();
     Record def;
-    def.info.username = "winlinux";
-    def.info.display_name = "WinLinux User";
+    def.info.username = "brisa";
+    def.info.display_name = "BrisaOS User";
     def.info.password_required = false;
     records_.push_back(ui::move(def));
 }

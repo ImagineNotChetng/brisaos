@@ -27,7 +27,7 @@ BUILD_DIR="$PROJECT_ROOT/build"
 FT_OUT="$BUILD_DIR/freetype"
 HB_OUT="$BUILD_DIR/harfbuzz"
 FONTS_OUT="$BUILD_DIR/fonts"
-WORK_DIR="${TEXT_DEPS_WORK_DIR:-$HOME/.cache/winlinux-text}"
+WORK_DIR="${TEXT_DEPS_WORK_DIR:-$HOME/.cache/brisa-text}"
 
 if [ -f "$FT_OUT/lib/libfreetype.a" ] && [ -f "$FT_OUT/include/ft2build.h" ] && \
    [ -f "$HB_OUT/lib/libharfbuzz.a" ] && [ -f "$HB_OUT/include/hb.h" ] && \

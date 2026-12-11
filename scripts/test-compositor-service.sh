@@ -15,7 +15,7 @@ LOG="$BUILD_DIR/test-compositor-service.log"
 DUMP_VT1="$BUILD_DIR/test-comp-svc-vt1.ppm"
 DUMP_VT2="$BUILD_DIR/test-comp-svc-vt2.ppm"
 DUMP_BACK="$BUILD_DIR/test-comp-svc-back.ppm"
-OVERLAY_STAGE="/tmp/winlinux-test-comp-svc-overlay"
+OVERLAY_STAGE="/tmp/brisa-test-comp-svc-overlay"
 OVERLAY_CPIO="$BUILD_DIR/test-comp-svc-overlay.cpio.gz"
 TEST_INITRAMFS="$BUILD_DIR/test-compositor-service.cpio.gz"
 BOOT_TIMEOUT=180
@@ -106,7 +106,7 @@ wait_for_pair() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -136,7 +136,7 @@ wait_for "[INIT] Skipping service 'tty1' (condition not met)" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty2'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty3'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'ttyS0'" "$STEP_TIMEOUT"
-wait_for_pair "[INIT] Started service 'compositor'" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[INIT] Started service 'compositor'" "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] init started compositor and desktop services on tty1, skipped tty1 shell, and kept tty2/tty3/ttyS0"
 
 # 1. Verify service PIDs, environment, and auto-started Wayland socket.
@@ -298,7 +298,7 @@ EOF
 
 # 6. Clean up client and verify init stops compositor service cleanly on poweroff.
 printf 'kill %s\n' "$CLIENT_PID" >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 printf 'poweroff\n' >&"$QIN"
 wait_for "[INIT] Stopping service 'compositor'" "$STEP_TIMEOUT"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

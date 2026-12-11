@@ -28,7 +28,7 @@ Constraints:
 3. **Wayland with our own wire implementation (no `libwayland`).**
    *Pros:* no `libffi` or `libexpat`; full control of the code.
    *Cons:* reimplements a library that is already small, stable, and statically linkable; we would carry bugs in subtle areas (fd passing, object lifetime, protocol error handling) that toolkits rely on; clients still use the real `libwayland-client`, so any incompatibility breaks third-party apps.
-4. **Custom protocol designed for WinLinux.**
+4. **Custom protocol designed for BrisaOS.**
    *Pros:* smallest possible server; no dependencies; can be shaped around Windows 11 concepts (server-side decorations, snap layouts, taskbar integration) from the start.
    *Cons:* no existing app runs without being ported, so 8.11 and 11.7 (Firefox) are impossible, and so are GTK, Qt, SDL, and Wine apps, unless we also write an X11 or Wayland translation layer later (more work than Wayland now); Mesa has no EGL platform for it, so GPU clients in 8.14 need our own buffer and synchronization design; we must design and debug popups, focus, clipboard, and drag and drop ourselves.
 5. **X11 (Xorg or our own X server).**
@@ -37,7 +37,7 @@ Constraints:
 
 ## Decision
 
-**Wayland, with our own compositor on top of `libwayland-server`** (option 1). The compositor keeps the Phase 7 DRM/KMS, `evdev`, keymap, and `gfx::Canvas` layers and implements the Wayland protocols itself; WinLinux-specific needs (taskbar, Start menu, notifications) are added as extra Wayland protocols, reusing existing ones such as `wlr-layer-shell` and `ext-foreign-toplevel-list` where they fit before writing our own. Native apps (Phase 9 toolkit) are Wayland clients too.
+**Wayland, with our own compositor on top of `libwayland-server`** (option 1). The compositor keeps the Phase 7 DRM/KMS, `evdev`, keymap, and `gfx::Canvas` layers and implements the Wayland protocols itself; BrisaOS-specific needs (taskbar, Start menu, notifications) are added as extra Wayland protocols, reusing existing ones such as `wlr-layer-shell` and `ext-foreign-toplevel-list` where they fit before writing our own. Native apps (Phase 9 toolkit) are Wayland clients too.
 
 Not in scope for now: XWayland (X11 apps), and protocols that no planned client needs yet. They are revisited when a needed app requires them.
 

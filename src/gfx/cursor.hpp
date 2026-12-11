@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_CURSOR_HPP
-#define WINLINUX_GFX_CURSOR_HPP
+#ifndef BRISA_GFX_CURSOR_HPP
+#define BRISA_GFX_CURSOR_HPP
 
 #include "canvas.hpp"
 #include "drm.h"

@@ -17,7 +17,7 @@
 #include "theme.hpp"
 #include "widget.hpp"
 
-#include <winlinux-shell-v1-client-protocol.h>
+#include <brisa-shell-v1-client-protocol.h>
 
 #include <errno.h>
 #include <poll.h>
@@ -43,7 +43,7 @@ void usage() {
     printf("  --wallpaper-mode MODE   Scaling mode: fill (default), fit, stretch, center, solid\n");
     printf("  --no-icons              Hide desktop icons\n");
     printf("  --login                 Start session on the login screen\n");
-    printf("  --auth-file PATH        Custom user/password file (default: /etc/winlinux-auth.conf)\n");
+    printf("  --auth-file PATH        Custom user/password file (default: /etc/brisa-auth.conf)\n");
     printf("  --wait-ms MS            Wait up to MS for compositor socket (default: 4000)\n");
     printf("  -v                      Verbose lifecycle logging\n");
 }
@@ -96,7 +96,7 @@ ui::String default_pins_path() {
         p.append("/desktop-pins.conf");
         return p;
     }
-    return ui::String("/tmp/winlinux-pins.conf");
+    return ui::String("/tmp/brisa-pins.conf");
 }
 
 void build_taskbar_specs(const desktop::AppRegistry &reg, const char *lang,
@@ -290,7 +290,7 @@ int main(int argc, char **argv) {
                      ui::LAYER_ANCHOR_RIGHT;
     bg_opts.exclusive_zone = -1;
     bg_opts.keyboard = ui::LayerKeyboard::OnDemand;
-    bg_opts.ns = "winlinux-desktop";
+    bg_opts.ns = "brisa-desktop";
     bg_opts.transparent = false;
 
     ui::LayerSurface *bg_surface = app.create_layer_surface(bg_opts);
@@ -308,7 +308,7 @@ int main(int argc, char **argv) {
     bar_opts.height = desktop::TaskbarView::BAR_HEIGHT;
     bar_opts.exclusive_zone = desktop::TaskbarView::BAR_HEIGHT;
     bar_opts.keyboard = ui::LayerKeyboard::OnDemand;
-    bar_opts.ns = "winlinux-taskbar";
+    bar_opts.ns = "brisa-taskbar";
     bar_opts.transparent = false;
 
     ui::LayerSurface *bar_surface = app.create_layer_surface(bar_opts);
@@ -332,7 +332,7 @@ int main(int argc, char **argv) {
     ui::String current_user =
         (auth_backend.user_count() > 0 && auth_backend.user_at(0))
             ? auth_backend.user_at(0)->username
-            : ui::String("winlinux");
+            : ui::String("brisa");
 
     ui::Vec<desktop::TaskbarAppSpec> known_apps;
     build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
@@ -440,7 +440,7 @@ int main(int argc, char **argv) {
         sopts.margin_bottom = 8;
         sopts.exclusive_zone = 0;
         sopts.keyboard = ui::LayerKeyboard::Exclusive;
-        sopts.ns = "winlinux-start";
+        sopts.ns = "brisa-start";
         sopts.transparent = true;
 
         start_surface = app.create_layer_surface(sopts);
@@ -532,7 +532,7 @@ int main(int argc, char **argv) {
         aopts.height = pref.h;
         aopts.exclusive_zone = 0;
         aopts.keyboard = ui::LayerKeyboard::OnDemand;
-        aopts.ns = "winlinux-alttab";
+        aopts.ns = "brisa-alttab";
         aopts.transparent = true;
 
         alttab_surface = app.create_layer_surface(aopts);
@@ -620,7 +620,7 @@ int main(int argc, char **argv) {
         snopts.margin_left = mx;
         snopts.exclusive_zone = 0;
         snopts.keyboard = ui::LayerKeyboard::OnDemand;
-        snopts.ns = "winlinux-snap-layouts";
+        snopts.ns = "brisa-snap-layouts";
         snopts.transparent = true;
 
         snap_surface = app.create_layer_surface(snopts);
@@ -714,7 +714,7 @@ int main(int argc, char **argv) {
         nopts.margin_right = 12;
         nopts.exclusive_zone = 0;
         nopts.keyboard = ui::LayerKeyboard::Exclusive;
-        nopts.ns = "winlinux-notifications";
+        nopts.ns = "brisa-notifications";
         nopts.transparent = true;
 
         notif_surface = app.create_layer_surface(nopts);
@@ -758,7 +758,7 @@ int main(int argc, char **argv) {
                 topts.margin_right = 12;
                 topts.exclusive_zone = 0;
                 topts.keyboard = ui::LayerKeyboard::None;
-                topts.ns = "winlinux-toast";
+                topts.ns = "brisa-toast";
                 topts.transparent = true;
                 toast_surface = app.create_layer_surface(topts);
                 if (toast_surface) {
@@ -875,7 +875,7 @@ int main(int argc, char **argv) {
         qopts.margin_right = 12;
         qopts.exclusive_zone = 0;
         qopts.keyboard = ui::LayerKeyboard::Exclusive;
-        qopts.ns = "winlinux-quick-settings";
+        qopts.ns = "brisa-quick-settings";
         qopts.transparent = true;
 
         qs_surface = app.create_layer_surface(qopts);
@@ -958,7 +958,7 @@ int main(int argc, char **argv) {
                         ui::LAYER_ANCHOR_RIGHT;
         tvopts.exclusive_zone = -1;
         tvopts.keyboard = ui::LayerKeyboard::Exclusive;
-        tvopts.ns = "winlinux-task-view";
+        tvopts.ns = "brisa-task-view";
         tvopts.transparent = true;
 
         tv_surface = app.create_layer_surface(tvopts);
@@ -1197,11 +1197,11 @@ int main(int argc, char **argv) {
     };
     shell.on_hotkey = [&](uint32_t action, uint32_t) {
         switch (action) {
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_START:
             close_alt_tab();
             toggle_start_menu();
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER: {
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_EXPLORER: {
             close_start_menu();
             close_alt_tab();
             const desktop::AppDescriptor *exp = app_registry.find_by_id("explorer");
@@ -1219,7 +1219,7 @@ int main(int argc, char **argv) {
             }
             break;
         }
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP:
             close_start_menu();
             close_alt_tab();
             if (verbose) {
@@ -1227,14 +1227,14 @@ int main(int argc, char **argv) {
                 fflush(stdout);
             }
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_LOCK:
             trigger_lock(desktop::LockMode::Lock);
             if (verbose) {
                 printf("[OK] desktop-shell: hotkey lock\n");
                 fflush(stdout);
             }
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT:
             close_start_menu();
             if (!alttab_surface) {
                 open_alt_tab(false);
@@ -1242,7 +1242,7 @@ int main(int argc, char **argv) {
                 alttab_view->step(1);
             }
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV:
             close_start_menu();
             if (!alttab_surface) {
                 open_alt_tab(true);
@@ -1250,7 +1250,7 @@ int main(int argc, char **argv) {
                 alttab_view->step(-1);
             }
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT:
             if (alttab_surface) {
                 uint32_t tid = alttab_view->selected_toplevel_id();
                 close_alt_tab();
@@ -1260,16 +1260,16 @@ int main(int argc, char **argv) {
                 }
             }
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL:
             close_alt_tab();
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_TASK_VIEW:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_TASK_VIEW:
             toggle_task_view();
             break;
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV:
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT:
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW:
-        case ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW:
+        case ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE:
             close_start_menu();
             close_alt_tab();
             break;

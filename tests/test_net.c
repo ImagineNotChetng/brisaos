@@ -42,7 +42,7 @@ static void test_discover_and_request_packets(void) {
     const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     uint8_t buf[512];
 
-    int len = dhcp_build_discover(0x11223344U, mac, "winlinux", buf, sizeof(buf));
+    int len = dhcp_build_discover(0x11223344U, mac, "brisa", buf, sizeof(buf));
     assert(len >= 300);
     assert(buf[0] == 1 && buf[1] == 1 && buf[2] == 6);
     assert(memcmp(buf + 28, mac, 6) == 0);
@@ -52,7 +52,7 @@ static void test_discover_and_request_packets(void) {
     struct in_addr req_ip, srv_id, zero = {0};
     assert(inet_pton(AF_INET, "10.0.2.15", &req_ip) == 1);
     assert(inet_pton(AF_INET, "10.0.2.2", &srv_id) == 1);
-    len = dhcp_build_request(0x11223344U, mac, req_ip, srv_id, zero, 1, "winlinux",
+    len = dhcp_build_request(0x11223344U, mac, req_ip, srv_id, zero, 1, "brisa",
                              buf, sizeof(buf));
     assert(len >= 300);
     assert(buf[240] == 53 && buf[241] == 1 && buf[242] == DHCP_MSG_REQUEST);
@@ -119,7 +119,7 @@ static void test_parse_reply_and_udp_wrap(void) {
 }
 
 static void test_write_resolv_conf(void) {
-    char path[] = "/tmp/winlinux_resolv_XXXXXX";
+    char path[] = "/tmp/brisa_resolv_XXXXXX";
     int fd = mkstemp(path);
     assert(fd >= 0);
     close(fd);

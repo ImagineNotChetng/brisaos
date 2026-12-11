@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_ICONS_HPP
-#define WINLINUX_UI_ICONS_HPP
+#ifndef BRISA_UI_ICONS_HPP
+#define BRISA_UI_ICONS_HPP
 
 #include "base.hpp"
 #include "image.hpp"
@@ -9,7 +9,7 @@
 
 namespace ui {
 
-/* Loads, tints, rasterizes (via PlutoSVG), and caches original WinLinux Fluent-style SVG icons. */
+/* Loads, tints, rasterizes (via PlutoSVG), and caches original BrisaOS Fluent-style SVG icons. */
 class IconRegistry {
   public:
     static constexpr size_t MAX_CACHE = 64;

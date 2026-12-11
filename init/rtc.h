@@ -1,5 +1,5 @@
-#ifndef WINLINUX_RTC_H
-#define WINLINUX_RTC_H
+#ifndef BRISA_RTC_H
+#define BRISA_RTC_H
 
 #include <linux/rtc.h>
 #include <time.h>

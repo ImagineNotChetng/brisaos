@@ -4,7 +4,7 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-TEST_STAGE="/tmp/winlinux-test-supervisor"
+TEST_STAGE="/tmp/brisa-test-supervisor"
 TEST_INITRAMFS="$BUILD_DIR/test-supervisor.cpio.gz"
 LOG="$BUILD_DIR/test-supervisor.log"
 TIMEOUT=120

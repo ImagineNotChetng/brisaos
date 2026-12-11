@@ -341,7 +341,7 @@ ui::String default_notify_socket_path() {
     if (rt && rt[0]) {
         return ui::String::format("%s/notify.sock", rt);
     }
-    return ui::String("/tmp/winlinux-notify.sock");
+    return ui::String("/tmp/brisa-notify.sock");
 }
 
 } // namespace desktop

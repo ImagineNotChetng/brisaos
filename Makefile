@@ -1,6 +1,6 @@
 BUILD_DIR := build
 INITRAMFS := $(BUILD_DIR)/initramfs.cpio.gz
-DISK_IMG  := $(BUILD_DIR)/winlinux.img
+DISK_IMG  := $(BUILD_DIR)/brisa.img
 UTIL_SOURCES := $(wildcard src/utils/*.c)
 UTIL_BINS    := $(addprefix $(BUILD_DIR)/,$(notdir $(basename $(UTIL_SOURCES))))
 C_SOURCES    := init/init.c init/service.c init/rootdev.c init/fstab.c init/persistlog.c init/zram.c init/rtc.c src/devd/devd.c src/devd/uevent.c src/devd/rules.c src/devd/blkprobe.c src/net/nl.c src/net/dhcp.c src/net/dhcpc.c src/net/http.c src/net/netstate.c src/net/netd.c src/net/netctl.c src/net/fwrule.c src/net/fwctl.c src/gfx/drm.c src/gfx/drmtest.c src/gfx/keymap.c src/gfx/input.c src/gfx/inputtest.c src/shell/shell.c src/shell/parser.c src/shell/exec.c src/shell/lineedit.c $(UTIL_SOURCES)

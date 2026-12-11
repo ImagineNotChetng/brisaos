@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_WIDGETS_HPP
-#define WINLINUX_UI_WIDGETS_HPP
+#ifndef BRISA_UI_WIDGETS_HPP
+#define BRISA_UI_WIDGETS_HPP
 
 #include "font_manager.hpp"
 #include "layout.hpp"

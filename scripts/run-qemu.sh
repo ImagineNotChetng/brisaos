@@ -2,7 +2,7 @@
 # Usage: run-qemu.sh [window|serial|disk|disk-serial]
 #   window (default): QEMU window; boots initramfs on tty0.
 #   serial:           no window; boots initramfs on serial port (ttyS0).
-#   disk:             QEMU window; boots GPT disk image (build/winlinux.img) on tty0.
+#   disk:             QEMU window; boots GPT disk image (build/brisa.img) on tty0.
 #   disk-serial:      no window; boots GPT disk image on serial port (ttyS0).
 set -e
 
@@ -22,13 +22,13 @@ case "$MODE" in
         ;;
     disk)
         DISPLAY_ARGS=(-vga virtio)
-        DISK_ARGS=(-drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio")
-        CONSOLE="console=tty0 root=LABEL=winlinux-root rw"
+        DISK_ARGS=(-drive "file=$BUILD_DIR/brisa.img,format=raw,if=virtio")
+        CONSOLE="console=tty0 root=LABEL=brisa-root rw"
         ;;
     disk-serial)
         DISPLAY_ARGS=(-nographic -vga none)
-        DISK_ARGS=(-drive "file=$BUILD_DIR/winlinux.img,format=raw,if=virtio")
-        CONSOLE="console=ttyS0 root=LABEL=winlinux-root rw"
+        DISK_ARGS=(-drive "file=$BUILD_DIR/brisa.img,format=raw,if=virtio")
+        CONSOLE="console=ttyS0 root=LABEL=brisa-root rw"
         ;;
     *)
         echo "Usage: $0 [window|serial|disk|disk-serial]" >&2

@@ -1,6 +1,6 @@
 # Robust Init (`PID 1`) and Service Supervision
 
-This document describes how WinLinux's `init` ([`init/init.c`](../init/init.c), [`init/service.h`](../init/service.h), [`init/service.c`](../init/service.c)) initializes the system, reaps orphan processes, logs to the kernel buffer, supervises services, manages multiple consoles, and executes a clean shutdown.
+This document describes how BrisaOS's `init` ([`init/init.c`](../init/init.c), [`init/service.h`](../init/service.h), [`init/service.c`](../init/service.c)) initializes the system, reaps orphan processes, logs to the kernel buffer, supervises services, manages multiple consoles, and executes a clean shutdown.
 
 ---
 
@@ -24,7 +24,7 @@ When the Linux kernel executes `/init` as `PID 1`, it performs the following ste
    * Right after, [`init/rtc.c`](../init/rtc.c) reads the hardware clock (`/dev/rtc0`, UTC) and sets the system clock (see [`docs/10`](10-devices.md#time-and-time-zones)).
    * Once filesystems are mounted, [`init/persistlog.c`](../init/persistlog.c) opens `/var/log/init.log` (appending `init_log()` lines) and saves a kernel ring buffer snapshot via `klogctl()` to `/var/log/kern.log` (skipped cleanly when `/` is read-only). Both files rotate up to 3 backups (`.1`–`.3`) when reaching 64 KiB, and `/var/log/init.log` is synced and closed before `/` remounts read-only on shutdown.
 4. **Hostname, Environment, and zram Swap**:
-   * Reads [`etc/hostname`](../etc/hostname) (`/etc/hostname` in the root filesystem, defaulting to `winlinux`) and sets it with `sethostname()`.
+   * Reads [`etc/hostname`](../etc/hostname) (`/etc/hostname` in the root filesystem, defaulting to `brisa`) and sets it with `sethostname()`.
    * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`, `XDG_RUNTIME_DIR=/run/user/0`, and (when graphics are available) `WAYLAND_DISPLAY=wayland-0`.
    * Configures `/dev/zram0` via [`init/zram.c`](../init/zram.c) (~50% of `MemTotal`, `SWAPSPACE2` header + `swapon()`) and disables it cleanly with `swapoff()` during shutdown.
 

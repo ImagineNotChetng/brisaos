@@ -1,5 +1,5 @@
-#ifndef WINLINUX_COMPOSITOR_COMPOSITOR_HPP
-#define WINLINUX_COMPOSITOR_COMPOSITOR_HPP
+#ifndef BRISA_COMPOSITOR_COMPOSITOR_HPP
+#define BRISA_COMPOSITOR_COMPOSITOR_HPP
 
 #include "cursor.hpp"
 #include "decoration.hpp"
@@ -716,7 +716,7 @@ class Compositor {
     void close_layer_surfaces_for_output(OutputSlot *slot);
     SurfaceRecord *topmost_exclusive_layer_surface(const SurfaceRecord *exclude = nullptr) const;
 
-    /* Foreign toplevel list & WinLinux desktop shell protocol (shell_proto.cpp). */
+    /* Foreign toplevel list & BrisaOS desktop shell protocol (shell_proto.cpp). */
     void init_shell_proto_globals();
     void destroy_shell_proto_globals();
 
@@ -886,7 +886,7 @@ class Compositor {
     static void foreign_handle_destroy(struct wl_client *client, struct wl_resource *resource);
     static void on_foreign_handle_destroy(struct wl_resource *resource);
 
-    static void bind_winlinux_shell(struct wl_client *client, void *data, uint32_t version,
+    static void bind_brisa_shell(struct wl_client *client, void *data, uint32_t version,
                                     uint32_t id);
     static void shell_activate_toplevel(struct wl_client *client, struct wl_resource *resource,
                                         uint32_t toplevel_id);
@@ -1090,7 +1090,7 @@ class Compositor {
     struct wl_global *fractional_scale_manager_global_;
     struct wl_global *layer_shell_global_;
     struct wl_global *foreign_toplevel_list_global_;
-    struct wl_global *winlinux_shell_global_;
+    struct wl_global *brisa_shell_global_;
     struct wl_global *session_lock_manager_global_;
     struct wl_global *workspace_manager_global_;
     struct wl_global *dmabuf_global_;

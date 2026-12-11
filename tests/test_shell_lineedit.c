@@ -54,7 +54,7 @@ static void test_command_completion(void) {
 }
 
 static void test_path_completion(void) {
-    char tmpdir[] = "/tmp/winlinux_comp_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_comp_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char f1[512], f2[512], d1[512];
@@ -150,7 +150,7 @@ static void test_readline_editing_and_history(void) {
         snprintf(saved_path, sizeof(saved_path), "%s", old_path);
         had_path = 1;
     }
-    setenv("PATH", "/nonexistent_winlinux_test_path", 1);
+    setenv("PATH", "/nonexistent_brisa_test_path", 1);
 
     assert(pipe(in_p) == 0);
     const char *seq3 = "cl\t\r";

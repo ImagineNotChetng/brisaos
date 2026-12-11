@@ -6,7 +6,7 @@
 #include <limits.h>
 #include <linux-dmabuf-v1-server-protocol.h>
 #include <wlr-layer-shell-unstable-v1-server-protocol.h>
-#include <winlinux-shell-v1-server-protocol.h>
+#include <brisa-shell-v1-server-protocol.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -399,7 +399,7 @@ Compositor::Compositor()
       fractional_scale_manager_global_(nullptr),
       layer_shell_global_(nullptr),
       foreign_toplevel_list_global_(nullptr),
-      winlinux_shell_global_(nullptr),
+      brisa_shell_global_(nullptr),
       session_lock_manager_global_(nullptr),
       workspace_manager_global_(nullptr),
       dmabuf_global_(nullptr),
@@ -618,7 +618,7 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
         !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
         !fractional_scale_manager_global_ || !layer_shell_global_ ||
-        !foreign_toplevel_list_global_ || !winlinux_shell_global_ ||
+        !foreign_toplevel_list_global_ || !brisa_shell_global_ ||
         !session_lock_manager_global_ || !workspace_manager_global_ ||
         wl_display_init_shm(display_) < 0) {
         printf("[ERR] compositor: failed to register core Wayland globals\n");
@@ -2801,7 +2801,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
         if (!is_press && is_super_key && super_tap_pending_) {
             super_tap_pending_ = false;
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_START,
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_START,
                                        active_gfx_modifiers());
             }
         }
@@ -2809,7 +2809,7 @@ void Compositor::feed_input_event(const struct gfx_input_event &ev) {
             (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) && !mod_lalt_ && !mod_ralt_) {
             alt_tab_active_ = false;
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_COMMIT,
                                        active_gfx_modifiers());
             }
         }
@@ -2865,7 +2865,7 @@ void Compositor::send_output_info(OutputSlot *slot, struct wl_resource *resource
 
     wl_output_send_geometry(resource, slot->x, slot->y, static_cast<int32_t>(slot->mm_width),
                             static_cast<int32_t>(slot->mm_height), WL_OUTPUT_SUBPIXEL_UNKNOWN,
-                            "WinLinux", slot->name, WL_OUTPUT_TRANSFORM_NORMAL);
+                            "BrisaOS", slot->name, WL_OUTPUT_TRANSFORM_NORMAL);
     wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
                         slot->phys_width, slot->phys_height, refresh_mhz);
     if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) {
@@ -2875,7 +2875,7 @@ void Compositor::send_output_info(OutputSlot *slot, struct wl_resource *resource
         wl_output_send_name(resource, slot->name);
     }
     if (initial && version >= WL_OUTPUT_DESCRIPTION_SINCE_VERSION) {
-        wl_output_send_description(resource, "WinLinux Display Output");
+        wl_output_send_description(resource, "BrisaOS Display Output");
     }
     if (version >= WL_OUTPUT_DONE_SINCE_VERSION) {
         wl_output_send_done(resource);

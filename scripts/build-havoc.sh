@@ -17,7 +17,7 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 XKB_OUT="$BUILD_DIR/xkbcommon"
 HAVOC_OUT="$BUILD_DIR/havoc"
-WORK_DIR="${CLIENTS_WORK_DIR:-$HOME/.cache/winlinux-clients}"
+WORK_DIR="${CLIENTS_WORK_DIR:-$HOME/.cache/brisa-clients}"
 
 if [ -f "$XKB_OUT/lib/libxkbcommon.a" ] && \
    [ -f "$XKB_OUT/include/xkbcommon/xkbcommon.h" ] && \

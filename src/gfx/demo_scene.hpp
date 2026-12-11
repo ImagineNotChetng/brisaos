@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_DEMO_SCENE_HPP
-#define WINLINUX_GFX_DEMO_SCENE_HPP
+#ifndef BRISA_GFX_DEMO_SCENE_HPP
+#define BRISA_GFX_DEMO_SCENE_HPP
 
 #include "canvas.hpp"
 #include "cursor.hpp"
@@ -33,7 +33,7 @@ struct DemoFonts {
 /* Computes the clamped window rectangle centered under the pointer's titlebar grab point. */
 Rect demo_window_rect(int32_t screen_w, int32_t screen_h, int32_t mouse_x, int32_t mouse_y);
 
-/* Renders one deterministic frame of the WinLinux graphics demo onto canvas. */
+/* Renders one deterministic frame of the BrisaOS graphics demo onto canvas. */
 void demo_render_frame(Canvas &canvas, const DemoFonts &fonts, const DemoState &state,
                        const Cursor *cursor);
 

@@ -6,7 +6,7 @@
 
 ## Context
 
-WinLinux needs HTTPS support in `fetch` and later in the system updater (`14.4`) and desktop/apps. Writing a TLS stack from scratch is unsafe and out of scope, so we must choose an external TLS library that links cleanly into static `musl` C/C++ binaries while respecting the project's minimal RAM/disk footprint and licensing goals. Note that Ubuntu's `lib*-dev` static archives are compiled against glibc, so whichever library is chosen must be built from a pinned, SHA-256-verified source tarball with `musl-gcc` (cached in CI alongside the kernel).
+BrisaOS needs HTTPS support in `fetch` and later in the system updater (`14.4`) and desktop/apps. Writing a TLS stack from scratch is unsafe and out of scope, so we must choose an external TLS library that links cleanly into static `musl` C/C++ binaries while respecting the project's minimal RAM/disk footprint and licensing goals. Note that Ubuntu's `lib*-dev` static archives are compiled against glibc, so whichever library is chosen must be built from a pinned, SHA-256-verified source tarball with `musl-gcc` (cached in CI alongside the kernel).
 
 ## Options considered
 

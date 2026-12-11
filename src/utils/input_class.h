@@ -1,5 +1,5 @@
-#ifndef WINLINUX_INPUT_CLASS_H
-#define WINLINUX_INPUT_CLASS_H
+#ifndef BRISA_INPUT_CLASS_H
+#define BRISA_INPUT_CLASS_H
 
 #include <linux/input.h>
 

@@ -1,4 +1,4 @@
-# WinLinux App Descriptor
+# BrisaOS App Descriptor
 id = terminal
 name = Terminal
 name_es = Terminal

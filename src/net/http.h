@@ -1,5 +1,5 @@
-#ifndef WINLINUX_NET_HTTP_H
-#define WINLINUX_NET_HTTP_H
+#ifndef BRISA_NET_HTTP_H
+#define BRISA_NET_HTTP_H
 
 #include <stddef.h>
 #include <stdint.h>

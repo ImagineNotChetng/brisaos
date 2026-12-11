@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_IMAGE_HPP
-#define WINLINUX_GFX_IMAGE_HPP
+#ifndef BRISA_GFX_IMAGE_HPP
+#define BRISA_GFX_IMAGE_HPP
 
 #include "canvas.hpp"
 

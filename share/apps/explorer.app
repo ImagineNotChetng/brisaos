@@ -1,10 +1,10 @@
-# WinLinux App Descriptor
+# BrisaOS App Descriptor
 id = explorer
 name = File Explorer
 name_es = Explorador de archivos
 icon = folder
 exec = /bin/explorer %f
-app_id = org.winlinux.explorer
+app_id = org.brisa.explorer
 category = System
 mime_types = inode/directory
 pinned = false

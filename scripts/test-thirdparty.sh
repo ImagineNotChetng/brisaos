@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Headless QEMU integration test for third-party Wayland client compatibility (8.11, ADR 0015):
-# boots WinLinux with virtio-gpu (-display none -vga virtio), runs /bin/compositor, launches the
+# boots BrisaOS with virtio-gpu (-display none -vga virtio), runs /bin/compositor, launches the
 # unmodified third-party Wayland terminal emulator /bin/havoc running /bin/sh over a real PTY,
 # verifies SSD titlebar + terminal prompt rendering via QEMU screendump, injects real PS/2 keyboard
 # input (including Shift modifiers) through evdev -> compositor -> wl_keyboard/XKB -> havoc/libxkbcommon
@@ -87,7 +87,7 @@ wait_for_pair() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -207,7 +207,7 @@ print(
 EOF
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt with virtio-gpu"
 
 check_command "havoc -v" "havoc 0.7.0-"
@@ -239,7 +239,7 @@ verify_havoc_ppm "$DUMP_100" "$POS_X100" "$POS_Y100" 1 1 "havoc-100%"
 type_keys e c h o spc h a v o c shift-minus o k spc shift-4 shift-t shift-e shift-r shift-m spc shift-dot spc o u t ret
 sleep 0.5
 printf '\n' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "cat /tmp/havoc_100/out" "havoc_ok xterm-256color"
 echo "[PASS] real PS/2 input flowed through compositor -> wl_keyboard/XKB -> havoc/libxkbcommon -> PTY -> /bin/sh"
 
@@ -250,7 +250,7 @@ wait_for "surfaces=0" "$STEP_TIMEOUT"
 echo "[PASS] Alt+F4 closed havoc cleanly (surfaces=0)"
 
 printf 'kill %s\n' "$COMP_PID" >&"$QIN"
-wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[OK] compositor: exiting" "brisa> " "$STEP_TIMEOUT"
 
 # 2. Repeat under 150% HiDPI (1280x800) to verify wp_fractional_scale_v1 + wp_viewporter.
 printf 'compositor -m 1280x800 -S 150%% -P sw -v -t 0 &\n' >&"$QIN"
@@ -278,7 +278,7 @@ verify_havoc_ppm "$DUMP_150" "$POS_X150" "$POS_Y150" 3 2 "havoc-150%"
 type_keys e c h o spc h i d p i shift-minus o k spc shift-dot spc o u t ret
 sleep 0.5
 printf '\n' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "cat /tmp/havoc_150/out" "hidpi_ok"
 
 type_keys alt-f4
@@ -287,7 +287,7 @@ wait_for "surfaces=0" "$STEP_TIMEOUT"
 echo "[PASS] Alt+F4 closed HiDPI havoc cleanly (surfaces=0)"
 
 printf 'kill %s\n' "$HD_PID" >&"$QIN"
-wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[OK] compositor: exiting" "brisa> " "$STEP_TIMEOUT"
 
 printf 'poweroff\n' >&"$QIN"
 wait_for "reboot: Power down" "$STEP_TIMEOUT"

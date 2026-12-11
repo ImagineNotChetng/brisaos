@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_I18N_HPP
-#define WINLINUX_UI_I18N_HPP
+#ifndef BRISA_UI_I18N_HPP
+#define BRISA_UI_I18N_HPP
 
 #include "base.hpp"
 

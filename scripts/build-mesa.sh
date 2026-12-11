@@ -32,8 +32,8 @@ MAKO_URL="https://files.pythonhosted.org/packages/9e/38/bd5b78a920a64d708fe6bc8e
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 OUT_DIR="$BUILD_DIR/mesa"
-WORK_DIR="${MESA_WORK_DIR:-$HOME/.cache/winlinux-mesa}"
-IMAGELIBS_CACHE="${IMAGELIBS_WORK_DIR:-$HOME/.cache/winlinux-imagelibs}"
+WORK_DIR="${MESA_WORK_DIR:-$HOME/.cache/brisa-mesa}"
+IMAGELIBS_CACHE="${IMAGELIBS_WORK_DIR:-$HOME/.cache/brisa-imagelibs}"
 
 if [ -f "$OUT_DIR/lib/libdrm.so.2" ] && \
    [ -f "$OUT_DIR/lib/libgbm.so.1" ] && \

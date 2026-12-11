@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_SHELL_CLIENT_HPP
-#define WINLINUX_DESKTOP_SHELL_CLIENT_HPP
+#ifndef BRISA_DESKTOP_SHELL_CLIENT_HPP
+#define BRISA_DESKTOP_SHELL_CLIENT_HPP
 
 #include "app.hpp"
 #include "base.hpp"
@@ -8,7 +8,7 @@
 
 struct ext_foreign_toplevel_list_v1;
 struct ext_foreign_toplevel_handle_v1;
-struct zwinlinux_shell_v1;
+struct zbrisa_shell_v1;
 
 namespace desktop {
 
@@ -35,7 +35,7 @@ struct ForeignToplevelRecord {
     bool closed = false;
 };
 
-/* Wayland client bridge for zwinlinux_shell_v1 and ext_foreign_toplevel_list_v1. */
+/* Wayland client bridge for zbrisa_shell_v1 and ext_foreign_toplevel_list_v1. */
 class ShellClient {
   public:
     ShellClient();
@@ -70,15 +70,15 @@ class ShellClient {
     ui::Callback<void(bool active)> on_show_desktop_changed;
 
   private:
-    static void cb_toplevel_state(void *data, struct zwinlinux_shell_v1 *sh, uint32_t id,
+    static void cb_toplevel_state(void *data, struct zbrisa_shell_v1 *sh, uint32_t id,
                                   const char *title, const char *app_id, uint32_t states,
                                   uint32_t output_id, uint32_t workspace_id);
-    static void cb_toplevel_closed(void *data, struct zwinlinux_shell_v1 *sh, uint32_t id);
-    static void cb_hotkey(void *data, struct zwinlinux_shell_v1 *sh, uint32_t action,
+    static void cb_toplevel_closed(void *data, struct zbrisa_shell_v1 *sh, uint32_t id);
+    static void cb_hotkey(void *data, struct zbrisa_shell_v1 *sh, uint32_t action,
                           uint32_t modifiers);
-    static void cb_snap_hover(void *data, struct zwinlinux_shell_v1 *sh, uint32_t toplevel_id,
+    static void cb_snap_hover(void *data, struct zbrisa_shell_v1 *sh, uint32_t toplevel_id,
                               int32_t x, int32_t y, int32_t w, int32_t h, uint32_t active);
-    static void cb_show_desktop_changed(void *data, struct zwinlinux_shell_v1 *sh, uint32_t active);
+    static void cb_show_desktop_changed(void *data, struct zbrisa_shell_v1 *sh, uint32_t active);
 
     static void cb_foreign_toplevel(void *data, struct ext_foreign_toplevel_list_v1 *list,
                                     struct ext_foreign_toplevel_handle_v1 *handle);
@@ -92,7 +92,7 @@ class ShellClient {
     static void cb_fh_identifier(void *data, struct ext_foreign_toplevel_handle_v1 *handle,
                                  const char *identifier);
 
-    struct zwinlinux_shell_v1 *shell_;
+    struct zbrisa_shell_v1 *shell_;
     struct ext_foreign_toplevel_list_v1 *foreign_list_;
     ui::Vec<ToplevelInfo> toplevels_;
     ui::Vec<ForeignToplevelRecord *> foreign_;

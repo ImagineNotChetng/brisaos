@@ -12,7 +12,7 @@ BUILD_DIR="$PROJECT_ROOT/build"
 LOG="$BUILD_DIR/test-compositor.log"
 DUMP="$BUILD_DIR/test-compositor.ppm"
 DUMP_CLEAN="$BUILD_DIR/test-compositor-clean.ppm"
-OVERLAY_STAGE="/tmp/winlinux-test-comp-overlay"
+OVERLAY_STAGE="/tmp/brisa-test-comp-overlay"
 OVERLAY_CPIO="$BUILD_DIR/test-comp-overlay.cpio.gz"
 TEST_INITRAMFS="$BUILD_DIR/test-compositor.cpio.gz"
 BOOT_TIMEOUT=180
@@ -104,7 +104,7 @@ wait_for_pair() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -129,7 +129,7 @@ screendump() {
     fail "screendump did not produce $path"
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt with virtio-gpu"
 
 check_command "echo \$XDG_RUNTIME_DIR" "/run/user/0"
@@ -182,7 +182,7 @@ echo "[PASS] incremental damage tracking verified on pointer motion (dmg=$LAST_D
 FLIPS_BEFORE="$(grep -o 'flips=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
 printf 'cat /proc/%s/stat; sleep 2; cat /proc/%s/stat; echo IDLE_DONE\n' "$COMP_PID" "$COMP_PID" >&"$QIN"
 wait_for "IDLE_DONE" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 FLIPS_AFTER="$(grep -o 'flips=[0-9]\+' "$LOG" | tail -n 1 | cut -d= -f2)"
 [ "$FLIPS_BEFORE" = "$FLIPS_AFTER" ] || fail "compositor rendered frames while idle (flips $FLIPS_BEFORE -> $FLIPS_AFTER)"
 python3 - "$LOG" "$COMP_PID" <<'EOF' || fail "compositor idle CPU check failed"
@@ -308,7 +308,7 @@ echo "[PASS] real QEMU pointer enter, click-to-focus, and keyboard routing verif
 
 # 5. Terminate both SHM clients and confirm their surfaces disappear from screen.
 printf 'kill %s %s\n' "$C1_PID" "$C2_PID" >&"$QIN"
-wait_for_pair "surfaces=0" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "surfaces=0" "brisa> " "$STEP_TIMEOUT"
 screendump "$DUMP_CLEAN"
 
 python3 - "$DUMP_CLEAN" <<'EOF' || fail "compositor surface cleanup screendump verification failed"
@@ -346,7 +346,7 @@ print("[PASS] compositor cleared client SHM surfaces after disconnect")
 EOF
 
 # 5b. Launch an xdg-shell toplevel with default SSD titlebar + xdg_popup, verify pixels and Close button.
-printf 'test_wl_client --xdg --popup --title WinLinux --label x1 --log-input --size 220x120 --color 3060a0 --hold &\n' >&"$QIN"
+printf 'test_wl_client --xdg --popup --title BrisaOS --label x1 --log-input --size 220x120 --color 3060a0 --hold &\n' >&"$QIN"
 wait_for "[XDG:x1] popup cfg=10,30,100x60" "$STEP_TIMEOUT"
 wait_for "fmt=xrgb released=1 frame_cb=2" "$STEP_TIMEOUT"
 X1_PID="$(grep '\[OK\] wl_client: connected' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]\+' | cut -d= -f2)"
@@ -404,7 +404,7 @@ echo "[PASS] xdg-shell SSD close button cleanly closed client window"
 
 # 6. Stop compositor cleanly via SIGTERM and confirm Unix socket is unlinked.
 printf 'kill %s\n' "$COMP_PID" >&"$QIN"
-wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[OK] compositor: exiting" "brisa> " "$STEP_TIMEOUT"
 check_command "ls /run/user/0 | grep wayland-0 || echo socket_removed" "socket_removed"
 
 # 7. Verify HiDPI 150% fractional scaling (-S 150%) with wp_fractional_scale_v1 + zxdg_output_v1.
@@ -415,7 +415,7 @@ HD_PID="$(grep 'listening on .*scale=150%' "$LOG" | tail -n 1 | grep -o 'pid=[0-
 check_command "test_wl_client" "xdg_out=853x533+0+0 mode=1280x800@"
 check_command "test_wl_client" "scale=2 pref_scale=180"
 printf 'kill %s\n' "$HD_PID" >&"$QIN"
-wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[OK] compositor: exiting" "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] HiDPI 150% fractional scaling verified in QEMU (logical=853x533, scale=2, pref_scale=180)"
 
 # 8. Also verify per-output -o mode/position flag and native resolution with auto hardware cursor plane + timer exit.
@@ -440,7 +440,7 @@ NEW_PID="$(grep 'listening on wayland-0' "$LOG" | tail -n 1 | grep -o 'pid=[0-9]
 check_command "test_wl_client" "buf=160x120 fmt=xrgb released=1 frame_cb=1"
 check_command "echo session_alive" "session_alive"
 printf 'kill %s\n' "$KEEP_PID" >&"$QIN"
-wait_for_pair "[OK] compositor: exiting" "winlinux> " "$STEP_TIMEOUT"
+wait_for_pair "[OK] compositor: exiting" "brisa> " "$STEP_TIMEOUT"
 check_command "ls /run/user/0 | grep wayland-0 || echo socket_removed" "socket_removed"
 echo "[PASS] crashed compositor instance $INST_PID restarted as $NEW_PID by keeper $KEEP_PID; session survived"
 

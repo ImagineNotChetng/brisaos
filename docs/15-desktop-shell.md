@@ -1,6 +1,6 @@
 # Desktop Shell (`/bin/desktop-shell`)
 
-This document describes WinLinux's Windows 11-inspired desktop shell (roadmap Phase 10, milestone `v0.11`). Implemented in C++17 under `src/desktop/` (namespace `desktop`) on top of the Phase 9 native UI toolkit ([`docs/14-ui-toolkit.md`](14-ui-toolkit.md)), `/bin/desktop-shell` connects to the Wayland compositor ([`docs/13-compositor.md`](13-compositor.md)) over `zwlr_layer_shell_v1`, `zwinlinux_shell_v1`, `ext-foreign-toplevel-list-v1`, `ext-session-lock-v1`, and `ext-workspace-v1`, and runs as a supervised service under `/etc/services.d/desktop.conf`.
+This document describes BrisaOS's Windows 11-inspired desktop shell (roadmap Phase 10, milestone `v0.11`). Implemented in C++17 under `src/desktop/` (namespace `desktop`) on top of the Phase 9 native UI toolkit ([`docs/14-ui-toolkit.md`](14-ui-toolkit.md)), `/bin/desktop-shell` connects to the Wayland compositor ([`docs/13-compositor.md`](13-compositor.md)) over `zwlr_layer_shell_v1`, `zbrisa_shell_v1`, `ext-foreign-toplevel-list-v1`, `ext-session-lock-v1`, and `ext-workspace-v1`, and runs as a supervised service under `/etc/services.d/desktop.conf`.
 
 ---
 
@@ -8,9 +8,9 @@ This document describes WinLinux's Windows 11-inspired desktop shell (roadmap Ph
 
 | Component | Installed as / Output | Source | Purpose |
 | :--- | :--- | :--- | :--- |
-| Wallpaper renderer | linked into `/bin/desktop-shell` | [`src/desktop/wallpaper.hpp`](../src/desktop/wallpaper.hpp), [`wallpaper.cpp`](../src/desktop/wallpaper.cpp) | Loads PNG/JPEG/SVG (`winlinux-bloom-{light,dark}.svg`) or procedural bloom fallback across 5 scaling modes with physical pixel caching |
+| Wallpaper renderer | linked into `/bin/desktop-shell` | [`src/desktop/wallpaper.hpp`](../src/desktop/wallpaper.hpp), [`wallpaper.cpp`](../src/desktop/wallpaper.cpp) | Loads PNG/JPEG/SVG (`brisa-bloom-{light,dark}.svg`) or procedural bloom fallback across 5 scaling modes with physical pixel caching |
 | Desktop view | linked into `/bin/desktop-shell` | [`src/desktop/desktop_view.hpp`](../src/desktop/desktop_view.hpp), [`desktop_view.cpp`](../src/desktop/desktop_view.cpp) | Background layer widget: cached wallpaper, optional column-first `88×92` desktop icon grid, keyboard navigation, and right-click context menu |
-| Shell protocol bridge | linked into `/bin/desktop-shell` | [`src/desktop/shell_client.hpp`](../src/desktop/shell_client.hpp), [`shell_client.cpp`](../src/desktop/shell_client.cpp) | Binds `zwinlinux_shell_v1` and `ext-foreign-toplevel-list-v1` to track open windows (MRU sequence, state, workspace) and dispatch actions/hotkeys |
+| Shell protocol bridge | linked into `/bin/desktop-shell` | [`src/desktop/shell_client.hpp`](../src/desktop/shell_client.hpp), [`shell_client.cpp`](../src/desktop/shell_client.cpp) | Binds `zbrisa_shell_v1` and `ext-foreign-toplevel-list-v1` to track open windows (MRU sequence, state, workspace) and dispatch actions/hotkeys |
 | Taskbar & pin store | linked into `/bin/desktop-shell` | [`src/desktop/taskbar.hpp`](../src/desktop/taskbar.hpp), [`taskbar.cpp`](../src/desktop/taskbar.cpp) | `48 px` bottom dock with Start, Task View, centered pinned/running app slots, system tray, minute-aligned clock, and Show Desktop strip |
 | Start menu & power | linked into `/bin/desktop-shell` | [`src/desktop/start_menu.hpp`](../src/desktop/start_menu.hpp), [`start_menu.cpp`](../src/desktop/start_menu.cpp) | `520×488` Start panel with live search, 4-column pinned grid, All Apps list, context-menu pinning, and Lock/Sleep/Restart/Shut Down actions |
 | App launcher registry | `/usr/share/apps/*.app` | [`src/desktop/app_registry.hpp`](../src/desktop/app_registry.hpp), [`app_registry.cpp`](../src/desktop/app_registry.cpp), [`share/apps/`](../share/apps/) | Scans INI-style `.app` descriptors for localized names, icons, MIME/extension associations, `%f`/`%u` expansion, and search |
@@ -38,22 +38,22 @@ This document describes WinLinux's Windows 11-inspired desktop shell (roadmap Ph
 
 | Surface | Layer | Anchor & Size | Exclusive Zone | Keyboard | Lifetime |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| `winlinux-desktop` | `Background` | All edges (full output) | `-1` | `OnDemand` | Persistent |
-| `winlinux-taskbar` | `Top` | Bottom + Left + Right (`48 px` tall) | `48` | `OnDemand` | Persistent |
-| `winlinux-start` | `Top` | Bottom (`520×488`, `8 px` bottom margin) | `0` | `Exclusive` | On-demand |
-| `winlinux-quick-settings` | `Top` | Bottom + Right (`340×316`, `8×12 px` margin) | `0` | `Exclusive` | On-demand |
-| `winlinux-notifications` | `Top` | Bottom + Right (`360×468`, `8×12 px` margin) | `0` | `Exclusive` | On-demand |
-| `winlinux-toast` | `Overlay` | Bottom + Right (`340 px` wide × up to 3 × `84 px` cards) | `0` | `None` | On-demand |
-| `winlinux-alttab` | `Overlay` | Centered (up to 4 visible `148×112` cards) | `0` | `OnDemand` | On-demand |
-| `winlinux-snap-layouts` | `Overlay` | Top + Left (anchored beneath Maximize button, `280×148`) | `0` | `OnDemand` | On-demand |
-| `winlinux-task-view` | `Overlay` | All edges (full output) | `-1` | `Exclusive` | On-demand |
+| `brisa-desktop` | `Background` | All edges (full output) | `-1` | `OnDemand` | Persistent |
+| `brisa-taskbar` | `Top` | Bottom + Left + Right (`48 px` tall) | `48` | `OnDemand` | Persistent |
+| `brisa-start` | `Top` | Bottom (`520×488`, `8 px` bottom margin) | `0` | `Exclusive` | On-demand |
+| `brisa-quick-settings` | `Top` | Bottom + Right (`340×316`, `8×12 px` margin) | `0` | `Exclusive` | On-demand |
+| `brisa-notifications` | `Top` | Bottom + Right (`360×468`, `8×12 px` margin) | `0` | `Exclusive` | On-demand |
+| `brisa-toast` | `Overlay` | Bottom + Right (`340 px` wide × up to 3 × `84 px` cards) | `0` | `None` | On-demand |
+| `brisa-alttab` | `Overlay` | Centered (up to 4 visible `148×112` cards) | `0` | `OnDemand` | On-demand |
+| `brisa-snap-layouts` | `Overlay` | Top + Left (anchored beneath Maximize button, `280×148`) | `0` | `OnDemand` | On-demand |
+| `brisa-task-view` | `Overlay` | All edges (full output) | `-1` | `Exclusive` | On-demand |
 | Lock / Login surface | `ext-session-lock-v1` | Full output (`ext_session_lock_surface_v1`) | — | Exclusive lock | On-demand / `--login` |
 
 ### Wayland Protocols
 
 1. **`zwlr_layer_shell_v1`:** anchors background, taskbar, flyouts, and overlays above/below normal `xdg_toplevel` windows and reserves the `48 px` bottom work area (`exclusive_zone = 48`).
-2. **`zwinlinux_shell_v1` ([`protocols/winlinux-shell-v1.xml`](../protocols/winlinux-shell-v1.xml), [ADR 0013](decisions/0013-client-protocol.md)):** streams `toplevel_state` (ID, title, `app_id`, `activated`/`minimized`/`maximized`/`fullscreen` flags, `output_id`, `workspace_id`), `toplevel_closed`, `hotkey`, `snap_hover`, and `show_desktop_changed` events, and accepts `activate_toplevel`, `set_minimized`, `set_maximized`, `close_toplevel`, `set_show_desktop`, `snap_toplevel`, and `move_toplevel_workspace` requests.
-3. **`ext-foreign-toplevel-list-v1`:** bound alongside `zwinlinux_shell_v1` to expose standard foreign toplevel identifiers (`wl-<id>-<gen>`), titles, and `app_id`s.
+2. **`zbrisa_shell_v1` ([`protocols/brisa-shell-v1.xml`](../protocols/brisa-shell-v1.xml), [ADR 0013](decisions/0013-client-protocol.md)):** streams `toplevel_state` (ID, title, `app_id`, `activated`/`minimized`/`maximized`/`fullscreen` flags, `output_id`, `workspace_id`), `toplevel_closed`, `hotkey`, `snap_hover`, and `show_desktop_changed` events, and accepts `activate_toplevel`, `set_minimized`, `set_maximized`, `close_toplevel`, `set_show_desktop`, `snap_toplevel`, and `move_toplevel_workspace` requests.
+3. **`ext-foreign-toplevel-list-v1`:** bound alongside `zbrisa_shell_v1` to expose standard foreign toplevel identifiers (`wl-<id>-<gen>`), titles, and `app_id`s.
 4. **`ext-session-lock-v1`:** locks all outputs atomically through `ext_session_lock_manager_v1` until the user authenticates and `unlock_and_destroy` is sent.
 5. **`ext-workspace-v1` ([ADR 0018](decisions/0018-virtual-desktops.md)):** discovers the shared `ext_workspace_group_handle_v1` and individual `ext_workspace_handle_v1` desktops for creating, activating, and removing workspaces.
 
@@ -67,9 +67,9 @@ This document describes WinLinux's Windows 11-inspired desktop shell (roadmap Ph
 
 ## Desktop, Wallpaper & Icons (`wallpaper.hpp`, `desktop_view.hpp`)
 
-[`src/desktop/wallpaper.hpp`](../src/desktop/wallpaper.hpp) and [`src/desktop/desktop_view.hpp`](../src/desktop/desktop_view.hpp) form the `Layer::Background` surface (`winlinux-desktop`):
+[`src/desktop/wallpaper.hpp`](../src/desktop/wallpaper.hpp) and [`src/desktop/desktop_view.hpp`](../src/desktop/desktop_view.hpp) form the `Layer::Background` surface (`brisa-desktop`):
 
-- **Wallpaper loading & modes:** `Wallpaper` accepts custom PNG, JPEG, or SVG files (`--wallpaper PATH`), or resolves theme defaults from `/usr/share/wallpapers/winlinux-bloom-light.svg` and `winlinux-bloom-dark.svg` (falling back to a procedural radial Fluent bloom gradient when SVG assets are absent, and solid `#000000` in High Contrast). Five scaling modes are supported (`--wallpaper-mode`): `fill` (default cover crop), `fit` (letterboxed), `stretch`, `center`, and `solid`.
+- **Wallpaper loading & modes:** `Wallpaper` accepts custom PNG, JPEG, or SVG files (`--wallpaper PATH`), or resolves theme defaults from `/usr/share/wallpapers/brisa-bloom-light.svg` and `brisa-bloom-dark.svg` (falling back to a procedural radial Fluent bloom gradient when SVG assets are absent, and solid `#000000` in High Contrast). Five scaling modes are supported (`--wallpaper-mode`): `fill` (default cover crop), `fit` (letterboxed), `stretch`, `center`, and `solid`.
 - **Physical pixel cache:** `Wallpaper` pre-renders an opaque `phys_w × phys_h` image (`cache_img_`) and blits only the intersected dirty rectangle during partial repaints.
 - **Desktop icon grid:** `DesktopView` displays `.app` entries marked `desktop_icon = true` in a column-first grid of `88×92` logical tiles (reserving `56 px` at the bottom above the taskbar). Single-clicking selects a tile, double-clicking or pressing `Enter`/`Space` launches it, arrow keys move selection, `Esc` clears selection, and right-clicking opens a `ui::ContextMenu` to show/hide icons, toggle Light/Dark themes, or quick-launch up to four desktop apps. Passing `--no-icons` hides the grid.
 
@@ -81,8 +81,8 @@ This document describes WinLinux's Windows 11-inspired desktop shell (roadmap Ph
 
 - **Centered dock:** arranges `40×40` buttons (`4 px` gap) for **Start**, **Task View**, and merged pinned/running application slots filtered to the active virtual desktop (`filter_active_toplevels()`).
 - **Indicators & interactions:** running apps display a bottom pill indicator (`16 px` wide when active, `6 px` when inactive/minimized); clicking a pinned-only slot launches its app; clicking a running slot activates or minimizes its window; right-clicking opens a `ui::ContextMenu` with Open/Activate/Minimize, Close window, and Pin/Unpin actions.
-- **System tray & Show Desktop:** the right side hosts clickable **Quick Settings** (network, volume/mute, and battery percentage icons when `/sys/class/power_supply` reports a battery), **Notification Center** bell (with unread badge count), `HH:MM` / `YYYY-MM-DD` clock, and a `10 px` far-right **Show Desktop** strip (`zwinlinux_shell_v1.set_show_desktop`).
-- **Pin persistence (`PinStore`):** stores pinned app IDs one per line in `$XDG_RUNTIME_DIR/desktop-pins.conf` (fallback `/tmp/winlinux-pins.conf`). When the file does not yet exist, `PinStore` seeds initial pins from `.app` descriptors with `pinned = true`.
+- **System tray & Show Desktop:** the right side hosts clickable **Quick Settings** (network, volume/mute, and battery percentage icons when `/sys/class/power_supply` reports a battery), **Notification Center** bell (with unread badge count), `HH:MM` / `YYYY-MM-DD` clock, and a `10 px` far-right **Show Desktop** strip (`zbrisa_shell_v1.set_show_desktop`).
+- **Pin persistence (`PinStore`):** stores pinned app IDs one per line in `$XDG_RUNTIME_DIR/desktop-pins.conf` (fallback `/tmp/brisa-pins.conf`). When the file does not yet exist, `PinStore` seeds initial pins from `.app` descriptors with `pinned = true`.
 
 ---
 
@@ -126,7 +126,7 @@ Shipped descriptors under [`share/apps/`](../share/apps/): `explorer.app`, `gfxd
 
 ### Global Keyboard Shortcuts
 
-The compositor intercepts desktop-wide shortcuts in [`src/compositor/compositor.cpp`](../src/compositor/compositor.cpp) and [`src/compositor/xdg_wm.cpp`](../src/compositor/xdg_wm.cpp), executing window/workspace actions directly and broadcasting `zwinlinux_shell_v1.hotkey` events to `desktop-shell`:
+The compositor intercepts desktop-wide shortcuts in [`src/compositor/compositor.cpp`](../src/compositor/compositor.cpp) and [`src/compositor/xdg_wm.cpp`](../src/compositor/xdg_wm.cpp), executing window/workspace actions directly and broadcasting `zbrisa_shell_v1.hotkey` events to `desktop-shell`:
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -149,14 +149,14 @@ The compositor intercepts desktop-wide shortcuts in [`src/compositor/compositor.
 ### Window Snapping & Snap Layouts (`snap_layouts.hpp`)
 
 - **Edge & corner drag snapping ([`src/compositor/snap.hpp`](../src/compositor/snap.hpp)):** dragging a toplevel within `SNAP_EDGE_THRESHOLD` (`12 px`) of the left/right/top edges or `SNAP_CORNER_THRESHOLD` (`64 px`) of corners previews and snaps into `LeftHalf`, `RightHalf`, `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, or `Maximize` within the `work_area` above the taskbar.
-- **Snap Layouts flyout ([`src/desktop/snap_layouts.hpp`](../src/desktop/snap_layouts.hpp)):** hovering over a window's SSD Maximize button triggers `zwinlinux_shell_v1.snap_hover`, opening `SnapLayoutsView` (`280×148`) with 4 visual templates (11 clickable zone tiles: `50/50`, `67/33`, `1/3 + 1/3 + 1/3`, and 4 quadrants). Clicking a tile sends `zwinlinux_shell_v1.snap_toplevel(toplevel_id, zone)`, while `Esc` or leaving the flyout closes it.
+- **Snap Layouts flyout ([`src/desktop/snap_layouts.hpp`](../src/desktop/snap_layouts.hpp)):** hovering over a window's SSD Maximize button triggers `zbrisa_shell_v1.snap_hover`, opening `SnapLayoutsView` (`280×148`) with 4 visual templates (11 clickable zone tiles: `50/50`, `67/33`, `1/3 + 1/3 + 1/3`, and 4 quadrants). Clicking a tile sends `zbrisa_shell_v1.snap_toplevel(toplevel_id, zone)`, while `Esc` or leaving the flyout closes it.
 
 ---
 
 ## Notifications (`notify_store.hpp`, `notify_ui.hpp`, `notify-send`)
 
 - **`NotificationStore` ([`src/desktop/notify_store.hpp`](../src/desktop/notify_store.hpp)):** keeps up to `64` notifications (`MAX_HISTORY`) with `Low`/`Normal`/`Critical` urgency, unread tracking, Do Not Disturb (`dnd` suppresses popups while retaining history), and `5000 ms` default auto-dismiss (`0` disables auto-dismiss).
-- **`NotifyServer` & `/bin/notify-send`:** listens on a non-blocking `AF_UNIX` stream socket at `$XDG_RUNTIME_DIR/notify.sock` (mode `0600`, fallback `/tmp/winlinux-notify.sock`) accepting line-oriented commands:
+- **`NotifyServer` & `/bin/notify-send`:** listens on a non-blocking `AF_UNIX` stream socket at `$XDG_RUNTIME_DIR/notify.sock` (mode `0600`, fallback `/tmp/brisa-notify.sock`) accepting line-oriented commands:
   - `NOTIFY <low|normal|critical> <timeout_ms> <app>\t<icon>\t<summary>\t<body>` → `OK <id>`
   - `CLOSE <id>` → `OK` / `ERR not_found`
   - `CLEAR` → `OK`
@@ -179,7 +179,7 @@ The compositor intercepts desktop-wide shortcuts in [`src/compositor/compositor.
 
 ## Login Screen, Lock Screen & Authentication (`auth.hpp`, `lock_screen.hpp`)
 
-- **`AuthBackend` & `LocalAuthBackend` ([`src/desktop/auth.hpp`](../src/desktop/auth.hpp)):** reads `username:display_name:salt:sha256_hex` entries from `/etc/winlinux-auth.conf` (or `--auth-file PATH`), verifying salted passwords (`salt:password`) with an inline SHA-256 implementation and constant-time comparison (`ct_str_eq`). When no auth file is present, it defaults to a single passwordless local account (`winlinux` / `WinLinux User`) until Phase 12 (`12.1`) introduces `/etc/shadow` and multi-user sessions.
+- **`AuthBackend` & `LocalAuthBackend` ([`src/desktop/auth.hpp`](../src/desktop/auth.hpp)):** reads `username:display_name:salt:sha256_hex` entries from `/etc/brisa-auth.conf` (or `--auth-file PATH`), verifying salted passwords (`salt:password`) with an inline SHA-256 implementation and constant-time comparison (`ct_str_eq`). When no auth file is present, it defaults to a single passwordless local account (`brisa` / `BrisaOS User`) until Phase 12 (`12.1`) introduces `/etc/shadow` and multi-user sessions.
 - **`LockScreenView` & `SessionLockClient` ([`src/desktop/lock_screen.hpp`](../src/desktop/lock_screen.hpp)):** binds `ext_session_lock_manager_v1` to display a full-screen lock/login surface across `LockMode::Lock` and `LockMode::Login` (`--login`). The view renders the themed wallpaper, large `HH:MM` / `YYYY-MM-DD` clock, clickable multi-user switcher pills, a masked password `ui::TextBox`, Unlock/Sign In button, High Contrast toggle, and Restart/Shut Down power menu.
 
 ---
@@ -221,4 +221,4 @@ By default, `init` starts `/bin/desktop-shell` automatically via `/etc/services.
   - `test_quick_settings_and_system_controls`
   - `test_session_lock_and_auth`
   - `test_virtual_desktops_and_task_view`
-- **Headless QEMU integration test (`make screenshot-test` / `scripts/test-desktop.sh`):** boots WinLinux with `virtio-gpu`, runs `/bin/compositor` and `/bin/desktop-shell`, captures QEMU `screendump`s to verify Light wallpaper + desktop icons + taskbar (`800×600`), Dark mode (`--no-icons`), Start menu open/close via click, `Escape`, and `Win` key tap, `notify-send` bottom-right toast (`340×84`), `Win+L` session lock / `Enter` unlock, and `Win+Tab` / `Win+Ctrl+D` / `Win+Ctrl+F4` virtual desktop creation and removal.
+- **Headless QEMU integration test (`make screenshot-test` / `scripts/test-desktop.sh`):** boots BrisaOS with `virtio-gpu`, runs `/bin/compositor` and `/bin/desktop-shell`, captures QEMU `screendump`s to verify Light wallpaper + desktop icons + taskbar (`800×600`), Dark mode (`--no-icons`), Start menu open/close via click, `Escape`, and `Win` key tap, `notify-send` bottom-right toast (`340×84`), `Win+L` session lock / `Enter` unlock, and `Win+Tab` / `Win+Ctrl+D` / `Win+Ctrl+F4` virtual desktop creation and removal.

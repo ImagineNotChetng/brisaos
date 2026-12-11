@@ -58,7 +58,7 @@ wait_for() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -77,7 +77,7 @@ screendump() {
     fail "screendump did not produce $path"
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt with virtio-gpu"
 
 check_command "ls /dev/dri" "card0"
@@ -139,7 +139,7 @@ EOF
 
 # Interrupt drmtest with Ctrl+C and verify clean CRTC restore and exit 0.
 printf '\003' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Also verify timed run exits cleanly on its own.
@@ -193,7 +193,7 @@ print(f"[PASS] double-buffered final flip verified ({w}x{h}: bg=#224488, bar=#ff
 EOF
 
 printf '\003' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Non-holding flip run exits on its own with status 0.
@@ -250,7 +250,7 @@ print(f"[PASS] explicit mode verified {w}x{h} solid color #{exp[0]:02x}{exp[1]:0
 EOF
 
 printf '\003' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Dynamic resolution switch: start in native 1280x800, resize live to 1024x768, flip, verify screendump.
@@ -298,7 +298,7 @@ print("[PASS] dynamic resolution resize verified (1280x800 -> 1024x768, bg=#33aa
 EOF
 
 printf '\003' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Cursor test (7.9): software cursor verified pixel-for-pixel via screendump, then hardware cursor plane.
@@ -345,7 +345,7 @@ print("[PASS] software cursor verified via screendump at (120,80)")
 EOF
 
 printf '\003' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "echo \$?" "0"
 
 # Hardware cursor plane on virtio-gpu (DRM_IOCTL_MODE_CURSOR2) + auto mode.

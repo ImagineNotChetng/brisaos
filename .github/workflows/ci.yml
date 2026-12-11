@@ -31,7 +31,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-mbedtls
+            ~/.cache/brisa-mbedtls
             build/mbedtls
           key: mbedtls-v1-${{ hashFiles('scripts/build-mbedtls.sh') }}
 
@@ -39,7 +39,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-text
+            ~/.cache/brisa-text
             build/freetype
             build/harfbuzz
             build/fonts
@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-imagelibs
+            ~/.cache/brisa-imagelibs
             build/imagelibs
           key: image-libs-v1-${{ hashFiles('scripts/build-image-libs.sh') }}
 
@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-wayland
+            ~/.cache/brisa-wayland
             build/wayland
           key: wayland-v1-${{ hashFiles('scripts/build-wayland.sh') }}
 
@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-clients
+            ~/.cache/brisa-clients
             build/xkbcommon
             build/havoc
           key: clients-v1-${{ hashFiles('scripts/build-wayland.sh', 'scripts/build-havoc.sh') }}
@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/winlinux-mesa
+            ~/.cache/brisa-mesa
             build/mesa
           key: mesa-v1-${{ hashFiles('scripts/build-mesa.sh') }}
 
@@ -104,13 +104,13 @@ jobs:
           key: bzImage-modules-v2-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
 
       # On a miss, restore the newest previous kernel build tree (source + objects in
-      # ~/.cache/winlinux-kernel): kbuild then recompiles only the files affected by the
+      # ~/.cache/brisa-kernel): kbuild then recompiles only the files affected by the
       # changed options instead of the whole kernel.
       - name: Restore kernel build tree
         if: steps.kernel-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/winlinux-kernel
+          path: ~/.cache/brisa-kernel
           key: kernel-tree-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
           restore-keys: kernel-tree-
 
@@ -122,7 +122,7 @@ jobs:
         if: steps.kernel-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ~/.cache/winlinux-kernel
+          path: ~/.cache/brisa-kernel
           key: kernel-tree-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
 
       - name: Build initramfs

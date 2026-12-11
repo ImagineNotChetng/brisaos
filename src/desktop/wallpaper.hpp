@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_WALLPAPER_HPP
-#define WINLINUX_DESKTOP_WALLPAPER_HPP
+#ifndef BRISA_DESKTOP_WALLPAPER_HPP
+#define BRISA_DESKTOP_WALLPAPER_HPP
 
 #include "base.hpp"
 #include "canvas.hpp"
@@ -37,7 +37,7 @@ class Wallpaper {
     /* Loads an explicit wallpaper file (PNG, JPEG, or SVG); returns false if unreadable. */
     bool load_file(const char *path);
 
-    /* Switches to the built-in theme wallpaper (winlinux-bloom-{light,dark}.svg or procedural). */
+    /* Switches to the built-in theme wallpaper (brisa-bloom-{light,dark}.svg or procedural). */
     void use_theme_default(ui::ThemeMode mode);
 
     void set_mode(WallpaperMode mode);

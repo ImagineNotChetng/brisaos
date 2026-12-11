@@ -609,7 +609,7 @@ int main(int argc, char **argv) {
     if (interactive) {
         setup_shell_signals();
         state.job_control = isatty(STDIN_FILENO);
-        printf("\nWinLinux Shell v0.4 - Type 'help' for commands.\n");
+        printf("\nBrisaOS Shell v0.4 - Type 'help' for commands.\n");
     }
 
     char *input = NULL;
@@ -619,7 +619,7 @@ int main(int argc, char **argv) {
         reap_bg_jobs(&state, interactive);
 
         if (interactive) {
-            char *line = sh_readline_fd(STDIN_FILENO, STDOUT_FILENO, "winlinux> ",
+            char *line = sh_readline_fd(STDIN_FILENO, STDOUT_FILENO, "brisa> ",
                                         state.history, state.history_count,
                                         builtin_names, BUILTIN_COUNT);
             if (!line) {

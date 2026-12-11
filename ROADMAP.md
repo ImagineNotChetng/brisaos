@@ -1,6 +1,6 @@
 # ROADMAP
 
-The path from today's minimal boot to **WinLinux 1.0**, the first stable release.
+The path from today's minimal boot to **BrisaOS 1.0**, the first stable release.
 
 ## How to use this file
 
@@ -12,7 +12,7 @@ The path from today's minimal boot to **WinLinux 1.0**, the first stable release
 
 ## What "1.0 stable" means
 
-WinLinux 1.0 is released when all of the following are true:
+BrisaOS 1.0 is released when all of the following are true:
 
 1. It installs from an ISO onto a real x86_64 UEFI PC and onto a QEMU VM.
 2. It boots to a graphical login, then to a Windows 11-style desktop (taskbar, Start menu, windows that move, resize, snap, minimize and maximize).
@@ -65,7 +65,7 @@ Goal: anyone, human or AI agent, can build, boot and verify the system with one 
 - [x] **1.1** `Makefile` at the root with `make` (build initramfs), `make run` (QEMU with window), `make clean`.
   *Done when:* `make clean && make` produces `build/initramfs.cpio.gz` from a fresh clone.
 - [x] **1.2** Serial console: add `console=ttyS0` to the kernel command line and a `make run-serial` target (`-nographic`).
-  *Done when:* boot messages and the `winlinux>` prompt appear in the terminal without a QEMU window.
+  *Done when:* boot messages and the `brisa>` prompt appear in the terminal without a QEMU window.
 - [x] **1.3** Make KVM optional in `run-qemu.sh` (use it only when `/dev/kvm` is accessible).
   *Done when:* the VM boots both with and without KVM.
 - [x] **1.4** Automated boot test (`make test`): boot headless, send `help`, `mem`, `ls /proc`, `poweroff` over serial, check expected output, fail on timeout or kernel panic.

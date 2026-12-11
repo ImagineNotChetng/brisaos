@@ -6,11 +6,11 @@
 
 ## Context
 
-WinLinux boots in QEMU with 512 MB RAM and targets low memory usage without unnecessary disk I/O or bloat. Phase 4 task `4.7` asks us to decide between disk-backed swap (a swap partition or `/swapfile`) and compressed in-memory swap (`zram`). Currently `kernel/minimal.config` has `CONFIG_SWAP=y` and `# CONFIG_ZRAM is not set`.
+BrisaOS boots in QEMU with 512 MB RAM and targets low memory usage without unnecessary disk I/O or bloat. Phase 4 task `4.7` asks us to decide between disk-backed swap (a swap partition or `/swapfile`) and compressed in-memory swap (`zram`). Currently `kernel/minimal.config` has `CONFIG_SWAP=y` and `# CONFIG_ZRAM is not set`.
 
 ## Options considered
 
-1. **`zram` compressed RAM swap (`CONFIG_ZRAM=y`)**: creates `/dev/zram0` as a compressed block device in RAM and activates it with `swapon`. Zero extra disk partition or swapfile overhead, faster than virtual disk I/O, avoids flash/disk wear, and fits WinLinux's minimal-RAM goal. Requires enabling `CONFIG_ZRAM` (and a compression backend such as `LZ4` or `LZO`) in `kernel/minimal.config` and rebuilding `build/bzImage`, plus implementing `mkswap` / `swapon` support (or a small `zram` setup utility/service).
+1. **`zram` compressed RAM swap (`CONFIG_ZRAM=y`)**: creates `/dev/zram0` as a compressed block device in RAM and activates it with `swapon`. Zero extra disk partition or swapfile overhead, faster than virtual disk I/O, avoids flash/disk wear, and fits BrisaOS's minimal-RAM goal. Requires enabling `CONFIG_ZRAM` (and a compression backend such as `LZ4` or `LZO`) in `kernel/minimal.config` and rebuilding `build/bzImage`, plus implementing `mkswap` / `swapon` support (or a small `zram` setup utility/service).
 2. **Disk-backed swap partition or `/swapfile`**: uses existing `CONFIG_SWAP=y` without rebuilding the kernel, but adds disk space overhead, slower I/O, and partitioning complexity.
 
 ## Decision

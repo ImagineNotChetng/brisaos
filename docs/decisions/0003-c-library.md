@@ -6,7 +6,7 @@
 
 ## Context
 
-Phase 3 introduces external programs and core utilities (`3.4`, `3.11`, `3.12`) packaged inside the initramfs (and later the root filesystem). Currently `build/init` (~999 KB) and `build/sh` (~964 KB) are statically linked against glibc via `gcc -static`. Static glibc produces nearly 1 MB per binary and has well-known NSS limitations (`getaddrinfo` / user lookups) when statically linked. WinLinux targets minimal RAM/CPU use and zero bloat.
+Phase 3 introduces external programs and core utilities (`3.4`, `3.11`, `3.12`) packaged inside the initramfs (and later the root filesystem). Currently `build/init` (~999 KB) and `build/sh` (~964 KB) are statically linked against glibc via `gcc -static`. Static glibc produces nearly 1 MB per binary and has well-known NSS limitations (`getaddrinfo` / user lookups) when statically linked. BrisaOS targets minimal RAM/CPU use and zero bloat.
 
 ## Options considered
 

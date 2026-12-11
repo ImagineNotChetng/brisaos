@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_EVENT_HPP
-#define WINLINUX_UI_EVENT_HPP
+#ifndef BRISA_UI_EVENT_HPP
+#define BRISA_UI_EVENT_HPP
 
 #include <stdint.h>
 

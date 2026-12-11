@@ -1,4 +1,4 @@
-# WinLinux device rules for devd (first match wins).
+# BrisaOS device rules for devd (first match wins).
 # <glob relative to /dev>  <uid>:<gid>  <octal mode>  [symlink relative to /dev]
 null        0:0  0666
 zero        0:0  0666

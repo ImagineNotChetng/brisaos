@@ -1,5 +1,5 @@
-#ifndef WINLINUX_BLKPROBE_H
-#define WINLINUX_BLKPROBE_H
+#ifndef BRISA_BLKPROBE_H
+#define BRISA_BLKPROBE_H
 
 /* Filesystem identity read from a block device's superblock / boot sector. */
 struct blk_info {

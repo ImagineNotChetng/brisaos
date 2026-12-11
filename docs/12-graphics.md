@@ -1,6 +1,6 @@
 # Graphics Foundation
 
-This document covers WinLinux's direct kernel graphics stack (roadmap Phase 7, milestone `v0.8`): talking directly to Linux DRM/KMS and `evdev` without X11 or external display servers, rendering 2D primitives, shaped UTF-8 text, and raster/vector images in C++, managing software and hardware cursors, and verifying visual output via headless QEMU screenshot tests.
+This document covers BrisaOS's direct kernel graphics stack (roadmap Phase 7, milestone `v0.8`): talking directly to Linux DRM/KMS and `evdev` without X11 or external display servers, rendering 2D primitives, shaped UTF-8 text, and raster/vector images in C++, managing software and hardware cursors, and verifying visual output via headless QEMU screenshot tests.
 
 ---
 
@@ -23,7 +23,7 @@ This document covers WinLinux's direct kernel graphics stack (roadmap Phase 7, m
 
 ## DRM/KMS Layer (`src/gfx/drm.c`)
 
-WinLinux talks directly to `/dev/dri/card0` through the kernel's DRM UAPI headers (`<drm/drm.h>`, `<drm/drm_mode.h>`, symlinked into `build/uapi/drm/` by [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh)) rather than pulling in `libdrm`. The kernel configuration already enables `CONFIG_DRM`, `CONFIG_DRM_KMS_HELPER`, `CONFIG_DRM_VIRTIO_GPU`, `CONFIG_DRM_VIRTIO_GPU_KMS`, and `CONFIG_DRM_BOCHS`, and [`etc/devd.rules`](../etc/devd.rules) sets `0660` permissions on `/dev/dri/*`.
+BrisaOS talks directly to `/dev/dri/card0` through the kernel's DRM UAPI headers (`<drm/drm.h>`, `<drm/drm_mode.h>`, symlinked into `build/uapi/drm/` by [`scripts/uapi-headers.sh`](../scripts/uapi-headers.sh)) rather than pulling in `libdrm`. The kernel configuration already enables `CONFIG_DRM`, `CONFIG_DRM_KMS_HELPER`, `CONFIG_DRM_VIRTIO_GPU`, `CONFIG_DRM_VIRTIO_GPU_KMS`, and `CONFIG_DRM_BOCHS`, and [`etc/devd.rules`](../etc/devd.rules) sets `0660` permissions on `/dev/dri/*`.
 
 ### Single-Buffer Modeset (7.1)
 
@@ -71,7 +71,7 @@ drmtest [-d /dev/dri/card0] [-l] [-m WxH[@HZ]] [-r WxH[@HZ]] [-c RRGGBB] [-f FRA
 
 ## 2D Drawing Library (C++, `src/gfx/canvas.hpp` / `canvas.cpp`) (7.4)
 
-The first C++ component in WinLinux builds with minimal C++17 linked statically against `musl` (`REALGCC=g++ musl-gcc -static -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2`), avoiding external C++ runtime dependencies and keeping static binaries in the tens-of-kilobytes range.
+The first C++ component in BrisaOS builds with minimal C++17 linked statically against `musl` (`REALGCC=g++ musl-gcc -static -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -Wall -Wextra -Werror -O2`), avoiding external C++ runtime dependencies and keeping static binaries in the tens-of-kilobytes range.
 
 `gfx::Canvas` operates directly on caller-owned `ARGB8888`/`XRGB8888` (`uint32_t`) pixel buffers with arbitrary row strides (`stride_bytes`), making it directly usable on DRM dumb buffers as well as off-screen surfaces:
 
@@ -85,7 +85,7 @@ The first C++ component in WinLinux builds with minimal C++17 linked statically 
 
 ## Text Rendering (7.6)
 
-Per [ADR 0009](decisions/0009-font-rendering.md), WinLinux uses **FreeType (`2.14.3`)** for antialiased outline rasterization and **HarfBuzz (`15.2.0`)** for OpenType shaping (`GSUB`/`GPOS` kerning, ligatures, and Unicode scripts), both pinned, SHA-256-verified, and compiled statically with `musl-gcc` by [`scripts/build-text-deps.sh`](../scripts/build-text-deps.sh):
+Per [ADR 0009](decisions/0009-font-rendering.md), BrisaOS uses **FreeType (`2.14.3`)** for antialiased outline rasterization and **HarfBuzz (`15.2.0`)** for OpenType shaping (`GSUB`/`GPOS` kerning, ligatures, and Unicode scripts), both pinned, SHA-256-verified, and compiled statically with `musl-gcc` by [`scripts/build-text-deps.sh`](../scripts/build-text-deps.sh):
 
 - **Trimmed FreeType (`build/freetype/lib/libfreetype.a`):** compiled with only `truetype`, `cff`, `sfnt`, `autofit`, `pshinter`, `psaux`, `psnames`, `smooth`, and variable-font (`ftmm`) support, without `zlib`/`bzip2`/`png`/`brotli`/HarfBuzz integration (avoiding the FreeType↔HarfBuzz circular dependency).
 - **HarfBuzz amalgamation (`build/harfbuzz/lib/libharfbuzz.a`):** compiled from `harfbuzz.cc` with `-std=c++17 -fno-exceptions -fno-rtti -DHB_NO_MT -DHB_LEAN` and HarfBuzz's built-in OpenType font functions (`hb-ot`). Measured against a static graphical binary (`test_text` linked with `-Wl,--gc-sections`), `HB_LEAN` saves ~340 KB stripped (~1.3 MiB stripped vs ~1.6 MiB stripped with default HarfBuzz, compared to ~89 KiB for `test_canvas` without text) while keeping identical OpenType `GPOS` kerning and rendering output.
@@ -101,7 +101,7 @@ Per [ADR 0009](decisions/0009-font-rendering.md), WinLinux uses **FreeType (`2.1
 
 ## Image Loading (PNG, JPEG, SVG) (7.7)
 
-Per [ADR 0010](decisions/0010-image-libraries.md), WinLinux decodes raster and vector images using pinned, SHA-256-verified pure-C libraries compiled statically with `musl-gcc` by [`scripts/build-image-libs.sh`](../scripts/build-image-libs.sh) into `build/imagelibs/` (zero extra host build tools such as `cmake` or `meson`):
+Per [ADR 0010](decisions/0010-image-libraries.md), BrisaOS decodes raster and vector images using pinned, SHA-256-verified pure-C libraries compiled statically with `musl-gcc` by [`scripts/build-image-libs.sh`](../scripts/build-image-libs.sh) into `build/imagelibs/` (zero extra host build tools such as `cmake` or `meson`):
 
 - **PNG (`zlib 1.4` + `libpng 1.6.59`):** handles RGB, RGBA, grayscale, palette + `tRNS`, 16-bit (stripped to 8-bit), and interlaced PNGs with `setjmp` error handling and strict dimension/pixel-count caps (`16384` max side, `64M` max pixels).
 - **JPEG (IJG `libjpeg 9f`):** decodes baseline, progressive, RGB, and grayscale JPEGs via `jpeg_mem_src` with a custom `setjmp` error manager so malformed inputs fail cleanly instead of exiting.
@@ -114,7 +114,7 @@ Per [ADR 0010](decisions/0010-image-libraries.md), WinLinux decodes raster and v
 
 ## Evdev Input & Keyboard Layout Mapping (7.8)
 
-Per [ADR 0011](decisions/0011-keyboard-layout-mapping.md), graphical input reads Linux `evdev` directly (`/dev/input/event*`) and reuses WinLinux's `/usr/share/keymaps/*.map` (`us`, `es`, `latam`) and `/etc/keymap`:
+Per [ADR 0011](decisions/0011-keyboard-layout-mapping.md), graphical input reads Linux `evdev` directly (`/dev/input/event*`) and reuses BrisaOS's `/usr/share/keymaps/*.map` (`us`, `es`, `latam`) and `/etc/keymap`:
 
 - **Keymap engine (`src/gfx/keymap.h` / `keymap.c`):** parses `.map` tables (`plain`, `shift`, `altgr`), tracks physical Left/Right modifier keys (`Shift`, `Ctrl`, `Alt`, `AltGr`, `Super`) plus `CapsLock`/`NumLock` toggles, applies Caps Lock to Latin letters including `ñ`/`Ñ` and `ç`/`Ç`, suppresses text emission during `Ctrl`/`Alt`/`Super` shortcuts, and composes dead keys (`dead_acute`, `dead_grave`, `dead_circumflex`, `dead_tilde`, `dead_diaeresis`, `dead_cedilla` -> e.g. `é`, `ü`, `à`, `ô`, `ñ`, `ç`) into UTF-8.
 - **Evdev manager (`src/gfx/input.h` / `input.c`):** classifies devices with `input_classify()` ([`src/utils/input_class.h`](../src/utils/input_class.h)), opens keyboards, mice, touchpads, and touchscreens non-blocking, listens for kernel `NETLINK_KOBJECT_UEVENT` (`SUBSYSTEM=input`) hotplug add/remove events, and normalizes `struct input_event` streams across `SYN_REPORT` into `struct gfx_input_event`:
@@ -128,7 +128,7 @@ Per [ADR 0011](decisions/0011-keyboard-layout-mapping.md), graphical input reads
 
 ## Mouse Cursor (Software & Hardware Plane) (7.9)
 
-WinLinux supports both a composited **software mouse cursor** and a zero-redraw **DRM hardware cursor plane**, with automatic fallback when a driver does not expose a cursor plane:
+BrisaOS supports both a composited **software mouse cursor** and a zero-redraw **DRM hardware cursor plane**, with automatic fallback when a driver does not expose a cursor plane:
 
 - **DRM hardware cursor plane (`src/gfx/drm.h` / `drm.c`):**
   - `drm_cursor_init()` queries `DRM_CAP_CURSOR_WIDTH` / `DRM_CAP_CURSOR_HEIGHT` (defaulting to `64×64`) and allocates a 32-bpp dumb buffer mapped into user space.
@@ -165,7 +165,7 @@ gfxdemo [-d /dev/dri/card0] [-m WxH[@HZ]] [-P auto|sw|hw] [-k KEYMAP] [-x X] [-y
 
 ## Screenshot-Based Test Harness (7.12)
 
-To catch visual regressions in CI without requiring a display or third-party image libraries, WinLinux ships a reusable headless QEMU screenshot harness:
+To catch visual regressions in CI without requiring a display or third-party image libraries, BrisaOS ships a reusable headless QEMU screenshot harness:
 
 - **Image comparator ([`scripts/screenshot-compare.py`](../scripts/screenshot-compare.py)):** pure Python 3 standard-library tool that decodes QEMU binary `P6` PPM screendumps, ASCII `P3` PPMs, and 8-bit RGB/RGBA PNGs (all 5 scanline filters), writes compact lossless PNGs via `zlib`, and compares actual frames against reference PNGs with configurable `--channel-tol` (per-channel RGB delta, default `2`) and `--max-diff-pct` (percentage of pixels allowed to exceed `--channel-tol`, default `0.1%`). On mismatch it prints the first differing pixel and bounding box and writes both `<name>.actual.png` and a highlighted `<name>.diff.png` into `build/screenshots/`.
 - **Reusable QEMU harness ([`scripts/screenshot-harness.sh`](../scripts/screenshot-harness.sh)):** bash helper library (`ss_init`, `ss_vm_start`, `ss_send`, `ss_wait_for`, `ss_mon`, `ss_capture_and_compare`, `ss_vm_poweroff`, `ss_finish`) that boots QEMU once with `-display none -vga virtio`, captures `screendump`s, runs comparisons, and supports `UPDATE_SCREENSHOT_REFS=1` (`make update-screenshots`) to record or refresh reference PNGs under [`tests/screenshots/`](../tests/screenshots/).

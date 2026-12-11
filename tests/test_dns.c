@@ -134,7 +134,7 @@ int main(void) {
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
 
-        int rc = getaddrinfo("hello.winlinux.test", NULL, &hints, &res);
+        int rc = getaddrinfo("hello.brisa.test", NULL, &hints, &res);
         if (rc == 0 && res) {
             char ip[INET_ADDRSTRLEN];
             const struct sockaddr_in *sin = (const struct sockaddr_in *)res->ai_addr;
@@ -147,7 +147,7 @@ int main(void) {
             }
             freeaddrinfo(res);
         } else {
-            printf("[FAIL] getaddrinfo(hello.winlinux.test) failed: %s\n", gai_strerror(rc));
+            printf("[FAIL] getaddrinfo(hello.brisa.test) failed: %s\n", gai_strerror(rc));
             ok = 0;
         }
 

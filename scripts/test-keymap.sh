@@ -66,7 +66,7 @@ wait_for_pair() {
 check_command() {
     printf '%s\n' "$1" >&"$QIN"
     wait_for "$2" "$STEP_TIMEOUT"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
     echo "[PASS] '$1' printed '$2'"
 }
 
@@ -81,10 +81,10 @@ type_keys() {
     printf '\001c' >&"$QIN"
     sleep 0.5
     printf '\n' >&"$QIN"
-    wait_for "winlinux> " "$STEP_TIMEOUT"
+    wait_for "brisa> " "$STEP_TIMEOUT"
 }
 
-wait_for_pair "[OK] Loaded keymap 'us' (48 keys)" "winlinux> " "$BOOT_TIMEOUT"
+wait_for_pair "[OK] Loaded keymap 'us' (48 keys)" "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] boot loaded the keymap from /etc/keymap"
 check_command "cat /etc/keymap" "us"
 check_command "loadkeys -d 39" "39 ; : none"

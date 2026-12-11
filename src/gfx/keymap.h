@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_KEYMAP_H
-#define WINLINUX_GFX_KEYMAP_H
+#ifndef BRISA_GFX_KEYMAP_H
+#define BRISA_GFX_KEYMAP_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -57,7 +57,7 @@ struct gfx_keymap {
 /* Initializes a keymap to empty state (clearing modifiers and pending dead keys). */
 void gfx_keymap_init(struct gfx_keymap *km);
 
-/* Loads a WinLinux keymap (.map) file into km. Returns 0 on success, -1 on error. */
+/* Loads a BrisaOS keymap (.map) file into km. Returns 0 on success, -1 on error. */
 int gfx_keymap_load_file(struct gfx_keymap *km, const char *path);
 
 /* Loads a keymap by name ("us", "es", "latam"), file path, or NULL for /etc/keymap. */

@@ -4,7 +4,7 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-TEST_STAGE="/tmp/winlinux-test-shutdown"
+TEST_STAGE="/tmp/brisa-test-shutdown"
 TEST_INITRAMFS="$BUILD_DIR/test-shutdown.cpio.gz"
 LOG="$BUILD_DIR/test-shutdown.log"
 TIMEOUT=120

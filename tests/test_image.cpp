@@ -204,7 +204,7 @@ static void test_png_variants(void) {
     uint8_t gray[4] = {0, 128, 200, 255};
     MemBuf gmb = encode_test_png(2, 2, PNG_COLOR_TYPE_GRAY, PNG_INTERLACE_NONE, gray, 2);
     char tmp_path[64];
-    snprintf(tmp_path, sizeof(tmp_path), "/tmp/winlinux_test_%d.png", static_cast<int>(getpid()));
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/brisa_test_%d.png", static_cast<int>(getpid()));
     FILE *f = fopen(tmp_path, "wb");
     assert(f != nullptr);
     assert(fwrite(gmb.data, 1, gmb.len, f) == gmb.len);
@@ -297,7 +297,7 @@ static void test_corrupt_inputs(void) {
     assert(!img.load_svg_memory(bad_svg, strlen(bad_svg)));
     assert(!img.valid());
 
-    assert(!img.load_file("/tmp/definitely_missing_winlinux_img.png"));
+    assert(!img.load_file("/tmp/definitely_missing_brisa_img.png"));
     assert(!img.valid());
 }
 

@@ -193,7 +193,7 @@ class ThemeDivider : public ui::Widget {
     }
 };
 
-/* Stateful controller for the WinLinux UI Widget Gallery application. */
+/* Stateful controller for the BrisaOS UI Widget Gallery application. */
 struct GalleryState {
     ui::App *app = nullptr;
     ui::Window *win = nullptr;
@@ -815,7 +815,7 @@ struct GalleryState {
 
         auto *tree = new ui::TreeView();
         tree->set_flex(1.0f);
-        ui::TreeNode *n_root = tree->add_root("WinLinux", "folder", true);
+        ui::TreeNode *n_root = tree->add_root("BrisaOS", "folder", true);
         ui::TreeNode *n_src = n_root->add_child("src", "folder", true);
         ui::TreeNode *n_ui = n_src->add_child("ui", "file", false);
         n_src->add_child("compositor", "file", false);
@@ -937,7 +937,7 @@ int main(int argc, char **argv) {
 
     ui::WindowOptions wopts;
     wopts.title = ui::tr("gallery.title");
-    wopts.app_id = "org.winlinux.gallery";
+    wopts.app_id = "org.brisa.gallery";
     wopts.width = opts.width > 320 ? opts.width : 780;
     wopts.height = opts.height > 240 ? opts.height : 548;
     wopts.min_width = 620;
@@ -955,7 +955,7 @@ int main(int argc, char **argv) {
     state.app = &app;
     state.win = win;
     state.opts = opts;
-    state.text_value = "WinLinux - Caf\xC3\xA9 2026";
+    state.text_value = "BrisaOS - Caf\xC3\xA9 2026";
     state.status_action = ui::tr_fmt("status.selected", "ui", "TreeView");
     state.animator.attach_loop(&app.loop());
     state.animator.set_reduced_motion(opts.no_anim);

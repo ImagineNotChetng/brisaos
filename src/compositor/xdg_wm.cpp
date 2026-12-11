@@ -8,7 +8,7 @@
 #include <viewporter-server-protocol.h>
 #include <wayland-server-protocol.h>
 #include <wlr-layer-shell-unstable-v1-server-protocol.h>
-#include <winlinux-shell-v1-server-protocol.h>
+#include <brisa-shell-v1-server-protocol.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
 #include <xdg-output-unstable-v1-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
@@ -499,7 +499,7 @@ void Compositor::send_xdg_output_info(XdgOutputNode *node, bool initial) {
         zxdg_output_v1_send_name(node->resource, slot->name);
     }
     if (initial && ver >= ZXDG_OUTPUT_V1_DESCRIPTION_SINCE_VERSION) {
-        zxdg_output_v1_send_description(node->resource, "WinLinux Display Output");
+        zxdg_output_v1_send_description(node->resource, "BrisaOS Display Output");
     }
     if (ver < 3) {
         zxdg_output_v1_send_done(node->resource);
@@ -1641,7 +1641,7 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
     if (alt_tab_active_ && keycode == KEY_ESC) {
         alt_tab_active_ = false;
         if (has_shell_client()) {
-            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL, eff_mods);
+            broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_CANCEL, eff_mods);
         }
         return true;
     }
@@ -1652,28 +1652,28 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         if (keycode == KEY_LEFT) {
             activate_adjacent_workspace(-1);
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV, eff_mods);
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_PREV, eff_mods);
             }
             return true;
         }
         if (keycode == KEY_RIGHT) {
             activate_adjacent_workspace(1);
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT, eff_mods);
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEXT, eff_mods);
             }
             return true;
         }
         if (keycode == KEY_D) {
             create_workspace(nullptr);
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW, eff_mods);
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_NEW, eff_mods);
             }
             return true;
         }
         if (keycode == KEY_F4) {
             remove_workspace(active_workspace_id_);
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE, eff_mods);
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_WORKSPACE_CLOSE, eff_mods);
             }
             return true;
         }
@@ -1683,22 +1683,22 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
     if ((eff_mods & GFX_MOD_SUPER) != 0 && (eff_mods & GFX_MOD_ALT) == 0 &&
         (eff_mods & GFX_MOD_CTRL) == 0) {
         if (keycode == KEY_TAB && has_shell_client()) {
-            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_TASK_VIEW, eff_mods);
+            broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_TASK_VIEW, eff_mods);
             return true;
         }
         if (keycode == KEY_E && has_shell_client()) {
-            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_EXPLORER, eff_mods);
+            broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_EXPLORER, eff_mods);
             return true;
         }
         if (keycode == KEY_D) {
             set_show_desktop(!show_desktop_active_);
             if (has_shell_client()) {
-                broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP, eff_mods);
+                broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_SHOW_DESKTOP, eff_mods);
             }
             return true;
         }
         if (keycode == KEY_L && has_shell_client()) {
-            broadcast_shell_hotkey(ZWINLINUX_SHELL_V1_HOTKEY_ACTION_LOCK, eff_mods);
+            broadcast_shell_hotkey(ZBRISA_SHELL_V1_HOTKEY_ACTION_LOCK, eff_mods);
             return true;
         }
         if (keyboard_focus_ && keyboard_focus_->xdg_surface &&
@@ -1752,8 +1752,8 @@ bool Compositor::handle_wm_shortcut(uint16_t keycode, uint32_t eff_mods) {
         if (has_shell_client()) {
             alt_tab_active_ = true;
             uint32_t act = ((eff_mods & GFX_MOD_SHIFT) != 0)
-                               ? ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV
-                               : ZWINLINUX_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT;
+                               ? ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_PREV
+                               : ZBRISA_SHELL_V1_HOTKEY_ACTION_ALT_TAB_NEXT;
             broadcast_shell_hotkey(act, eff_mods);
             return true;
         }

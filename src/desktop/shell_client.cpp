@@ -3,7 +3,7 @@
 #include <ext-foreign-toplevel-list-v1-client-protocol.h>
 #include <string.h>
 #include <wayland-client.h>
-#include <winlinux-shell-v1-client-protocol.h>
+#include <brisa-shell-v1-client-protocol.h>
 
 namespace desktop {
 
@@ -38,7 +38,7 @@ void ShellClient::reset() {
         foreign_list_ = nullptr;
     }
     if (shell_) {
-        zwinlinux_shell_v1_destroy(shell_);
+        zbrisa_shell_v1_destroy(shell_);
         shell_ = nullptr;
     }
     toplevels_.clear();
@@ -50,18 +50,18 @@ void ShellClient::bind_global(struct wl_registry *reg, uint32_t name, const char
     if (!reg || !iface) {
         return;
     }
-    if (strcmp(iface, zwinlinux_shell_v1_interface.name) == 0 && !shell_) {
+    if (strcmp(iface, zbrisa_shell_v1_interface.name) == 0 && !shell_) {
         uint32_t v = version < 1u ? version : 1u;
-        shell_ = static_cast<struct zwinlinux_shell_v1 *>(
-            wl_registry_bind(reg, name, &zwinlinux_shell_v1_interface, v));
+        shell_ = static_cast<struct zbrisa_shell_v1 *>(
+            wl_registry_bind(reg, name, &zbrisa_shell_v1_interface, v));
         if (shell_) {
-            static struct zwinlinux_shell_v1_listener listener;
+            static struct zbrisa_shell_v1_listener listener;
             listener.toplevel_state = &ShellClient::cb_toplevel_state;
             listener.toplevel_closed = &ShellClient::cb_toplevel_closed;
             listener.hotkey = &ShellClient::cb_hotkey;
             listener.snap_hover = &ShellClient::cb_snap_hover;
             listener.show_desktop_changed = &ShellClient::cb_show_desktop_changed;
-            zwinlinux_shell_v1_add_listener(shell_, &listener, this);
+            zbrisa_shell_v1_add_listener(shell_, &listener, this);
         }
     } else if (strcmp(iface, ext_foreign_toplevel_list_v1_interface.name) == 0 && !foreign_list_) {
         uint32_t v = version < 1u ? version : 1u;
@@ -87,56 +87,56 @@ const ToplevelInfo *ShellClient::find_toplevel(uint32_t id) const {
 
 void ShellClient::activate(uint32_t toplevel_id) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_activate_toplevel(shell_, toplevel_id);
+        zbrisa_shell_v1_activate_toplevel(shell_, toplevel_id);
     }
 }
 
 void ShellClient::set_minimized(uint32_t toplevel_id, bool minimized) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_set_minimized(shell_, toplevel_id, minimized ? 1u : 0u);
+        zbrisa_shell_v1_set_minimized(shell_, toplevel_id, minimized ? 1u : 0u);
     }
 }
 
 void ShellClient::set_maximized(uint32_t toplevel_id, bool maximized) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_set_maximized(shell_, toplevel_id, maximized ? 1u : 0u);
+        zbrisa_shell_v1_set_maximized(shell_, toplevel_id, maximized ? 1u : 0u);
     }
 }
 
 void ShellClient::close(uint32_t toplevel_id) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_close_toplevel(shell_, toplevel_id);
+        zbrisa_shell_v1_close_toplevel(shell_, toplevel_id);
     }
 }
 
 void ShellClient::set_show_desktop(bool enabled) {
     if (shell_) {
-        zwinlinux_shell_v1_set_show_desktop(shell_, enabled ? 1u : 0u);
+        zbrisa_shell_v1_set_show_desktop(shell_, enabled ? 1u : 0u);
     }
 }
 
 void ShellClient::snap(uint32_t toplevel_id, uint32_t zone) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_snap_toplevel(shell_, toplevel_id, zone);
+        zbrisa_shell_v1_snap_toplevel(shell_, toplevel_id, zone);
     }
 }
 
 void ShellClient::move_to_workspace(uint32_t toplevel_id, uint32_t workspace_id) {
     if (shell_ && toplevel_id > 0) {
-        zwinlinux_shell_v1_move_toplevel_workspace(shell_, toplevel_id, workspace_id);
+        zbrisa_shell_v1_move_toplevel_workspace(shell_, toplevel_id, workspace_id);
     }
 }
 
-/* ---------------- zwinlinux_shell_v1 events ---------------- */
+/* ---------------- zbrisa_shell_v1 events ---------------- */
 
-void ShellClient::cb_toplevel_state(void *data, struct zwinlinux_shell_v1 *, uint32_t id,
+void ShellClient::cb_toplevel_state(void *data, struct zbrisa_shell_v1 *, uint32_t id,
                                     const char *title, const char *app_id, uint32_t states,
                                     uint32_t output_id, uint32_t workspace_id) {
     auto *self = static_cast<ShellClient *>(data);
-    bool activated = (states & ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_ACTIVATED) != 0;
-    bool minimized = (states & ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_MINIMIZED) != 0;
-    bool maximized = (states & ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_MAXIMIZED) != 0;
-    bool fullscreen = (states & ZWINLINUX_SHELL_V1_TOPLEVEL_STATE_FLAG_FULLSCREEN) != 0;
+    bool activated = (states & ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_ACTIVATED) != 0;
+    bool minimized = (states & ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_MINIMIZED) != 0;
+    bool maximized = (states & ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_MAXIMIZED) != 0;
+    bool fullscreen = (states & ZBRISA_SHELL_V1_TOPLEVEL_STATE_FLAG_FULLSCREEN) != 0;
 
     for (size_t i = 0; i < self->toplevels_.size(); i++) {
         if (self->toplevels_[i].id == id) {
@@ -176,7 +176,7 @@ void ShellClient::cb_toplevel_state(void *data, struct zwinlinux_shell_v1 *, uin
     }
 }
 
-void ShellClient::cb_toplevel_closed(void *data, struct zwinlinux_shell_v1 *, uint32_t id) {
+void ShellClient::cb_toplevel_closed(void *data, struct zbrisa_shell_v1 *, uint32_t id) {
     auto *self = static_cast<ShellClient *>(data);
     for (size_t i = 0; i < self->toplevels_.size(); i++) {
         if (self->toplevels_[i].id == id) {
@@ -189,7 +189,7 @@ void ShellClient::cb_toplevel_closed(void *data, struct zwinlinux_shell_v1 *, ui
     }
 }
 
-void ShellClient::cb_hotkey(void *data, struct zwinlinux_shell_v1 *, uint32_t action,
+void ShellClient::cb_hotkey(void *data, struct zbrisa_shell_v1 *, uint32_t action,
                             uint32_t modifiers) {
     auto *self = static_cast<ShellClient *>(data);
     if (self->on_hotkey) {
@@ -197,7 +197,7 @@ void ShellClient::cb_hotkey(void *data, struct zwinlinux_shell_v1 *, uint32_t ac
     }
 }
 
-void ShellClient::cb_snap_hover(void *data, struct zwinlinux_shell_v1 *, uint32_t toplevel_id,
+void ShellClient::cb_snap_hover(void *data, struct zbrisa_shell_v1 *, uint32_t toplevel_id,
                                 int32_t x, int32_t y, int32_t w, int32_t h, uint32_t active) {
     auto *self = static_cast<ShellClient *>(data);
     if (self->on_snap_hover) {
@@ -205,7 +205,7 @@ void ShellClient::cb_snap_hover(void *data, struct zwinlinux_shell_v1 *, uint32_
     }
 }
 
-void ShellClient::cb_show_desktop_changed(void *data, struct zwinlinux_shell_v1 *,
+void ShellClient::cb_show_desktop_changed(void *data, struct zbrisa_shell_v1 *,
                                           uint32_t active) {
     auto *self = static_cast<ShellClient *>(data);
     self->show_desktop_ = (active != 0);

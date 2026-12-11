@@ -1,6 +1,6 @@
 # Core Utilities (`/bin`)
 
-Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-utilities.md), WinLinux provides its own minimal C core utilities under [`src/utils/`](../src/utils/), statically linked against `musl` and installed into `/bin/` inside the `initramfs`.
+Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-utilities.md), BrisaOS provides its own minimal C core utilities under [`src/utils/`](../src/utils/), statically linked against `musl` and installed into `/bin/` inside the `initramfs`.
 
 ---
 

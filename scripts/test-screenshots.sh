@@ -20,7 +20,7 @@ ss_wait_for "color=#1e64c8"
 sleep 0.3
 ss_capture_and_compare "drm_solid_800x600" 0 0.0
 ss_send_ctrl_c
-ss_wait_for "winlinux> "
+ss_wait_for "brisa> "
 
 # 2. Graphics demo initial frame: rounded window, FreeType/HarfBuzz text, taskbar, SW cursor.
 ss_send "gfxdemo -m 800x600 -P sw -x 400 -y 300 -v -t 0"
@@ -37,7 +37,7 @@ ss_capture_and_compare "gfxdemo_moved_clicked" 2 0.1
 # Clean exit via keyboard Esc and clean VM shutdown.
 ss_mon "mouse_button 0" "sendkey esc"
 ss_wait_for "[OK] gfxdemo: exiting"
-ss_wait_for "winlinux> "
+ss_wait_for "brisa> "
 
 ss_vm_poweroff
 ss_finish

@@ -16,7 +16,7 @@ int main(void) {
         ok = 0;
     } else {
         hostname[strcspn(hostname, "\r\n")] = '\0';
-        if (strcmp(hostname, "winlinux") != 0) {
+        if (strcmp(hostname, "brisa") != 0) {
             printf("[FAIL] Unexpected hostname '%s'\n", hostname);
             ok = 0;
         }

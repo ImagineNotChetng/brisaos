@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_TASKBAR_HPP
-#define WINLINUX_DESKTOP_TASKBAR_HPP
+#ifndef BRISA_DESKTOP_TASKBAR_HPP
+#define BRISA_DESKTOP_TASKBAR_HPP
 
 #include "base.hpp"
 #include "shell_client.hpp"

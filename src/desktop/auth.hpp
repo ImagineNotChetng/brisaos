@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_AUTH_HPP
-#define WINLINUX_DESKTOP_AUTH_HPP
+#ifndef BRISA_DESKTOP_AUTH_HPP
+#define BRISA_DESKTOP_AUTH_HPP
 
 #include "base.hpp"
 
@@ -23,7 +23,7 @@ class AuthBackend {
     virtual bool authenticate(const char *username, const char *password) const = 0;
 };
 
-/* Local file-backed authentication reading /etc/winlinux-auth.conf ("user:display:salt:sha256"). */
+/* Local file-backed authentication reading /etc/brisa-auth.conf ("user:display:salt:sha256"). */
 class LocalAuthBackend : public AuthBackend {
   public:
     LocalAuthBackend();

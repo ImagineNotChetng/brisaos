@@ -42,12 +42,12 @@ void test_vec_and_string() {
     ui::Vec<ui::String> vs;
     assert(vs.push_back(ui::String("hello")));
     assert(vs.push_back(ui::String("world")));
-    assert(vs.insert(1, ui::String("winlinux")));
+    assert(vs.insert(1, ui::String("brisa")));
     assert(vs.size() == 3);
-    assert(vs[0] == "hello" && vs[1] == "winlinux" && vs[2] == "world");
+    assert(vs[0] == "hello" && vs[1] == "brisa" && vs[2] == "world");
 
     ui::Vec<ui::String> vs_copy(vs);
-    assert(vs_copy.size() == 3 && vs_copy[1] == "winlinux");
+    assert(vs_copy.size() == 3 && vs_copy[1] == "brisa");
     ui::Vec<ui::String> vs_moved(ui::move(vs_copy));
     assert(vs_copy.empty() && vs_moved.size() == 3 && vs_moved[2] == "world");
 
@@ -229,7 +229,7 @@ void send_ptr_btn(comp::Compositor &c, uint16_t btn, int32_t value) {
 }
 
 void test_wayland_client_window_and_input() {
-    char tmp_dir[] = "/tmp/winlinux-ui-core-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-ui-core-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -268,7 +268,7 @@ void test_wayland_client_window_and_input() {
 
         ui::WindowOptions wopts;
         wopts.title = "UI Core Test";
-        wopts.app_id = "org.winlinux.uicore";
+        wopts.app_id = "org.brisa.uicore";
         wopts.width = 240;
         wopts.height = 160;
         wopts.client_side_decorations = false;

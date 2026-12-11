@@ -4,7 +4,7 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-TEST_STAGE="/tmp/winlinux-test-dns"
+TEST_STAGE="/tmp/brisa-test-dns"
 TEST_INITRAMFS="$BUILD_DIR/test-dns.cpio.gz"
 LOG="$BUILD_DIR/test-dns.log"
 TIMEOUT=120

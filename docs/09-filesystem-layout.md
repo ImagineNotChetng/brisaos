@@ -1,6 +1,6 @@
 # Root Filesystem Hierarchy
 
-WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` layout**, as recorded in [ADR 0005](decisions/0005-filesystem-hierarchy.md).
+BrisaOS follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` layout**, as recorded in [ADR 0005](decisions/0005-filesystem-hierarchy.md).
 
 ## Directory Layout
 
@@ -41,12 +41,12 @@ WinLinux follows the **Filesystem Hierarchy Standard (FHS) with a merged `/usr` 
 
 ## Disk Image Layout (`make disk`)
 
-[`scripts/build-disk.sh`](../scripts/build-disk.sh) populates `rootfs/` using the layout above (including `/sbin/init`, `/init -> sbin/init`, `/bin/sh`, core utilities, `/etc/`, and `/boot/bzImage` when built) and packages a 128 MiB GPT disk image at `build/winlinux.img` without requiring `sudo` or loop mounts:
+[`scripts/build-disk.sh`](../scripts/build-disk.sh) populates `rootfs/` using the layout above (including `/sbin/init`, `/init -> sbin/init`, `/bin/sh`, core utilities, `/etc/`, and `/boot/bzImage` when built) and packages a 128 MiB GPT disk image at `build/brisa.img` without requiring `sudo` or loop mounts:
 
 | Partition | Sectors (`512` B) | Size | GPT Type / Format | Label / UUID |
 | :--- | :--- | :--- | :--- | :--- |
-| `p1` | `2048..67583` | `32 MiB` | EFI System Partition (`FAT32`) | `WINLINUXEFI` |
-| `p2` | `67584..260095` | `94 MiB` | Linux filesystem (`ext4`) | `winlinux-root` (`49a8d8e6-7c3b-4d21-9b1f-100000000001`) |
+| `p1` | `2048..67583` | `32 MiB` | EFI System Partition (`FAT32`) | `BRISAEFI` |
+| `p2` | `67584..260095` | `94 MiB` | Linux filesystem (`ext4`) | `brisa-root` (`49a8d8e6-7c3b-4d21-9b1f-100000000001`) |
 
 ## Booting from Disk (`switch_root`)
 
@@ -64,9 +64,9 @@ When booted with `root=LABEL=...`, `root=UUID=...`, or `root=/dev/...` on the ke
 
 ## Verification
 
-* `make disk` builds `build/winlinux.img` from `rootfs/`.
-* `make run-disk` / `make run-disk-serial` boot `build/winlinux.img` in QEMU (`root=LABEL=winlinux-root rw`).
-* `make test` runs [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) (booting a copy of `build/winlinux.img` twice to verify `e2fsck`, ext4 `/`, `/etc/fstab` mounts, `/var/log` accumulation, `/dev/zram0` swap, and file persistence across `poweroff`) and [`scripts/test-fsck-ro.sh`](../scripts/test-fsck-ro.sh) (verifying read-only fallback on `e2fsck` errors).
+* `make disk` builds `build/brisa.img` from `rootfs/`.
+* `make run-disk` / `make run-disk-serial` boot `build/brisa.img` in QEMU (`root=LABEL=brisa-root rw`).
+* `make test` runs [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) (booting a copy of `build/brisa.img` twice to verify `e2fsck`, ext4 `/`, `/etc/fstab` mounts, `/var/log` accumulation, `/dev/zram0` swap, and file persistence across `poweroff`) and [`scripts/test-fsck-ro.sh`](../scripts/test-fsck-ro.sh) (verifying read-only fallback on `e2fsck` errors).
 
 
 

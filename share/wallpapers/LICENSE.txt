@@ -1,10 +1,10 @@
 MIT License
 
-Copyright (c) 2026 WinLinux Project Contributors
+Copyright (c) 2026 BrisaOS Project Contributors
 
-All wallpaper artwork in this directory (winlinux-bloom-light.svg,
-winlinux-bloom-dark.svg) is original vector artwork created for the
-WinLinux OS project and is not copied from or derived from Microsoft Windows.
+All wallpaper artwork in this directory (brisa-bloom-light.svg,
+brisa-bloom-dark.svg) is original vector artwork created for the
+BrisaOS OS project and is not copied from or derived from Microsoft Windows.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -62,7 +62,7 @@ static int run_util(const char *bin, char *const argv[], char *out, size_t out_s
 }
 
 static void test_file_ops_utils(void) {
-    char tmpdir[] = "/tmp/winlinux_utils_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_utils_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char sub[512], f1[512], f2[512], f3[512], sym[512];
@@ -211,7 +211,7 @@ static void write_text(const char *dir, const char *name, const char *text) {
 }
 
 static void test_modprobe_resolution(void) {
-    char dir[] = "/tmp/winlinux_mods_XXXXXX";
+    char dir[] = "/tmp/brisa_mods_XXXXXX";
     assert(mkdtemp(dir) != NULL);
     write_text(dir, "modules.dep",
                "kernel/a/foo-bar.ko.xz: kernel/b/dep1.ko.xz\n"
@@ -290,7 +290,7 @@ static void test_loadkeys_maps(void) {
     assert(strncmp(out, "41 | ° ¬\n", strlen("41 | ° ¬\n")) == 0);
     assert(strstr(out, "\n43 } ] dead_grave\n") != NULL);
 
-    char bad[] = "/tmp/winlinux_keymap_XXXXXX";
+    char bad[] = "/tmp/brisa_keymap_XXXXXX";
     int fd = mkstemp(bad);
     assert(fd >= 0);
     const char *bad_lines = "39 ñ Ñ\n"; /* missing the AltGr column */

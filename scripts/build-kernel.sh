@@ -3,7 +3,7 @@
 # with kernel/minimal.config and copies the result to build/bzImage.
 #
 # The source tree is kept outside the repository, in $KERNEL_WORK_DIR
-# (default: ~/.cache/winlinux-kernel), because building on a Windows drive
+# (default: ~/.cache/brisa-kernel), because building on a Windows drive
 # (/mnt/...) from WSL is very slow. Running the script again reuses the
 # download and rebuilds only what changed.
 set -euo pipefail
@@ -15,7 +15,7 @@ KERNEL_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.t
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-WORK_DIR="${KERNEL_WORK_DIR:-$HOME/.cache/winlinux-kernel}"
+WORK_DIR="${KERNEL_WORK_DIR:-$HOME/.cache/brisa-kernel}"
 TARBALL="$WORK_DIR/linux-$KERNEL_VERSION.tar.xz"
 SRC_DIR="$WORK_DIR/linux-$KERNEL_VERSION"
 
@@ -53,7 +53,7 @@ fi
 echo "[4/5] Building bzImage and modules with kernel/minimal.config..."
 cp "$PROJECT_ROOT/kernel/minimal.config" "$SRC_DIR/.config"
 # Fixed build user/host so the kernel banner does not embed the local machine's names.
-export KBUILD_BUILD_USER="winlinux" KBUILD_BUILD_HOST="winlinux"
+export KBUILD_BUILD_USER="brisa" KBUILD_BUILD_HOST="brisa"
 make -C "$SRC_DIR" olddefconfig
 make -C "$SRC_DIR" -j"$(nproc)" bzImage modules
 

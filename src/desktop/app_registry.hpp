@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_APP_REGISTRY_HPP
-#define WINLINUX_DESKTOP_APP_REGISTRY_HPP
+#ifndef BRISA_DESKTOP_APP_REGISTRY_HPP
+#define BRISA_DESKTOP_APP_REGISTRY_HPP
 
 #include "base.hpp"
 
@@ -7,7 +7,7 @@
 
 namespace desktop {
 
-/* Metadata parsed from a WinLinux .app descriptor file. */
+/* Metadata parsed from a BrisaOS .app descriptor file. */
 struct AppDescriptor {
     ui::String id;
     ui::String name;

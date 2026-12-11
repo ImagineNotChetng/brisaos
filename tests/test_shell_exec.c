@@ -19,7 +19,7 @@ static int tests_run = 0;
     } while (0)
 
 static void test_resolve_path(void) {
-    char tmpdir[] = "/tmp/winlinux_exec_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_exec_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char prog_path[512];
@@ -69,7 +69,7 @@ static void test_exec_external_status(void) {
     char *const argv_fail[] = {"false", NULL};
     assert(sh_exec_external(argv_fail) == 1);
 
-    char *const argv_missing[] = {"definitely_missing_winlinux_cmd", NULL};
+    char *const argv_missing[] = {"definitely_missing_brisa_cmd", NULL};
     assert(sh_exec_external(argv_missing) == 127);
 }
 
@@ -88,7 +88,7 @@ static void test_last_status_expansion(void) {
 }
 
 static void test_pipes_and_redirections(void) {
-    char tmpdir[] = "/tmp/winlinux_pipe_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_pipe_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char in_file[512], out_file[512], err_file[512];
@@ -126,7 +126,7 @@ static void test_pipes_and_redirections(void) {
     assert(strcmp(buf, "beta\ndelta\n") == 0);
 
     /* Stderr redirection 2> */
-    snprintf(cmdline, sizeof(cmdline), "definitely_missing_winlinux_cmd 2> \"%s\"", err_file);
+    snprintf(cmdline, sizeof(cmdline), "definitely_missing_brisa_cmd 2> \"%s\"", err_file);
     assert(sh_parse_pipeline(cmdline, &pl, NULL, err, sizeof(err)) == 0);
     assert(sh_exec_pipeline(&pl, NULL, NULL, NULL) == 127);
     sh_free_pipeline(&pl);
@@ -163,7 +163,7 @@ static void test_background_exec(void) {
 }
 
 static void test_script_and_shebang(void) {
-    char tmpdir[] = "/tmp/winlinux_script_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_script_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char sh_bin[512];
@@ -181,7 +181,7 @@ static void test_script_and_shebang(void) {
     fclose(f);
     assert(chmod(script_path, 0755) == 0);
 
-    char *const argv_sh[] = {"./build/sh", script_path, "winlinux", NULL};
+    char *const argv_sh[] = {"./build/sh", script_path, "brisa", NULL};
     assert(sh_exec_external(argv_sh) == 0);
 
     f = fopen(out_path, "r");
@@ -189,7 +189,7 @@ static void test_script_and_shebang(void) {
     char buf[128] = {0};
     assert(fgets(buf, sizeof(buf), f) != NULL);
     fclose(f);
-    assert(strcmp(buf, "arg1=winlinux count=1\n") == 0);
+    assert(strcmp(buf, "arg1=brisa count=1\n") == 0);
 
     /* Test shebang execution directly via execve (/bin/sh) */
     f = fopen(script_path, "w");

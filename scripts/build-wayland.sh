@@ -20,7 +20,7 @@ WAYLAND_PROTOCOLS_URL="https://gitlab.freedesktop.org/wayland/wayland-protocols/
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 OUT_DIR="$BUILD_DIR/wayland"
-WORK_DIR="${WAYLAND_WORK_DIR:-$HOME/.cache/winlinux-wayland}"
+WORK_DIR="${WAYLAND_WORK_DIR:-$HOME/.cache/brisa-wayland}"
 
 if [ -x "$OUT_DIR/bin/wayland-scanner" ] && \
    [ -f "$OUT_DIR/lib/libffi.a" ] && \

@@ -1,5 +1,5 @@
-#ifndef WINLINUX_COMPOSITOR_SNAP_HPP
-#define WINLINUX_COMPOSITOR_SNAP_HPP
+#ifndef BRISA_COMPOSITOR_SNAP_HPP
+#define BRISA_COMPOSITOR_SNAP_HPP
 
 #include "canvas.hpp"
 
@@ -7,7 +7,7 @@
 
 namespace comp {
 
-/* Wire-compatible with zwinlinux_shell_v1_snap_zone. */
+/* Wire-compatible with zbrisa_shell_v1_snap_zone. */
 enum class SnapZone : uint32_t {
     None = 0,
     LeftHalf = 1,

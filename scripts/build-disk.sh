@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Populates rootfs/ following WinLinux's FHS layout and builds build/winlinux.img:
+# Populates rootfs/ following BrisaOS's FHS layout and builds build/brisa.img:
 #   Partition 1: EFI System Partition (FAT32, 32 MiB)
-#   Partition 2: Root filesystem (ext4, label=winlinux-root, ~94 MiB)
+#   Partition 2: Root filesystem (ext4, label=brisa-root, ~94 MiB)
 set -e
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 ROOTFS_DIR="$PROJECT_ROOT/rootfs"
-DISK_IMG="$BUILD_DIR/winlinux.img"
+DISK_IMG="$BUILD_DIR/brisa.img"
 
 DISK_SIZE_MIB=128
 ESP_START_SEC=2048
@@ -15,7 +15,7 @@ ESP_SIZE_SEC=65536      # 32 MiB
 ROOT_START_SEC=67584    # 33 MiB
 ROOT_SIZE_SEC=192512    # 94 MiB (leaves 1 MiB at end for backup GPT)
 
-ROOT_LABEL="winlinux-root"
+ROOT_LABEL="brisa-root"
 ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 
 UTILS=(
@@ -149,7 +149,7 @@ EOF
 
 echo "[3/4] Formatting EFI System Partition (FAT32)..."
 truncate -s "$((ESP_SIZE_SEC * 512))" "$ESP_IMG"
-/sbin/mkfs.vfat -F 32 -n "WINLINUXEFI" "$ESP_IMG" >/dev/null
+/sbin/mkfs.vfat -F 32 -n "BRISAEFI" "$ESP_IMG" >/dev/null
 dd if="$ESP_IMG" of="$DISK_IMG" bs=512 seek="$ESP_START_SEC" conv=notrunc status=none
 
 echo "[4/4] Formatting root partition (ext4) from rootfs/..."

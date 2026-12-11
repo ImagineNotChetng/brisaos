@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_LAYOUT_HPP
-#define WINLINUX_UI_LAYOUT_HPP
+#ifndef BRISA_UI_LAYOUT_HPP
+#define BRISA_UI_LAYOUT_HPP
 
 #include "widget.hpp"
 

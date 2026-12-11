@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<protocol name="winlinux_shell_v1">
+<protocol name="brisa_shell_v1">
   <copyright>
-    Copyright © 2026 WinLinux Project Contributors
+    Copyright © 2026 BrisaOS Project Contributors
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -18,9 +18,9 @@
     FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
   </copyright>
 
-  <interface name="zwinlinux_shell_v1" version="1">
-    <description summary="WinLinux desktop shell control and coordination protocol">
-      Allows the WinLinux desktop shell client to observe and control open
+  <interface name="zbrisa_shell_v1" version="1">
+    <description summary="BrisaOS desktop shell control and coordination protocol">
+      Allows the BrisaOS desktop shell client to observe and control open
       toplevel windows (taskbar, Alt+Tab, snap layouts, workspaces) and receive
       global desktop hotkeys from the compositor.
     </description>

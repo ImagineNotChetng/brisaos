@@ -6,7 +6,7 @@
 
 ## Context
 
-Roadmap task 8.11 asks us to run a real, unmodified third-party Wayland client (such as a terminal emulator or a demo from an existing toolkit) against WinLinux's compositor ([ADR 0013](0013-client-protocol.md)). Running an external client validates our compositor's Wayland wire behavior, `wl_shm` buffer handling, `xdg-shell` lifecycle, `xdg-decoration` SSD negotiation ([ADR 0014](0014-window-decorations.md)), `viewporter` / `fractional-scale-v1` HiDPI support, and generated XKB keymaps against upstream `libxkbcommon`.
+Roadmap task 8.11 asks us to run a real, unmodified third-party Wayland client (such as a terminal emulator or a demo from an existing toolkit) against BrisaOS's compositor ([ADR 0013](0013-client-protocol.md)). Running an external client validates our compositor's Wayland wire behavior, `wl_shm` buffer handling, `xdg-shell` lifecycle, `xdg-decoration` SSD negotiation ([ADR 0014](0014-window-decorations.md)), `viewporter` / `fractional-scale-v1` HiDPI support, and generated XKB keymaps against upstream `libxkbcommon`.
 
 [ADR 0013](0013-client-protocol.md) deferred choosing between a statically linked small Wayland client and introducing dynamic linking (`ld-musl-x86_64.so.1`) early, while [ADR 0012](0012-gpu-acceleration.md) scheduled dynamic linking and `meson`/`ninja` for task 8.14 (Mesa GPU composition).
 
@@ -20,7 +20,7 @@ Constraints:
 ## Options considered
 
 1. **`havoc` (minimal Wayland terminal emulator, MIT) + `libxkbcommon` (MIT) + `libwayland-cursor` (from our pinned `wayland` archive), statically linked with `musl`.**
-   *Pros:* real interactive third-party Wayland terminal that runs `/bin/sh` over a PTY (`/dev/pts/*`) with an embedded bitmap font (`fallback.h`), exercising `wl_compositor`, `wl_shm` (`ARGB8888`), `xdg-shell`, `xdg-decoration-unstable-v1`, `viewporter`, `fractional-scale-v1`, `wl_seat` + `wl_pointer` + `wl_keyboard`, and real upstream `libxkbcommon` parsing of our compositor's generated XKB keymap; tiny footprint (~95 KiB `havoc` tarball, ~1.2 MiB `libxkbcommon` tarball, ~300–500 KiB static binary); compiles cleanly with `musl-gcc` and `bison` (already installed in WSL and CI) with zero new CI host tools; keeps WinLinux all-static until 8.14 introduces `ld-musl-x86_64.so.1` and Mesa shared libraries.
+   *Pros:* real interactive third-party Wayland terminal that runs `/bin/sh` over a PTY (`/dev/pts/*`) with an embedded bitmap font (`fallback.h`), exercising `wl_compositor`, `wl_shm` (`ARGB8888`), `xdg-shell`, `xdg-decoration-unstable-v1`, `viewporter`, `fractional-scale-v1`, `wl_seat` + `wl_pointer` + `wl_keyboard`, and real upstream `libxkbcommon` parsing of our compositor's generated XKB keymap; tiny footprint (~95 KiB `havoc` tarball, ~1.2 MiB `libxkbcommon` tarball, ~300–500 KiB static binary); compiles cleanly with `musl-gcc` and `bison` (already installed in WSL and CI) with zero new CI host tools; keeps BrisaOS all-static until 8.14 introduces `ld-musl-x86_64.so.1` and Mesa shared libraries.
    *Cons:* defers testing the dynamic loader (`ld-musl-x86_64.so.1`) layout until 8.14; adds two pinned upstream archives (`libxkbcommon` and `havoc`) and a CI cache step.
 2. **`havoc` + `libxkbcommon`, dynamically linked with `ld-musl-x86_64.so.1` and `.so` libraries under `/lib`.**
    *Pros:* exercises the dynamic loader layout ahead of 8.14.
@@ -39,6 +39,6 @@ Build and ship **`havoc` (pinned upstream `ii8/havoc`, MIT) statically linked wi
 
 - `scripts/build-wayland.sh` additionally builds `build/wayland/lib/libwayland-cursor.a` and installs `wayland-cursor.h` from the already-pinned `wayland-1.26.0.tar.xz` archive.
 - `scripts/build-havoc.sh` downloads and SHA-256-verifies pinned `libxkbcommon` (1.13.2) and `havoc` archives, compiles static `libxkbcommon.a` (X11/xkbregistry disabled, using host `bison` already installed in WSL and CI) into `build/xkbcommon/`, and builds static `/bin/havoc` into `build/havoc` (packaged into both initramfs and disk image).
-- CI (`.github/workflows/ci.yml`) caches `~/.cache/winlinux-clients`, `build/xkbcommon`, and `build/havoc` without installing any new host build tools.
+- CI (`.github/workflows/ci.yml`) caches `~/.cache/brisa-clients`, `build/xkbcommon`, and `build/havoc` without installing any new host build tools.
 - `build/xkbcommon/` is also available for host unit tests validating our compositor's generated XKB keymaps directly through upstream `libxkbcommon`.
 - Any compositor protocol or XKB incompatibilities uncovered by running unmodified `havoc` are fixed directly in `src/compositor/`.

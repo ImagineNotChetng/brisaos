@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_A11Y_HPP
-#define WINLINUX_UI_A11Y_HPP
+#ifndef BRISA_UI_A11Y_HPP
+#define BRISA_UI_A11Y_HPP
 
 #include "base.hpp"
 #include "theme.hpp"

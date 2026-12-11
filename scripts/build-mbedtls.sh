@@ -10,7 +10,7 @@ MBEDTLS_URL="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBE
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
 OUT_DIR="$BUILD_DIR/mbedtls"
-WORK_DIR="${MBEDTLS_WORK_DIR:-$HOME/.cache/winlinux-mbedtls}"
+WORK_DIR="${MBEDTLS_WORK_DIR:-$HOME/.cache/brisa-mbedtls}"
 TARBALL="$WORK_DIR/mbedtls-${MBEDTLS_VERSION}.tar.bz2"
 SRC_DIR="$WORK_DIR/mbedtls-${MBEDTLS_VERSION}"
 

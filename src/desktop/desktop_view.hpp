@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_DESKTOP_VIEW_HPP
-#define WINLINUX_DESKTOP_DESKTOP_VIEW_HPP
+#ifndef BRISA_DESKTOP_DESKTOP_VIEW_HPP
+#define BRISA_DESKTOP_DESKTOP_VIEW_HPP
 
 #include "base.hpp"
 #include "wallpaper.hpp"

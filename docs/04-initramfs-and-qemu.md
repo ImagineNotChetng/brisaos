@@ -15,7 +15,7 @@ An **`initramfs`** (Initial RAM Filesystem) is a compressed `cpio` archive (`new
 Our packaging script performs three steps:
 
 1. **Compiles `init/init.c` statically** into `build/init`.
-2. **Creates a clean staging directory** (`/tmp/winlinux-initramfs`) with:
+2. **Creates a clean staging directory** (`/tmp/brisa-initramfs`) with:
    * `/init` (permissions `0755`, executable by the kernel)
    * `/dev` (required so the kernel's `CONFIG_DEVTMPFS_MOUNT=y` can automatically attach virtual device nodes such as `/dev/console` and `/dev/tty0` before `/init` runs)
    * `/proc` and `/sys` (mount points for upcoming kernel virtual filesystems)
@@ -68,7 +68,7 @@ qemu-system-x86_64 \
 * `-nographic` connects the guest's first serial port (`ttyS0`) to the terminal that launched QEMU (standard input and output).
 * `console=ttyS0` makes the serial port the kernel console and therefore `/dev/console`, which is what `/init` and the shell read from and write to.
 
-Kernel messages, the boot banner and the `winlinux>` prompt all appear in the terminal, and keystrokes go to the shell. This is what allows scripts and automated tests to drive the system without a screen. To quit QEMU from this mode, press `Ctrl+A` then `X` (or type `poweroff` in the shell).
+Kernel messages, the boot banner and the `brisa>` prompt all appear in the terminal, and keystrokes go to the shell. This is what allows scripts and automated tests to drive the system without a screen. To quit QEMU from this mode, press `Ctrl+A` then `X` (or type `poweroff` in the shell).
 
 ---
 
@@ -78,7 +78,7 @@ Kernel messages, the boot banner and the `winlinux>` prompt all appear in the te
 
 1. Starts `run-qemu.sh serial` as a bash **coprocess**, so the script can read QEMU's serial output and write to its input.
 2. Waits for each expected string in the output, in order:
-   * `Boot Successful` (our `/init` is running), then `[OK] Mounted proc on /proc`, then the `winlinux> ` prompt.
+   * `Boot Successful` (our `/init` is running), then `[OK] Mounted proc on /proc`, then the `brisa> ` prompt.
    * Sends `help`, `mem` and `ls /proc`, expecting `Available commands:`, `MemTotal:` and `meminfo`, each followed by a new prompt.
    * Sends `poweroff`, expects the kernel's `reboot: Power down` and checks that QEMU exits.
 3. Prints a `[PASS]` line per check and `Boot test passed.` at the end, exiting with status `0`.

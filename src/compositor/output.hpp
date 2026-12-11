@@ -1,5 +1,5 @@
-#ifndef WINLINUX_COMPOSITOR_OUTPUT_HPP
-#define WINLINUX_COMPOSITOR_OUTPUT_HPP
+#ifndef BRISA_COMPOSITOR_OUTPUT_HPP
+#define BRISA_COMPOSITOR_OUTPUT_HPP
 
 #include "canvas.hpp"
 #include "cursor.hpp"

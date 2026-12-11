@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_TEXT_EDIT_HPP
-#define WINLINUX_UI_TEXT_EDIT_HPP
+#ifndef BRISA_UI_TEXT_EDIT_HPP
+#define BRISA_UI_TEXT_EDIT_HPP
 
 #include "base.hpp"
 #include "canvas.hpp"

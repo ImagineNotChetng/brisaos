@@ -1,4 +1,4 @@
-# WinLinux filesystem table
+# BrisaOS filesystem table
 # <device>       <mountpoint>  <type>   <options>              <dump> <pass>
 devpts           /dev/pts      devpts   mode=0620              0      0
 tmpfs            /dev/shm      tmpfs    nosuid,nodev,mode=1777 0      0

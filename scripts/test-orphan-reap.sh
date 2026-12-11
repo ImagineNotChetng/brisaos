@@ -4,7 +4,7 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-TEST_STAGE="/tmp/winlinux-test-orphan"
+TEST_STAGE="/tmp/brisa-test-orphan"
 TEST_INITRAMFS="$BUILD_DIR/test-orphan.cpio.gz"
 LOG="$BUILD_DIR/test-orphan.log"
 TIMEOUT=120

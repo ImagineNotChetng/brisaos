@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_INPUT_H
-#define WINLINUX_GFX_INPUT_H
+#ifndef BRISA_GFX_INPUT_H
+#define BRISA_GFX_INPUT_H
 
 #include "keymap.h"
 

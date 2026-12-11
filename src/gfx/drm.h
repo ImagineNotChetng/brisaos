@@ -1,5 +1,5 @@
-#ifndef WINLINUX_GFX_DRM_H
-#define WINLINUX_GFX_DRM_H
+#ifndef BRISA_GFX_DRM_H
+#define BRISA_GFX_DRM_H
 
 #include <drm/drm.h>
 #include <drm/drm_mode.h>

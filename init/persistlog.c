@@ -94,7 +94,7 @@ int persistlog_write_kmsg_snapshot(const char *path, size_t max_bytes, int keep_
         return -1;
     }
 
-    static const char header[] = "=== WinLinux kernel log ===\n";
+    static const char header[] = "=== BrisaOS kernel log ===\n";
     int rc = write_all_fd(fd, header, sizeof(header) - 1);
     if (rc == 0 && n > 0) {
         rc = write_all_fd(fd, buf, (size_t)n);

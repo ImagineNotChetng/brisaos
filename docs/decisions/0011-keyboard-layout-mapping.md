@@ -10,7 +10,7 @@ Task 7.8 reads keyboard, mouse, and touchpad events directly from Linux `evdev` 
 
 Constraints:
 
-- WinLinux already ships console keyboard layouts (`us`, `es`, `latam`) under `/usr/share/keymaps/*.map` and the system default in `/etc/keymap` (Phase 5.5).
+- BrisaOS already ships console keyboard layouts (`us`, `es`, `latam`) under `/usr/share/keymaps/*.map` and the system default in `/etc/keymap` (Phase 5.5).
 - Minimal RAM, disk, and initramfs footprint (`initramfs.cpio.gz` is ~6.3 MiB; root disk partition is 94 MiB).
 - Static `musl-gcc` builds without adding extra CI build tools (`meson`/`ninja`) unless strictly required now.
 - Phase 8.1 will evaluate adopting Wayland, whose `wl_keyboard.keymap` event sends XKB keymaps to third-party Wayland clients.

@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_SNAP_LAYOUTS_HPP
-#define WINLINUX_DESKTOP_SNAP_LAYOUTS_HPP
+#ifndef BRISA_DESKTOP_SNAP_LAYOUTS_HPP
+#define BRISA_DESKTOP_SNAP_LAYOUTS_HPP
 
 #include "base.hpp"
 #include "widget.hpp"
@@ -19,7 +19,7 @@ class SnapLayoutsView : public ui::Widget {
 
     struct ZoneTile {
         gfx::Rect rect;
-        uint32_t zone = 0; /* zwinlinux_shell_v1_snap_zone */
+        uint32_t zone = 0; /* zbrisa_shell_v1_snap_zone */
     };
 
     SnapLayoutsView();

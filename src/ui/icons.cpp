@@ -15,7 +15,7 @@ struct BuiltinIcon {
     const char *body;
 };
 
-/* Original WinLinux geometric Fluent-style 20x20 icons (MIT license, 1.5px rounded stroke). */
+/* Original BrisaOS geometric Fluent-style 20x20 icons (MIT license, 1.5px rounded stroke). */
 constexpr BuiltinIcon BUILTIN_ICONS[] = {
     {"home",
      "<path d='M3 9.5L10 3.5L17 9.5V16.5C17 17.05 16.55 17.5 16 17.5H12.5V12.5H7.5V17.5H4C3.45 17.5 3 17.05 3 16.5V9.5Z'/>"},

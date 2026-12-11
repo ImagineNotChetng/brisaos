@@ -59,9 +59,9 @@ void draw_taskbar(Canvas &canvas, const DemoFonts &fonts, const DemoState &state
     canvas.fill_rect(Rect{0, bar_y, w, TASKBAR_HEIGHT}, Color::rgb(24, 32, 46));
     canvas.fill_rect(Rect{0, bar_y, w, 1}, Color::rgba(255, 255, 255, 28));
 
-    /* Left WinLinux badge */
+    /* Left BrisaOS badge */
     canvas.fill_rounded_rect(Rect{14, bar_y + 11, 14, 14}, 3, Color::rgb(0, 120, 212));
-    fonts.title.draw_text(canvas, 36, bar_y + 9, "WinLinux", Color::rgb(235, 240, 248));
+    fonts.title.draw_text(canvas, 36, bar_y + 9, "BrisaOS", Color::rgb(235, 240, 248));
 
     /* Right display mode + cursor mode status */
     char right_buf[64];
@@ -149,7 +149,7 @@ void demo_render_frame(Canvas &canvas, const DemoFonts &fonts, const DemoState &
     Color accent = state.button_down ? Color::rgb(76, 194, 255) : Color::rgb(0, 120, 212);
     canvas.fill_rounded_rect(Rect{win.x + 14, win.y + 11, 14, 14}, 4, accent);
     canvas.set_clip(Rect{win.x + 34, win.y, win.w - 126, WIN_TITLEBAR_H});
-    fonts.title.draw_text(canvas, win.x + 36, win.y + 9, "WinLinux Window",
+    fonts.title.draw_text(canvas, win.x + 36, win.y + 9, "BrisaOS Window",
                           Color::rgb(242, 246, 252));
     canvas.reset_clip();
     draw_caption_controls(canvas, win);

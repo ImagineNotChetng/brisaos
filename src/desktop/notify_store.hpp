@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_NOTIFY_STORE_HPP
-#define WINLINUX_DESKTOP_NOTIFY_STORE_HPP
+#ifndef BRISA_DESKTOP_NOTIFY_STORE_HPP
+#define BRISA_DESKTOP_NOTIFY_STORE_HPP
 
 #include "base.hpp"
 
@@ -90,7 +90,7 @@ class NotifyServer {
     ui::String sock_path_;
 };
 
-/* Returns default notification socket path ($XDG_RUNTIME_DIR/notify.sock or /tmp/winlinux-notify.sock). */
+/* Returns default notification socket path ($XDG_RUNTIME_DIR/notify.sock or /tmp/brisa-notify.sock). */
 ui::String default_notify_socket_path();
 
 } // namespace desktop

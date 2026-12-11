@@ -91,7 +91,7 @@ bool PinStore::save_file(const char *path) const {
     if (!f) {
         return false;
     }
-    fprintf(f, "# WinLinux taskbar pinned apps\n");
+    fprintf(f, "# BrisaOS taskbar pinned apps\n");
     for (size_t i = 0; i < ids_.size(); i++) {
         fprintf(f, "%s\n", ids_[i].c_str());
     }

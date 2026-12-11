@@ -4,7 +4,7 @@ Instructions for AI coding agents working on this repository. Read this file bef
 
 ## Project
 
-WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a fully custom user space. The goal is a lightweight desktop with a **Windows 11-inspired** look and workflow. See [`docs/01-architecture.md`](docs/01-architecture.md) for the layers and boot sequence.
+BrisaOS: an OS built on the official **Linux kernel** (6.18, x86_64) with a fully custom user space. The goal is a lightweight desktop with a **Windows 11-inspired** look and workflow. See [`docs/01-architecture.md`](docs/01-architecture.md) for the layers and boot sequence.
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
@@ -21,7 +21,7 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 | `src/compositor/` | Wayland compositor (C++): outputs (DRM, GBM/GPU), xdg-shell, layer-shell, decorations, snapping, session lock, workspaces |
 | `src/ui/` | Own C++ UI toolkit (widgets, layout, theme, animation, a11y, i18n) and `ui-gallery` |
 | `src/desktop/` | Desktop shell (`desktop-shell`): wallpaper, taskbar, Start menu, Alt+Tab, notifications, quick settings, lock screen, Task View |
-| `protocols/` | Wayland protocol XML (own `winlinux-shell-v1`, `wlr-layer-shell`) |
+| `protocols/` | Wayland protocol XML (own `brisa-shell-v1`, `wlr-layer-shell`) |
 | `etc/` | Base system config (`hostname`, `fstab`, `devd.rules`, `services.d/`, ...) copied into the image |
 | `share/` | Read-only data installed to `/usr/share` (`keymaps/`, `icons/`, `locale/`, `wallpapers/`, `apps/`) |
 | `tests/` | Host-side C and C++ unit tests (`make unit-test`), screenshot references (`tests/screenshots/`) |

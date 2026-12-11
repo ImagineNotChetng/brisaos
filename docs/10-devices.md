@@ -1,6 +1,6 @@
 # Devices and Hardware
 
-This document describes how WinLinux discovers hardware and exposes it to user space (roadmap Phase 5, milestone `v0.6`): the device manager `devd`, kernel modules, input devices, the clock and time zones, console keyboard layouts and USB storage.
+This document describes how BrisaOS discovers hardware and exposes it to user space (roadmap Phase 5, milestone `v0.6`): the device manager `devd`, kernel modules, input devices, the clock and time zones, console keyboard layouts and USB storage.
 
 ## Overview
 
@@ -27,7 +27,7 @@ After boot, plugging or unplugging hardware produces new kernel uevents that `de
 
 ## Device Manager (`devd`)
 
-[`src/devd/devd.c`](../src/devd/devd.c) is a small daemon installed as `/sbin/devd` and started by `init` from [`etc/services.d/devd.conf`](../etc/services.d/devd.conf) (`restart=always`). It is WinLinux's own minimal replacement for `udev`/`mdev`, in line with [ADR 0004](decisions/0004-core-utilities.md).
+[`src/devd/devd.c`](../src/devd/devd.c) is a small daemon installed as `/sbin/devd` and started by `init` from [`etc/services.d/devd.conf`](../etc/services.d/devd.conf) (`restart=always`). It is BrisaOS's own minimal replacement for `udev`/`mdev`, in line with [ADR 0004](decisions/0004-core-utilities.md).
 
 ### How it works
 
@@ -138,7 +138,7 @@ The future compositor (Phase 8) will use the same classification to pick its inp
 
 ### Hardware clock
 
-The PC's real-time clock (CMOS RTC, driver `rtc_cmos`) is exposed as `/dev/rtc0` (and the `/dev/rtc` symlink from `devd`'s rules). WinLinux keeps the RTC in **UTC**, like other Linux systems (a Windows dual-boot that keeps it in local time is not supported yet).
+The PC's real-time clock (CMOS RTC, driver `rtc_cmos`) is exposed as `/dev/rtc0` (and the `/dev/rtc` symlink from `devd`'s rules). BrisaOS keeps the RTC in **UTC**, like other Linux systems (a Windows dual-boot that keeps it in local time is not supported yet).
 
 Right after `/dev` is mounted, `init` calls `rtc_set_system_clock()` from [`init/rtc.c`](../init/rtc.c): it reads the RTC with the `RTC_RD_TIME` ioctl, validates every field and converts it with `timegm()` (`rtc_to_epoch()`; an impossible date such as February 30th or a year before 1970 is rejected instead of setting a bogus clock), then sets `CLOCK_REALTIME`. The result is logged:
 
@@ -218,4 +218,4 @@ Programs that talk to kernel interfaces (`devd`'s netlink socket, and later inpu
 * [`tests/test_init_logic.c`](../tests/test_init_logic.c) (`make unit-test`): `rtc_to_epoch()` conversion, leap days and rejected out-of-range readings.
 * [`scripts/test-time.sh`](../scripts/test-time.sh) (`make test`): boots with QEMU's RTC at `2031-06-15T10:00:00` UTC and checks the `init` log line, `date -u`, the default `UTC` zone, and local time after pointing `/etc/localtime` at `Europe/Madrid` (`12:CEST`) and `America/Argentina/Buenos_Aires` (`07`, `-0300`).
 * [`scripts/boot-test.sh`](../scripts/boot-test.sh): `modprobe 8139too` loads a module by hand, and an unknown module is reported (`e1000` coldplug autoloading is covered by `test-hotplug.sh`, since `run-qemu.sh` uses built-in `virtio-net-pci`).
-* [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/winlinux-root` after booting from disk, and on the second boot a FAT stick attached before power-on is automounted on `/media/BOOTUSB`.
+* [`scripts/test-disk-boot.sh`](../scripts/test-disk-boot.sh) checks `/dev/disk/by-label/brisa-root` after booting from disk, and on the second boot a FAT stick attached before power-on is automounted on `/media/BOOTUSB`.

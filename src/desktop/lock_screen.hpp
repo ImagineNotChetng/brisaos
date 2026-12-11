@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_LOCK_SCREEN_HPP
-#define WINLINUX_DESKTOP_LOCK_SCREEN_HPP
+#ifndef BRISA_DESKTOP_LOCK_SCREEN_HPP
+#define BRISA_DESKTOP_LOCK_SCREEN_HPP
 
 #include "app.hpp"
 #include "auth.hpp"

@@ -55,7 +55,7 @@ static int real_wait_status(int exit_code, int sig) {
 }
 
 static void test_parse_valid_and_defaults(void) {
-    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_unit_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     write_unit(tmpdir, "alpha.conf",
@@ -121,7 +121,7 @@ static void test_parse_valid_and_defaults(void) {
 }
 
 static void test_parse_invalid_cases(void) {
-    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_unit_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char path[512];
@@ -165,7 +165,7 @@ static void test_parse_invalid_cases(void) {
 }
 
 static void test_load_dir_sorting_and_filtering(void) {
-    char tmpdir[] = "/tmp/winlinux_unit_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_unit_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     write_unit(tmpdir, "z_svc.conf", "exec=/bin/z\n");
@@ -190,7 +190,7 @@ static void test_load_dir_sorting_and_filtering(void) {
     }
     rmdir(tmpdir);
 
-    assert(service_load_dir("/nonexistent_winlinux_dir", list, SVC_MAX_SERVICES, &count) == -1);
+    assert(service_load_dir("/nonexistent_brisa_dir", list, SVC_MAX_SERVICES, &count) == -1);
     assert(count == 0);
 }
 
@@ -311,13 +311,13 @@ static void test_cmdline_and_ext4_super(void) {
     char root[128];
 
     assert(cmdline_get_root("console=ttyS0 quiet", root, sizeof(root)) == 0);
-    assert(cmdline_get_root("console=ttyS0 root=LABEL=winlinux-root rw", root, sizeof(root)) == 1);
-    assert(strcmp(root, "LABEL=winlinux-root") == 0);
+    assert(cmdline_get_root("console=ttyS0 root=LABEL=brisa-root rw", root, sizeof(root)) == 1);
+    assert(strcmp(root, "LABEL=brisa-root") == 0);
     assert(cmdline_get_root("root=UUID=49a8d8e6-7c3b-4d21-9b1f-100000000001", root, sizeof(root)) == 1);
     assert(strcmp(root, "UUID=49a8d8e6-7c3b-4d21-9b1f-100000000001") == 0);
     assert(cmdline_get_root("root=LABEL=too_long", root, 8) == -1);
 
-    char tmpfile[] = "/tmp/winlinux_ext4_XXXXXX";
+    char tmpfile[] = "/tmp/brisa_ext4_XXXXXX";
     int fd = mkstemp(tmpfile);
     assert(fd >= 0);
 
@@ -330,14 +330,14 @@ static void test_cmdline_and_ext4_super(void) {
         0x9b, 0x1f, 0x10, 0x00, 0x00, 0x00, 0x00, 0x01
     };
     memcpy(img + 1024 + 0x68, raw_uuid, 16);
-    memcpy(img + 1024 + 0x78, "winlinux-root", 13);
+    memcpy(img + 1024 + 0x78, "brisa-root", sizeof("brisa-root"));
     assert(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img));
 
     char uuid[37];
     char label[17];
     assert(ext4_read_super_ids(fd, uuid, label) == 0);
     assert(strcmp(uuid, "49a8d8e6-7c3b-4d21-9b1f-100000000001") == 0);
-    assert(strcmp(label, "winlinux-root") == 0);
+    assert(strcmp(label, "brisa-root") == 0);
 
     /* Corrupt magic should be rejected. */
     img[1024 + 0x38] = 0x00;
@@ -350,7 +350,7 @@ static void test_cmdline_and_ext4_super(void) {
 }
 
 static void test_cmdline_flag_and_fsck_status(void) {
-    assert(cmdline_has_flag("console=ttyS0 root=LABEL=winlinux-root rw", "rw") == 1);
+    assert(cmdline_has_flag("console=ttyS0 root=LABEL=brisa-root rw", "rw") == 1);
     assert(cmdline_has_flag("console=ttyS0 ro", "ro") == 1);
     assert(cmdline_has_flag("console=ttyS0 root=LABEL=ro", "ro") == 0);
     assert(cmdline_has_flag("", "ro") == 0);
@@ -365,7 +365,7 @@ static void test_cmdline_flag_and_fsck_status(void) {
 }
 
 static void test_fstab_parse_and_options(void) {
-    char tmpfile[] = "/tmp/winlinux_fstab_XXXXXX";
+    char tmpfile[] = "/tmp/brisa_fstab_XXXXXX";
     int fd = mkstemp(tmpfile);
     assert(fd >= 0);
 
@@ -411,7 +411,7 @@ static void test_fstab_parse_and_options(void) {
 }
 
 static void test_persistlog_rotation(void) {
-    char tmpdir[] = "/tmp/winlinux_log_XXXXXX";
+    char tmpdir[] = "/tmp/brisa_log_XXXXXX";
     assert(mkdtemp(tmpdir) != NULL);
 
     char path[512];
@@ -458,7 +458,7 @@ static void test_zram_calc_and_header(void) {
     assert(zram_calc_disksize(512ULL * 1024ULL) == 256ULL * 1024ULL * 1024ULL);
     assert(zram_calc_disksize(4096ULL * 1024ULL) == 512ULL * 1024ULL * 1024ULL);
 
-    char tmpfile[] = "/tmp/winlinux_swap_XXXXXX";
+    char tmpfile[] = "/tmp/brisa_swap_XXXXXX";
     int fd = mkstemp(tmpfile);
     assert(fd >= 0);
 

@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_BASE_HPP
-#define WINLINUX_UI_BASE_HPP
+#ifndef BRISA_UI_BASE_HPP
+#define BRISA_UI_BASE_HPP
 
 #include "canvas.hpp"
 

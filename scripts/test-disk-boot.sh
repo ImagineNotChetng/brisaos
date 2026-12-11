@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boots a copy of build/winlinux.img twice in QEMU serial mode to verify:
+# Boots a copy of build/brisa.img twice in QEMU serial mode to verify:
 #   Boot 1: e2fsck, switch_root onto ext4, fstab mounts, /var/log, zram0, write file, clean poweroff.
 #   Boot 2: e2fsck clean after poweroff, written file and logs persist across reboot, and a
 #           USB stick plugged in before power-on is automounted during coldplug.
@@ -20,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp "$BUILD_DIR/winlinux.img" "$DISK_COPY"
+cp "$BUILD_DIR/brisa.img" "$DISK_COPY"
 : > "$LOG"
 rm -f "$USB_IMG"
 truncate -s 16M "$USB_IMG"
@@ -52,7 +52,7 @@ start_vm() {
             -drive "file=$DISK_COPY,format=raw,if=virtio" \
             "${EXTRA_ARGS[@]}" \
             -nographic -vga none \
-            -append "console=ttyS0 root=LABEL=winlinux-root rw" 2>&1
+            -append "console=ttyS0 root=LABEL=brisa-root rw" 2>&1
     }
     VM_PID=$QEMU_PID
     exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
@@ -91,49 +91,49 @@ start_vm
 wait_for "[OK] Filesystem check passed (/dev/vda2)" "$BOOT_TIMEOUT"
 echo "[PASS] boot 1: e2fsck passed before mounting root"
 wait_for "[INIT] Switching root to /dev/vda2 (ext4)..." "$STEP_TIMEOUT"
-echo "[PASS] boot 1: initramfs resolved LABEL=winlinux-root and switched root"
+echo "[PASS] boot 1: initramfs resolved LABEL=brisa-root and switched root"
 wait_for "Boot Successful" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: disk /sbin/init reached shell prompt"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
 wait_for "/ ext4 rw," "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: / is mounted as ext4 (rw)"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
 wait_for "/var/tmp tmpfs" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /var/tmp mounted from /etc/fstab"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
 wait_for "/boot/efi vfat" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /boot/efi (ESP) mounted from /etc/fstab"
 
 printf 'ls /var/log\n' >&"$QIN"
 wait_for "init.log" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /var/log/init.log present"
 
 printf 'cat /var/log/kern.log\n' >&"$QIN"
 wait_for "Linux version" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /var/log/kern.log persisted kernel log"
 
 printf 'cat /proc/swaps\n' >&"$QIN"
 wait_for "/dev/zram0" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: /dev/zram0 swap active"
 
 printf 'ls /dev/disk/by-label\n' >&"$QIN"
-wait_for "winlinux-root" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
-echo "[PASS] boot 1: devd created /dev/disk/by-label/winlinux-root"
+wait_for "brisa-root" "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
+echo "[PASS] boot 1: devd created /dev/disk/by-label/brisa-root"
 
 printf 'mkdir -p /var/lib && echo persist_v05_ok > /var/lib/persist_test && echo persist_written\n' >&"$QIN"
 wait_for "persist_written" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 1: wrote persistent file /var/lib/persist_test"
 
 poweroff_vm
@@ -145,21 +145,21 @@ EXTRA_ARGS=(-device qemu-xhci,id=xhci -drive "if=none,id=usbstick,format=raw,fil
 start_vm
 wait_for "[OK] Filesystem check passed (/dev/vda2)" "$BOOT_TIMEOUT"
 echo "[PASS] boot 2: e2fsck clean after reboot"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 
 printf 'cat /var/lib/persist_test\n' >&"$QIN"
 wait_for "persist_v05_ok" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 2: /var/lib/persist_test persisted across poweroff"
 
-printf 'grep -n "WinLinux init log" /var/log/init.log | tail -n 1 | grep -v "^1:"\n' >&"$QIN"
-wait_for "=== WinLinux init log ===" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+printf 'grep -n "BrisaOS init log" /var/log/init.log | tail -n 1 | grep -v "^1:"\n' >&"$QIN"
+wait_for "=== BrisaOS init log ===" "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 2: /var/log/init.log accumulated across both boots"
 
 printf 'cat /proc/mounts\n' >&"$QIN"
 wait_for "/dev/sda /media/BOOTUSB vfat" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] boot 2: USB stick present at power-on was automounted on /media/BOOTUSB"
 
 poweroff_vm

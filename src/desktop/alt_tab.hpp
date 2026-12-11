@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_ALT_TAB_HPP
-#define WINLINUX_DESKTOP_ALT_TAB_HPP
+#ifndef BRISA_DESKTOP_ALT_TAB_HPP
+#define BRISA_DESKTOP_ALT_TAB_HPP
 
 #include "app_registry.hpp"
 #include "base.hpp"

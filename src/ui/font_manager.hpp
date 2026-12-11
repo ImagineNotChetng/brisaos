@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UI_FONT_MANAGER_HPP
-#define WINLINUX_UI_FONT_MANAGER_HPP
+#ifndef BRISA_UI_FONT_MANAGER_HPP
+#define BRISA_UI_FONT_MANAGER_HPP
 
 #include "base.hpp"
 #include "text.hpp"

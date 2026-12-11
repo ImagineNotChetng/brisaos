@@ -349,7 +349,7 @@ size_t AppRegistry::load_defaults() {
         gal.name_es = "Galería de UI";
         gal.icon_name = "star";
         gal.exec_cmd = "/bin/ui-gallery";
-        gal.app_id = "org.winlinux.ui-gallery";
+        gal.app_id = "org.brisa.ui-gallery";
         gal.category = "Utilities";
         gal.pinned = true;
         gal.desktop_icon = true;

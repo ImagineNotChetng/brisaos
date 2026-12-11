@@ -60,7 +60,7 @@ static void open_init_log(void) {
     }
     init_log_fd = persistlog_open_append(INIT_LOG_PATH, PERSIST_LOG_MAX_BYTES, PERSIST_LOG_KEEP);
     if (init_log_fd >= 0) {
-        static const char banner[] = "=== WinLinux init log ===\n";
+        static const char banner[] = "=== BrisaOS init log ===\n";
         ssize_t w = write(init_log_fd, banner, sizeof(banner) - 1);
         (void)w;
     }
@@ -563,9 +563,9 @@ static void set_clock_from_rtc(void) {
     init_log("[OK] System clock set from RTC: %s UTC", buf);
 }
 
-/* Sets the kernel hostname from /etc/hostname (fallback: "winlinux"). */
+/* Sets the kernel hostname from /etc/hostname (fallback: "brisa"). */
 static void configure_hostname(void) {
-    char hostname[65] = "winlinux";
+    char hostname[65] = "brisa";
     FILE *f = fopen("/etc/hostname", "r");
     if (f) {
         char buf[65];

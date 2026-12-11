@@ -3,7 +3,7 @@ set -e
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-STAGE_DIR="/tmp/winlinux-initramfs"
+STAGE_DIR="/tmp/brisa-initramfs"
 
 UTILS=(
     ls cat echo mkdir rmdir rm cp mv touch ln chmod

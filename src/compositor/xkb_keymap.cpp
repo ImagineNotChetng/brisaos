@@ -186,7 +186,7 @@ size_t generate_xkb_keymap(const struct gfx_keymap *km, char *out_buf, size_t ou
 
     TextWriter w{out_buf, out_cap, 0, false};
     w.appendf("xkb_keymap {\n");
-    w.appendf("xkb_keycodes \"winlinux\" {\n");
+    w.appendf("xkb_keycodes \"brisa\" {\n");
     w.appendf("  minimum = 8;\n");
     w.appendf("  maximum = 255;\n");
     for (int code = 1; code < GFX_KEYMAP_MAX_KEYS; code++) {
@@ -196,7 +196,7 @@ size_t generate_xkb_keymap(const struct gfx_keymap *km, char *out_buf, size_t ou
     w.appendf("  indicator 2 = \"Num Lock\";\n");
     w.appendf("};\n");
 
-    w.appendf("xkb_types \"winlinux\" {\n");
+    w.appendf("xkb_types \"brisa\" {\n");
     w.appendf("  virtual_modifiers LevelThree;\n");
     w.appendf("  type \"ONE_LEVEL\" {\n");
     w.appendf("    modifiers = none;\n");
@@ -239,7 +239,7 @@ size_t generate_xkb_keymap(const struct gfx_keymap *km, char *out_buf, size_t ou
     w.appendf("  };\n");
     w.appendf("};\n");
 
-    w.appendf("xkb_compatibility \"winlinux\" {\n");
+    w.appendf("xkb_compatibility \"brisa\" {\n");
     w.appendf("  virtual_modifiers LevelThree;\n");
     w.appendf("  interpret Shift_L+AnyOf(all) { action = SetMods(modifiers=Shift); };\n");
     w.appendf("  interpret Shift_R+AnyOf(all) { action = SetMods(modifiers=Shift); };\n");
@@ -258,7 +258,7 @@ size_t generate_xkb_keymap(const struct gfx_keymap *km, char *out_buf, size_t ou
     w.appendf("  interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods); };\n");
     w.appendf("};\n");
 
-    w.appendf("xkb_symbols \"winlinux_%s\" {\n", layout_name);
+    w.appendf("xkb_symbols \"brisa_%s\" {\n", layout_name);
     w.appendf("  name[group1] = \"%s\";\n", layout_name);
 
     for (size_t i = 0; i < sizeof(SPECIAL_KEYS) / sizeof(SPECIAL_KEYS[0]); i++) {
@@ -323,9 +323,9 @@ int create_xkb_keymap_fd(const struct gfx_keymap *km, uint32_t *out_size) {
     }
     size_t total = len + 1; /* Include trailing NUL per Wayland wl_keyboard.keymap spec. */
 
-    int fd = memfd_create("winlinux-xkb-keymap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int fd = memfd_create("brisa-xkb-keymap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) {
-        fd = memfd_create("winlinux-xkb-keymap", MFD_CLOEXEC);
+        fd = memfd_create("brisa-xkb-keymap", MFD_CLOEXEC);
     }
     if (fd < 0) {
         free(buf);

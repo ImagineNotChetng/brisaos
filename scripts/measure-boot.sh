@@ -2,7 +2,7 @@
 # Measures build/bzImage size and boot time over N headless initramfs boots (default 5).
 # Reports, averaged over the runs:
 #   kernel: kernel timestamp of "Run /init as init process" (time spent in the kernel)
-#   prompt: wall-clock seconds from QEMU start until the first "winlinux> " prompt
+#   prompt: wall-clock seconds from QEMU start until the first "brisa> " prompt
 # Usage: scripts/measure-boot.sh [runs]
 set -u
 
@@ -35,7 +35,7 @@ for run in $(seq "$RUNS"); do
     exec {qout}<&"${QEMU[0]}"
     buf=""
     deadline=$((SECONDS + TIMEOUT))
-    while [[ $buf != *"winlinux> "* ]] && (( SECONDS < deadline )); do
+    while [[ $buf != *"brisa> "* ]] && (( SECONDS < deadline )); do
         chunk=""
         IFS= read -r -t 1 -N 4096 chunk <&"$qout"
         buf+=$chunk
@@ -45,7 +45,7 @@ for run in $(seq "$RUNS"); do
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
     exec {qout}<&-
-    if [[ $buf != *"winlinux> "* ]]; then
+    if [[ $buf != *"brisa> "* ]]; then
         echo "[ERR] run $run: no prompt within ${TIMEOUT}s (see $log)" >&2
         exit 1
     fi

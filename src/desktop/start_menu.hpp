@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_START_MENU_HPP
-#define WINLINUX_DESKTOP_START_MENU_HPP
+#ifndef BRISA_DESKTOP_START_MENU_HPP
+#define BRISA_DESKTOP_START_MENU_HPP
 
 #include "base.hpp"
 #include "widget.hpp"

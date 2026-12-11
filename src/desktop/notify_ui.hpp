@@ -1,5 +1,5 @@
-#ifndef WINLINUX_DESKTOP_NOTIFY_UI_HPP
-#define WINLINUX_DESKTOP_NOTIFY_UI_HPP
+#ifndef BRISA_DESKTOP_NOTIFY_UI_HPP
+#define BRISA_DESKTOP_NOTIFY_UI_HPP
 
 #include "base.hpp"
 #include "notify_store.hpp"

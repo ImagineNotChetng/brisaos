@@ -1,5 +1,5 @@
-#ifndef WINLINUX_NET_DHCP_H
-#define WINLINUX_NET_DHCP_H
+#ifndef BRISA_NET_DHCP_H
+#define BRISA_NET_DHCP_H
 
 #include <arpa/inet.h>
 #include <stddef.h>

@@ -231,7 +231,7 @@ bool wait_token(int fd, char expected) {
 }
 
 int create_shm_fd(size_t size) {
-    int fd = memfd_create("winlinux-test-shm", MFD_CLOEXEC);
+    int fd = memfd_create("brisa-test-shm", MFD_CLOEXEC);
     if (fd < 0) {
         return -1;
     }
@@ -263,7 +263,7 @@ uint32_t pixel_at(const comp::HeadlessOutput &out, int32_t x, int32_t y) {
 }
 
 void test_compositor_lifecycle_clients_and_input() {
-    char tmp_dir[] = "/tmp/winlinux-comp-test-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-test-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -290,7 +290,7 @@ void test_compositor_lifecycle_clients_and_input() {
     struct stat st;
     assert(stat(sock_path, &st) == 0 && S_ISSOCK(st.st_mode));
 
-    /* 1. Initial frame renders WinLinux backdrop and centered software cursor. */
+    /* 1. Initial frame renders BrisaOS backdrop and centered software cursor. */
     assert(compositor.step(0) == 0);
     assert(headless.flip_count() == 1);
     assert(pixel_at(headless, 10, 10) == gfx::Color::rgb(18, 28, 46).to_argb());
@@ -317,7 +317,7 @@ void test_compositor_lifecycle_clients_and_input() {
         if (wl_display_roundtrip(dpy) < 0) {
             _exit(13);
         }
-        if (!probe.has_argb8888 || !probe.has_xrgb8888 || strcmp(probe.make, "WinLinux") != 0 ||
+        if (!probe.has_argb8888 || !probe.has_xrgb8888 || strcmp(probe.make, "BrisaOS") != 0 ||
             strcmp(probe.model, "TEST-1") != 0 || strcmp(probe.name, "TEST-1") != 0 ||
             probe.width != 640 || probe.height != 480 || probe.refresh_mhz != 60000 ||
             probe.scale != 1 || probe.done_count < 1) {
@@ -491,7 +491,7 @@ void test_compositor_lifecycle_clients_and_input() {
 }
 
 void test_shm_buffers_alpha_damage_and_resize() {
-    char tmp_dir[] = "/tmp/winlinux-comp-shm-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-shm-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -824,7 +824,7 @@ void test_shm_buffers_alpha_damage_and_resize() {
 }
 
 void test_shm_errors_and_sigbus_resilience() {
-    char tmp_dir[] = "/tmp/winlinux-comp-err-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-err-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -990,7 +990,7 @@ void test_shm_errors_and_sigbus_resilience() {
 }
 
 void test_custom_socket_name() {
-    char tmp_dir[] = "/tmp/winlinux-comp-sock-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-sock-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -999,19 +999,19 @@ void test_custom_socket_name() {
     assert(headless.init(320, 240, 60, "MINI-1"));
 
     comp::CompositorConfig cfg{};
-    cfg.socket_name = "winlinux-test-7";
+    cfg.socket_name = "brisa-test-7";
     cfg.cursor_mode = gfx::CursorMode::Software;
     cfg.open_evdev = false;
     cfg.install_signals = false;
 
     comp::Compositor compositor;
     assert(compositor.init(headless.output(), cfg));
-    assert(strcmp(compositor.socket_name(), "winlinux-test-7") == 0);
+    assert(strcmp(compositor.socket_name(), "brisa-test-7") == 0);
 
     pid_t child = fork();
     assert(child >= 0);
     if (child == 0) {
-        struct wl_display *dpy = wl_display_connect("winlinux-test-7");
+        struct wl_display *dpy = wl_display_connect("brisa-test-7");
         if (!dpy) {
             _exit(40);
         }
@@ -1078,7 +1078,7 @@ void test_region_algebra() {
 }
 
 void test_composition_stacking_alpha_damage_and_idle() {
-    char tmp_dir[] = "/tmp/winlinux-comp-dmg-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-dmg-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -1424,7 +1424,7 @@ void test_xkb_keymap_generation() {
     assert(strstr(buf, "xkb_keycodes") != nullptr);
     assert(strstr(buf, "xkb_types") != nullptr);
     assert(strstr(buf, "xkb_compatibility") != nullptr);
-    assert(strstr(buf, "xkb_symbols \"winlinux_es\"") != nullptr);
+    assert(strstr(buf, "xkb_symbols \"brisa_es\"") != nullptr);
     assert(strstr(buf, "U00F1") != nullptr);      /* ñ in es.map */
     assert(strstr(buf, "U20AC") != nullptr);      /* € in es.map */
     assert(strstr(buf, "dead_acute") != nullptr); /* dead_acute in es.map */
@@ -1671,7 +1671,7 @@ const struct wl_registry_listener inp_reg_listener = {
 };
 
 void test_input_routing_focus_click_and_repeat() {
-    char tmp_dir[] = "/tmp/winlinux-comp-inp-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-inp-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -2194,7 +2194,7 @@ void test_xdg_wm_move_resize_maximize_minimize_close_and_decorations() {
     assert(comp::ssd_hit_test(79, 130, 80, 80, 220, 120, false) == comp::WindowHit::ResizeLeft);
     assert(comp::ssd_hit_test(79, 130, 80, 80, 220, 120, true) == comp::WindowHit::None);
 
-    char tmp_dir[] = "/tmp/winlinux-comp-wm-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-wm-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(chmod(tmp_dir, 0700) == 0);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
@@ -2814,7 +2814,7 @@ void test_output_mode_spec_parser() {
 }
 
 void test_multi_monitor_arrangement_modes_and_routing() {
-    char tmp_dir[] = "/tmp/winlinux-comp-mm-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-mm-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -3324,7 +3324,7 @@ void test_hidpi_scale_parser() {
 }
 
 void test_hidpi_per_monitor_scaling_fractional_and_viewporter() {
-    char tmp_dir[] = "/tmp/winlinux-comp-hd-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-hd-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -3866,7 +3866,7 @@ void pt_destroy_popup(PopupObj *p) {
 }
 
 void test_xdg_popups_menus_submenus_tooltips_and_grabs() {
-    char tmp_dir[] = "/tmp/winlinux-comp-pop-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-pop-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -4394,7 +4394,7 @@ void kill_crash_client(comp::Compositor &compositor, pid_t pid) {
 }
 
 void test_client_crash_resilience() {
-    char tmp_dir[] = "/tmp/winlinux-comp-crash-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-crash-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -4648,7 +4648,7 @@ pid_t spawn_keeper(KeeperTestArg *arg) {
 }
 
 void test_compositor_crash_restart_keeper() {
-    char tmp_dir[] = "/tmp/winlinux-comp-keep-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-keep-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
     char sock_path[160];
@@ -4728,7 +4728,7 @@ void test_vt_shortcuts_and_session_suspend_resume() {
     assert(comp::vt_target_for_shortcut(KEY_F12, ctrl_alt) == 0);
     assert(comp::vt_target_for_shortcut(KEY_BACKSPACE, ctrl_alt) == 0);
 
-    char tmp_dir[] = "/tmp/winlinux-comp-vt-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-vt-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -4881,7 +4881,7 @@ void test_xkb_keymap_with_libxkbcommon() {
 void test_third_party_havoc_client() {
     assert(access("./build/havoc", X_OK) == 0);
 
-    char tmp_dir[] = "/tmp/winlinux-comp-havoc-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-havoc-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 
@@ -5273,7 +5273,7 @@ void m_finish(void) {}
 
 void test_mesa_dlopen_and_fallback() {
     comp::MesaApi mesa;
-    assert(!mesa.load("/nonexistent-winlinux-mesa-dir"));
+    assert(!mesa.load("/nonexistent-brisa-mesa-dir"));
     assert(mesa.load("build/mesa/lib"));
     assert(mesa.drm_mode_add_fb != nullptr);
     assert(mesa.gbm_create_device != nullptr);
@@ -5487,7 +5487,7 @@ void db_xdg_cfg(void *d, struct xdg_surface *xs, uint32_t ser) {
 const struct xdg_surface_listener db_xdg_listener = {db_xdg_cfg};
 
 void test_linux_dmabuf_protocol() {
-    char tmp_dir[] = "/tmp/winlinux-comp-dma-XXXXXX";
+    char tmp_dir[] = "/tmp/brisa-comp-dma-XXXXXX";
     assert(mkdtemp(tmp_dir) != nullptr);
     assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
 

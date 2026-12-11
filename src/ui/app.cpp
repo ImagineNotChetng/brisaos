@@ -28,9 +28,9 @@ constexpr uint32_t DOUBLE_CLICK_MS = 400u;
 constexpr int32_t DOUBLE_CLICK_DIST = 4;
 
 int create_shm_file(size_t size) {
-    int fd = memfd_create("winlinux-ui-shm", MFD_CLOEXEC);
+    int fd = memfd_create("brisa-ui-shm", MFD_CLOEXEC);
     if (fd < 0) {
-        char tmpl[] = "/tmp/winlinux-ui-shm-XXXXXX";
+        char tmpl[] = "/tmp/brisa-ui-shm-XXXXXX";
         fd = mkostemp(tmpl, O_CLOEXEC);
         if (fd >= 0) {
             unlink(tmpl);
@@ -972,7 +972,7 @@ bool LayerSurface::create_wayland_objects(const LayerSurfaceOptions &opts) {
     }
     layer_surface_ = zwlr_layer_shell_v1_get_layer_surface(
         app_->layer_shell_, surface_, target_out, static_cast<uint32_t>(opts.layer),
-        opts.ns ? opts.ns : "winlinux-shell");
+        opts.ns ? opts.ns : "brisa-shell");
     if (!layer_surface_) {
         destroy_wayland_objects();
         return false;

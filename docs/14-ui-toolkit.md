@@ -1,6 +1,6 @@
 # UI Toolkit (`libui.a`)
 
-This document describes WinLinux's native C++17 retained-mode UI toolkit (roadmap Phase 9, milestone `v0.10`). Per [ADR 0017](decisions/0017-ui-toolkit.md), the toolkit lives in `src/ui/` (namespace `ui`), builds as a static library `build/libui.a` with `-std=c++17 -fno-exceptions -fno-rtti -nostdinc++` (zero `libstdc++`, zero new external dependencies), and powers all native apps and the upcoming Phase 10 desktop shell with a consistent Windows 11-inspired look.
+This document describes BrisaOS's native C++17 retained-mode UI toolkit (roadmap Phase 9, milestone `v0.10`). Per [ADR 0017](decisions/0017-ui-toolkit.md), the toolkit lives in `src/ui/` (namespace `ui`), builds as a static library `build/libui.a` with `-std=c++17 -fno-exceptions -fno-rtti -nostdinc++` (zero `libstdc++`, zero new external dependencies), and powers all native apps and the upcoming Phase 10 desktop shell with a consistent Windows 11-inspired look.
 
 ---
 
@@ -34,7 +34,7 @@ This document describes WinLinux's native C++17 retained-mode UI toolkit (roadma
 
 ## Freestanding C++17 Runtime & Containers (`base.hpp`)
 
-All WinLinux C++ builds pass `-std=c++17 -fno-exceptions -fno-rtti -nostdinc++` with no `libstdc++` ([ADR 0017](decisions/0017-ui-toolkit.md)). [`src/ui/base.hpp`](../src/ui/base.hpp) and [`src/ui/base.cpp`](../src/ui/base.cpp) supply the minimal runtime needed by widgets and apps:
+All BrisaOS C++ builds pass `-std=c++17 -fno-exceptions -fno-rtti -nostdinc++` with no `libstdc++` ([ADR 0017](decisions/0017-ui-toolkit.md)). [`src/ui/base.hpp`](../src/ui/base.hpp) and [`src/ui/base.cpp`](../src/ui/base.cpp) supply the minimal runtime needed by widgets and apps:
 
 - **Heap & virtual dispatch:** global `operator new` / `operator delete` (and sized/array variants) delegating to `malloc` / `free`, placement `operator new`, and `__cxa_pure_virtual`. Avoid function-local `static` variables with non-trivial constructors (no `__cxa_guard_acquire`); process-wide singletons (`fonts()`, `clipboard()`, `icons()`, `a11y()`, `i18n()`) are lazily heap-allocated on first access.
 - **`ui::Vec<T>`:** growable array supporting both trivial and non-trivial movable/copyable types (`push_back`, `insert`, `erase`, `pop_back`, `reserve`, `clear`, range-for iterators).
@@ -137,7 +137,7 @@ All 16 native widgets paint using `active_palette()` / `active_theme()` and supp
 
 ### Original Fluent-Style SVG Icons (`icons.hpp`, `share/icons/`)
 
-WinLinux ships **24 original geometric 20×20 SVG icons** under [`share/icons/`](../share/icons/) (installed into `/usr/share/icons/` with [`share/icons/LICENSE.txt`](../share/icons/LICENSE.txt), MIT license, never copied from Microsoft Windows):
+BrisaOS ships **24 original geometric 20×20 SVG icons** under [`share/icons/`](../share/icons/) (installed into `/usr/share/icons/` with [`share/icons/LICENSE.txt`](../share/icons/LICENSE.txt), MIT license, never copied from Microsoft Windows):
 
 `home`, `settings`, `search`, `folder`, `file`, `check`, `close`, `plus`, `minus`, `chevron-down`, `chevron-right`, `copy`, `cut`, `paste`, `undo`, `redo`, `sun`, `moon`, `info`, `warning`, `globe`, `accessibility`, `menu`, `star`.
 
@@ -198,8 +198,8 @@ int main() {
     }
 
     ui::WindowOptions opts;
-    opts.title = "Hello WinLinux";
-    opts.app_id = "org.winlinux.hello";
+    opts.title = "Hello BrisaOS";
+    opts.app_id = "org.brisa.hello";
     opts.width = 420;
     opts.height = 240;
 
@@ -238,7 +238,7 @@ int main() {
 
 ### Running the Gallery
 
-Inside WinLinux (with `/bin/compositor` running):
+Inside BrisaOS (with `/bin/compositor` running):
 
 ```bash
 ui-gallery [--theme light|dark|hc] [--lang en|es] [--accent RRGGBB] \
@@ -259,7 +259,7 @@ The gallery displays all 16 widgets across three Fluent cards on a live Mica bac
   - [`tests/test_ui_animation.cpp`](../tests/test_ui_animation.cpp) — cubic-bezier accuracy, Fluent curves, lerp, transitions, `Animator` idle timer disarm, and reduced motion.
   - [`tests/test_ui_a11y.cpp`](../tests/test_ui_a11y.cpp) — Tab/Shift+Tab cycle, modal focus trap, `ScrollView` scroll-into-view, High Contrast restore, and text scaling.
   - [`tests/test_ui_i18n.cpp`](../tests/test_ui_i18n.cpp) — `en`/`es` key parity, UTF-8 accents, `{0}/{1}` reordering, plurals, fallback, and POSIX locale detection.
-- **Headless QEMU screenshot regression tests (`make screenshot-test` / `scripts/test-ui-gallery.sh`):** boots WinLinux with `virtio-gpu`, runs `/bin/compositor` in software mode at both `800x600@100%` and `1600x1200@200%` HiDPI scale, launches `/bin/ui-gallery`, captures QEMU `screendump`s, and compares them against five committed lossless PNG references under `tests/screenshots/`:
+- **Headless QEMU screenshot regression tests (`make screenshot-test` / `scripts/test-ui-gallery.sh`):** boots BrisaOS with `virtio-gpu`, runs `/bin/compositor` in software mode at both `800x600@100%` and `1600x1200@200%` HiDPI scale, launches `/bin/ui-gallery`, captures QEMU `screendump`s, and compares them against five committed lossless PNG references under `tests/screenshots/`:
   - `ui_gallery_light_100.png` (Light, 100%)
   - `ui_gallery_dark_100.png` (Dark, 100%)
   - `ui_gallery_light_200.png` (Light, 200% HiDPI)

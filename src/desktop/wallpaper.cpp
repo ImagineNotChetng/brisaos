@@ -47,12 +47,12 @@ uint32_t lerp_rgb(gfx::Color a, gfx::Color b, float t) {
 
 const char *resolve_theme_wallpaper_path(ui::ThemeMode mode) {
     const char *light_paths[] = {
-        "/usr/share/wallpapers/winlinux-bloom-light.svg",
-        "share/wallpapers/winlinux-bloom-light.svg",
+        "/usr/share/wallpapers/brisa-bloom-light.svg",
+        "share/wallpapers/brisa-bloom-light.svg",
     };
     const char *dark_paths[] = {
-        "/usr/share/wallpapers/winlinux-bloom-dark.svg",
-        "share/wallpapers/winlinux-bloom-dark.svg",
+        "/usr/share/wallpapers/brisa-bloom-dark.svg",
+        "share/wallpapers/brisa-bloom-dark.svg",
     };
     const char *const *list = (mode == ui::ThemeMode::Light) ? light_paths : dark_paths;
     for (size_t i = 0; i < 2; i++) {

@@ -107,7 +107,7 @@ static int tls_conn_open(struct tls_conn *tc, const char *host, const char *port
     tc->net.fd = sock;
     tc->active = 1;
 
-    const char *pers = "winlinux-fetch";
+    const char *pers = "brisa-fetch";
     int rc = mbedtls_ctr_drbg_seed(&tc->ctr_drbg, mbedtls_entropy_func, &tc->entropy,
                                    (const unsigned char *)pers, strlen(pers));
     if (rc != 0) {
@@ -338,7 +338,7 @@ static int fetch_once(const struct http_url *u, int insecure, const char *ca_fil
     int rlen = snprintf(req, sizeof(req),
                         "GET %s HTTP/1.1\r\n"
                         "Host: %s:%s\r\n"
-                        "User-Agent: WinLinux-fetch/1.0\r\n"
+                        "User-Agent: BrisaOS-fetch/1.0\r\n"
                         "Connection: close\r\n"
                         "\r\n",
                         u->path, u->host, u->port);

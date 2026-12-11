@@ -57,19 +57,19 @@ mon_cmds() {
     printf '\001c' >&"$QIN"
 }
 
-wait_for "winlinux> " "$BOOT_TIMEOUT"
+wait_for "brisa> " "$BOOT_TIMEOUT"
 echo "[PASS] booted to shell prompt"
 
 # Start inputtest with Spanish layout in background, logging output to /tmp/in.log.
 printf 'inputtest -k es -t 20000 > /tmp/in.log &\n' >&"$QIN"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 sleep 0.5
 
 # Verify inputtest initialized and opened keyboard + mouse.
 printf 'cat /tmp/in.log\n' >&"$QIN"
 wait_for "[OK] inputtest: ready" "$STEP_TIMEOUT"
 wait_for "keymap=es" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] inputtest opened evdev keyboard and mouse with es keymap"
 
 # Inject keyboard (ñ, dead acute + e = é, AltGr + e = €) and PS/2 mouse motion + scroll + click.
@@ -93,7 +93,7 @@ wait_for "MOTION dx=25 dy=-15" "$STEP_TIMEOUT"
 wait_for "SCROLL dx=0 dy=" "$STEP_TIMEOUT"
 wait_for "BUTTON code=272 state=1" "$STEP_TIMEOUT"
 wait_for "BUTTON code=272 state=0" "$STEP_TIMEOUT"
-wait_for "winlinux> " "$STEP_TIMEOUT"
+wait_for "brisa> " "$STEP_TIMEOUT"
 echo "[PASS] evdev keyboard (ñ, é, €) and mouse (motion, scroll, left button) verified in QEMU"
 
 printf 'poweroff\n' >&"$QIN"

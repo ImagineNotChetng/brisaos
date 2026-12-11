@@ -47,7 +47,7 @@ Run `make kernel` (or [`scripts/build-kernel.sh`](../scripts/build-kernel.sh)) i
 1. **Downloads** the pinned release (`KERNEL_VERSION` in the script) from `cdn.kernel.org`, unless it is already cached.
 2. **Verifies** the tarball against the pinned SHA-256 checksum (`KERNEL_SHA256`, copied from kernel.org's `sha256sums.asc`). On a mismatch it deletes the file and stops.
 3. **Extracts** the source (into a temporary directory first, so an interrupted run never leaves a half-extracted tree).
-4. **Builds** with our saved configuration: copies `kernel/minimal.config` to `.config`, runs `make olddefconfig` and `make -j$(nproc) bzImage modules`. `KBUILD_BUILD_USER`/`KBUILD_BUILD_HOST` are set to `winlinux` so the kernel banner does not contain the build machine's user and host names.
+4. **Builds** with our saved configuration: copies `kernel/minimal.config` to `.config`, runs `make olddefconfig` and `make -j$(nproc) bzImage modules`. `KBUILD_BUILD_USER`/`KBUILD_BUILD_HOST` are set to `brisa` so the kernel banner does not contain the build machine's user and host names.
 5. **Copies** `arch/x86/boot/bzImage` to `build/bzImage` and runs `make modules_install INSTALL_MOD_STRIP=1` into a staging directory, moving the result to `build/modules/<release>/` (without the `build`/`source` symlinks). `modules_install` calls the host's `depmod` (package `kmod`) to write `modules.dep` and `modules.alias`.
 
 Trees and tarballs of other kernel versions in the work directory are deleted at the start, so after a version upgrade only the current one is kept.
@@ -57,18 +57,18 @@ Trees and tarballs of other kernel versions in the work directory are deleted at
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) caches the kernel at two levels, both keyed by the hash of `kernel/minimal.config` and `scripts/build-kernel.sh`:
 
 1. **`build/bzImage` + `build/modules`**: when neither file changed, the kernel is restored and not built at all.
-2. **The build tree** (`~/.cache/winlinux-kernel`: tarball, source and object files, about 2.5 GB before compression): when they changed, the newest previous tree is restored (`restore-keys`) and `make kernel` runs incrementally. Kbuild records which `CONFIG_` options each object depends on, so only the affected files are recompiled; the new tree is then saved under the new key.
+2. **The build tree** (`~/.cache/brisa-kernel`: tarball, source and object files, about 2.5 GB before compression): when they changed, the newest previous tree is restored (`restore-keys`) and `make kernel` runs incrementally. Kbuild records which `CONFIG_` options each object depends on, so only the affected files are recompiled; the new tree is then saved under the new key.
 
 Measured locally with 4 jobs (like the CI runner): a full build takes about 20 minutes, a restored tree with a small change (a couple of drivers) about 20 seconds, and a broad change (re-enabling `FTRACE`/`KPROBES`, used throughout the kernel) about 6.5 minutes. To force a full rebuild in CI, change the `v2` prefix of the `bzImage-modules` key and delete the `kernel-tree-*` caches in the repository's Actions settings.
 
-Because compiling tens of thousands of kernel source files across the Windows/WSL boundary (`/mnt/d/`) is slow, the source tree lives in WSL's native Linux filesystem: `~/.cache/winlinux-kernel/` by default, or the directory in the `KERNEL_WORK_DIR` environment variable. Running it again reuses the download and only recompiles what changed.
+Because compiling tens of thousands of kernel source files across the Windows/WSL boundary (`/mnt/d/`) is slow, the source tree lives in WSL's native Linux filesystem: `~/.cache/brisa-kernel/` by default, or the directory in the `KERNEL_WORK_DIR` environment variable. Running it again reuses the download and only recompiles what changed.
 
 ### Changing the configuration
 
 To enable or disable a kernel option, edit the configuration in the work tree and save it back to the repository, then rebuild:
 
 ```bash
-cd ~/.cache/winlinux-kernel/linux-6.18.65
+cd ~/.cache/brisa-kernel/linux-6.18.65
 ./scripts/config --enable SOME_OPTION      # or: make menuconfig
 make olddefconfig
 cp .config /mnt/d/Proyectos/os/kernel/minimal.config
@@ -90,7 +90,7 @@ On top of moving optional drivers to modules (option 6 above), these were **disa
 
 | Removed | Why |
 | :--- | :--- |
-| `NFS_FS`, `ROOT_NFS` (with `SUNRPC`, `LOCKD`) | Network filesystems / network root; WinLinux boots from a local disk |
+| `NFS_FS`, `ROOT_NFS` (with `SUNRPC`, `LOCKD`) | Network filesystems / network root; BrisaOS boots from a local disk |
 | `NET_9P` (with `9P_FS`) | QEMU host folder sharing; not used |
 | `PCCARD` (PCMCIA, CardBus, Yenta) | Laptop card slots obsolete since ~2010 |
 | `AGP` (with `AGP_INTEL`, `AGP_AMD64`) | Pre-PCIe graphics bus (`INTEL_GTT`, needed by `i915`, became a module with it) |
@@ -102,7 +102,7 @@ Deliberately **kept** although unused today: SELinux/audit (security model, Phas
 
 ## Size and Boot Time
 
-Measured with [`scripts/measure-boot.sh`](../scripts/measure-boot.sh) (`bash scripts/measure-boot.sh [runs]`): average of 5 headless initramfs boots in QEMU with KVM (512 MiB, serial console) on the development machine (WSL2). *Kernel* is the kernel's own timestamp of `Run /init as init process`; *prompt* is wall-clock time from starting QEMU to the first `winlinux> ` prompt (includes QEMU start-up, firmware, kernel, `init`, `devd` coldplug and module loading).
+Measured with [`scripts/measure-boot.sh`](../scripts/measure-boot.sh) (`bash scripts/measure-boot.sh [runs]`): average of 5 headless initramfs boots in QEMU with KVM (512 MiB, serial console) on the development machine (WSL2). *Kernel* is the kernel's own timestamp of `Run /init as init process`; *prompt* is wall-clock time from starting QEMU to the first `brisa> ` prompt (includes QEMU start-up, firmware, kernel, `init`, `devd` coldplug and module loading).
 
 | Configuration | `bzImage` (bytes) | Modules (bytes) | `initramfs.cpio.gz` (bytes) | Kernel → `/init` | QEMU start → prompt |
 | :--- | ---: | ---: | ---: | ---: | ---: |

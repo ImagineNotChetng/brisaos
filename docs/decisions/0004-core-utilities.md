@@ -10,7 +10,7 @@ Phase 3 (`3.11` and `3.12`) requires a standard set of 27+ core utilities (`ls`,
 
 ## Options considered
 
-1. **Write our own minimal C utilities (with multicall or standalone binaries in `src/utils/`)**: fits WinLinux's goal of a fully custom, zero-bloat user space, avoids GPLv2 user-space dependencies, keeps every binary small (especially with `musl`) and covered by `make check` (`-fanalyzer`) and our own tests. Downside: more C code to write and maintain, and only essential POSIX flags are implemented initially.
+1. **Write our own minimal C utilities (with multicall or standalone binaries in `src/utils/`)**: fits BrisaOS's goal of a fully custom, zero-bloat user space, avoids GPLv2 user-space dependencies, keeps every binary small (especially with `musl`) and covered by `make check` (`-fanalyzer`) and our own tests. Downside: more C code to write and maintain, and only essential POSIX flags are implemented initially.
 2. **Ship `busybox-static` (or `toybox`) as a temporary base and replace parts over time**: provides immediate, battle-tested POSIX/Linux flag coverage for all utilities (`busybox-static` is packaged in Ubuntu). Downside: adds an external prebuilt binary dependency (GPLv2 for BusyBox) and defers writing our own user-space utilities.
 
 ## Decision

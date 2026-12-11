@@ -1,5 +1,5 @@
-#ifndef WINLINUX_UEVENT_H
-#define WINLINUX_UEVENT_H
+#ifndef BRISA_UEVENT_H
+#define BRISA_UEVENT_H
 
 #include <stddef.h>
 

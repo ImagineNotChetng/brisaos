@@ -1,6 +1,6 @@
 # Interactive Command Shell (`/bin/sh`)
 
-This document explains how WinLinux's `/bin/sh` works: its architecture across `shell.c`, `parser.c`, `exec.c`, and `lineedit.c`, supported syntax, built-ins, job control, and script execution.
+This document explains how BrisaOS's `/bin/sh` works: its architecture across `shell.c`, `parser.c`, `exec.c`, and `lineedit.c`, supported syntax, built-ins, job control, and script execution.
 
 ---
 

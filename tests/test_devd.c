@@ -77,7 +77,7 @@ static void test_rules(void) {
 
 /* Writes len bytes of buf at offset 0 of a fresh temporary file and returns its fd. */
 static int temp_image(const unsigned char *buf, size_t len) {
-    char path[] = "/tmp/winlinux_devd_XXXXXX";
+    char path[] = "/tmp/brisa_devd_XXXXXX";
     int fd = mkstemp(path);
     assert(fd >= 0);
     unlink(path);

@@ -6,7 +6,7 @@
 
 ## Context
 
-WinLinux needs to load raster images (PNG and JPEG for wallpapers, avatars, thumbnails, and the Phase 11 image viewer) and vector graphics (SVG for resolution-independent Fluent-style UI icons) into `gfx::Canvas` `ARGB8888` surfaces.
+BrisaOS needs to load raster images (PNG and JPEG for wallpapers, avatars, thumbnails, and the Phase 11 image viewer) and vector graphics (SVG for resolution-independent Fluent-style UI icons) into `gfx::Canvas` `ARGB8888` surfaces.
 
 Constraints:
 

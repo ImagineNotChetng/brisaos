@@ -6,7 +6,7 @@
 
 ## Context
 
-Task 8.6 adds window management (`xdg-shell` toplevels: move, resize, minimize, maximize, fullscreen, close, and z-order) to WinLinux's Wayland compositor ([ADR 0013](0013-client-protocol.md)). In Wayland, window frames (titlebar, title text, minimize/maximize/close buttons, and resize borders) can be drawn either by the compositor (**server-side decorations**, SSD, negotiated via `zxdg_decoration_manager_v1`) or by each client (**client-side decorations**, CSD).
+Task 8.6 adds window management (`xdg-shell` toplevels: move, resize, minimize, maximize, fullscreen, close, and z-order) to BrisaOS's Wayland compositor ([ADR 0013](0013-client-protocol.md)). In Wayland, window frames (titlebar, title text, minimize/maximize/close buttons, and resize borders) can be drawn either by the compositor (**server-side decorations**, SSD, negotiated via `zxdg_decoration_manager_v1`) or by each client (**client-side decorations**, CSD).
 
 Constraints:
 
