@@ -8,40 +8,51 @@ WinLinux: an OS built on the official **Linux kernel** (6.18, x86_64) with a ful
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** kernel + robust `init` supervisor + full `/bin/sh` + core utilities (`src/utils/`), booting from an ext4 disk or the initramfs in QEMU, with a device manager (`devd`: hotplug, module autoload, USB automount), RTC time and time zones, and console keyboard layouts; static analysis, unit tests, automated boot and integration tests, and CI (roadmap Phases 0–5 done, milestone `v0.6`). No networking or graphics yet. Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** roadmap Phases 0–9 done and Phase 10 (desktop shell) nearly done (only 10.11, its doc, is left). The system boots from an ext4 disk or the initramfs in QEMU with a supervising `init`, `/bin/sh` and core utilities, `devd` (hotplug, module autoload, USB automount), networking (DHCP, DNS, HTTP/TLS, firewall), DRM/KMS graphics with text and images, a Wayland compositor (software or Mesa GPU backend), an own C++ UI toolkit, and a desktop shell (taskbar, Start menu, notifications, quick settings, lock screen, virtual desktops). Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
-| `init/` | PID 1 (`init.c`, `service.c`): mounts virtual filesystems, handles signals, reaps orphans, supervises `etc/services.d/` |
+| `init/` | PID 1 (`init.c`, `service.c`, ...): mounts filesystems, handles signals, reaps orphans, supervises `etc/services.d/`, root device, fstab, persistent logs, zram, RTC |
 | `src/shell/` | Built-in command shell (`shell.c`, `parser.c`, `exec.c`, `lineedit.c`) installed as `/bin/sh` |
 | `src/utils/` | Standalone static `musl` core utilities installed into `/bin` and `/sbin` |
 | `src/devd/` | Device manager daemon (`/sbin/devd`): kernel uevents, `/dev` nodes, permissions, symlinks |
-| `etc/` | Base system config (`hostname`, `services.d/`) copied into the initramfs |
-| `share/` | Read-only data installed to `/usr/share` (e.g. `keymaps/`) |
-| `tests/` | Host-side C unit tests (`make unit-test`) |
+| `src/net/` | Networking (C): netlink, DHCP client, `netd`/`netctl`, HTTP fetch, firewall (`fwctl`) |
+| `src/gfx/` | DRM/KMS and evdev (C), 2D canvas, text, images, cursor (C++), test/demo programs |
+| `src/compositor/` | Wayland compositor (C++): outputs (DRM, GBM/GPU), xdg-shell, layer-shell, decorations, snapping, session lock, workspaces |
+| `src/ui/` | Own C++ UI toolkit (widgets, layout, theme, animation, a11y, i18n) and `ui-gallery` |
+| `src/desktop/` | Desktop shell (`desktop-shell`): wallpaper, taskbar, Start menu, Alt+Tab, notifications, quick settings, lock screen, Task View |
+| `protocols/` | Wayland protocol XML (own `winlinux-shell-v1`, `wlr-layer-shell`) |
+| `etc/` | Base system config (`hostname`, `fstab`, `devd.rules`, `services.d/`, ...) copied into the image |
+| `share/` | Read-only data installed to `/usr/share` (`keymaps/`, `icons/`, `locale/`, `wallpapers/`, `apps/`) |
+| `tests/` | Host-side C and C++ unit tests (`make unit-test`), screenshot references (`tests/screenshots/`) |
 | `kernel/minimal.config` | Saved kernel configuration |
 | `Makefile` | Entry point for every build, run and test command (see below) |
-| `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` (includes `unit-test`) on every push and PR |
+| `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` on every push and PR that is not only docs/Markdown |
 | `docs/decisions/` | Architecture decision records |
-| `scripts/` | `build-kernel.sh` (`make kernel`, also builds `build/modules`), `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh` (window or serial), `boot-test.sh` (`make test`), QEMU integration tests (`test-*.sh`), helpers (`uapi-headers.sh`, `install-zoneinfo.sh`), `measure-boot.sh` (size and boot time) |
+| `scripts/` | `build-kernel.sh`, `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh`, third-party builds (`build-mbedtls.sh`, `build-text-deps.sh`, `build-image-libs.sh`, `build-wayland.sh`, `build-havoc.sh`, `build-mesa.sh`, `gen-wayland-protocols.sh`), `boot-test.sh`, QEMU integration tests (`test-*.sh`), screenshot harness, `measure-boot.sh` |
 | `docs/` | One numbered doc per component, in English |
 | `BUGS.md` | Log of bugs discovered during development and their resolution status |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
 
 ## Build and run
 
-Everything builds and runs inside Linux (WSL/Ubuntu) with `musl-tools` (`musl-gcc`) installed, not on Windows directly.
+Everything builds and runs inside Linux (WSL/Ubuntu), not on Windows directly. The packages CI installs (see [`ci.yml`](.github/workflows/ci.yml)) are the reference list: `musl-tools`, `qemu-system-x86`, `meson`, `ninja-build`, `python3-mako`, among others.
 
 ```bash
-make kernel      # downloads, verifies and builds build/bzImage (see below)
-make             # compiles init, shell, and core utilities statically with musl-gcc -> build/initramfs.cpio.gz
-make run         # boots build/bzImage + initramfs in a QEMU window (uses KVM when available)
-make run-serial  # same, without a window: console on the serial port in this terminal
-make unit-test   # runs host-side C unit tests (tests/)
-make test        # runs unit-test, headless boot-test, and QEMU integration tests (exit 0 = pass)
-make check       # musl-gcc static analyzer (-fanalyzer -Werror) on all C and test sources
-make clean       # removes generated binaries, initramfs, and test outputs under build/ (keeps build/bzImage)
+make kernel             # downloads, verifies and builds build/bzImage + build/modules (slow, see below)
+make                    # builds everything statically with musl-gcc -> build/initramfs.cpio.gz
+make disk               # GPT disk image (EFI + ext4 root) from rootfs/
+make run / run-serial   # boots the initramfs in QEMU, with a window or on the serial port
+make run-disk / run-disk-serial  # same, booting from the disk image
+make unit-test          # host-side C and C++ unit tests (tests/)
+make screenshot-test    # only the QEMU screenshot tests (gfx, ui-gallery, desktop)
+make update-screenshots # recaptures reference PNGs in tests/screenshots/ (only when a visual change is intended)
+make test               # unit-test + every QEMU boot and integration test (slow; exit 0 = pass)
+make check              # builds third-party deps if missing, then GCC -fanalyzer on all C and C++ sources
+make clean              # removes what `make` builds under build/ (keeps build/bzImage and third-party deps)
 ```
+
+Third-party libraries (mbedTLS, FreeType/HarfBuzz, image libs, Wayland, xkbcommon, havoc, Mesa) are built once by the `scripts/build-*.sh` scripts into `build/` and skipped while their outputs exist; to rebuild one after changing its script, delete its directory under `build/`. Everything is linked statically except Mesa (dynamic, see [ADR 0016](docs/decisions/0016-mesa-gpu-build.md)).
 
 `make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` and the XZ-compressed modules in `build/modules/` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
 
@@ -72,17 +83,30 @@ These favor caution over speed. For trivial changes (typos, one-liners), use jud
 - For multi-step work, state a short plan with a check per step:
   `1. <step> → verify: <check>`
 - When asked to complete a multi-task roadmap phase, work through all requested `X.Y` tasks without stopping partway unless blocked by a `[DECISION]` record or a new dependency. Verify and commit each `X.Y` task individually once it passes, on its own branch and pull request (see Conventions).
-- Verify before claiming success. Before every commit, run inside Linux/WSL:
-  ```bash
-  make check && make && make test   # all must succeed (make test also runs unit-test)
-  ```
-  (run `make kernel` first if `build/bzImage` or `build/modules` is missing or you changed `kernel/minimal.config`). If you could not run them, say so explicitly instead of implying it works.
+- Verify before claiming success, but spend time only where it buys confidence. Slow steps (`make kernel`, `make test`, QEMU boots, watching CI) run only when the change can affect what they check:
+
+  | Change | Run |
+  | :--- | :--- |
+  | Docs, comments, `BUGS.md`, `ROADMAP.md`, agent instructions | Nothing |
+  | `etc/`, `share/` data only | `make` (and the one integration test that covers it, if any) |
+  | C/C++ code with unit tests | `make unit-test` while iterating |
+  | C/C++ code in general | `make check && make` while iterating |
+  | Shell, `init`, `devd`, utilities, networking, boot behavior | the relevant `scripts/test-*.sh` while iterating |
+  | Compositor, UI toolkit, desktop shell | `make unit-test` and the relevant `test-compositor*.sh` / `test-ui-gallery.sh` / `test-desktop.sh` (or `make screenshot-test`) while iterating |
+  | Any of the code rows above, when the change is finished | full `make check && make && make test` once, before committing |
+  | `kernel/minimal.config` | `make kernel` (otherwise only if `build/bzImage` or `build/modules` is missing) |
+
+  - Iterate with the narrowest check that exercises the change; run the full `make check && make && make test` once when the change is finished, not after every edit, and don't re-run it if nothing relevant changed since the last pass.
+  - When a visual change is intended and screenshot tests fail only because of it, run `make update-screenshots` and review the new PNGs instead of chasing the old references.
+  - Don't rebuild or re-run something just to "double-check" a result you already have.
+  - If you skipped or could not run a check, say so explicitly instead of implying it works.
 - When you add or change behavior that the system shows on the serial console, add a check for it to `scripts/boot-test.sh` (e.g. a new shell command → a `check_command` line), so `make test` keeps covering it.
-- After pushing any non-documentation change (skip for pure doc updates), CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same commands: you must inspect the GitHub Actions run for that commit using `gh` (e.g., `gh pr checks --watch`, or `gh run list --commit <sha>` and `gh run watch <id> --exit-status`, in foreground or background). If CI fails, diagnose the failure and keep fixing until CI passes.
+- After pushing a non-documentation change, check the CI result ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) for that commit with `gh` (e.g. `gh pr checks`, or `gh run watch <id> --exit-status` in the background while you do other work); don't block waiting on it if there is other work to do. Skip it for pure doc changes. If CI fails, diagnose the failure and keep fixing until CI passes.
 
 ## Conventions
 
 - **C style:** 4-space indent, `static` for file-local functions, `snake_case`, a one-line `/* ... */` comment above non-obvious functions. Built with `musl-gcc -static -Wall -Wextra -Werror -O2`: warnings are errors. New utilities in `src/utils/*.c` are picked up automatically (`UTIL_SOURCES`); other new C files go in `C_SOURCES` and headers in `SOURCES` in the `Makefile`.
+- **C++ style:** 4-space indent, `PascalCase` types, `snake_case` functions and variables, code inside namespaces (`gfx`, `ui`, ...), toolkit containers such as `ui::Vec` instead of the standard library. Built as C++17 with `-fno-exceptions -fno-rtti -Wall -Wextra -Werror -O2` against musl (no exceptions, no RTTI). New files go in `CXX_SOURCES`, `UI_SOURCES` or `DESKTOP_SOURCES`, their headers in `SOURCES`, `UI_HEADERS` or `DESKTOP_HEADERS`, and new unit tests in `TEST_SOURCES` / `CXX_TEST_SOURCES` plus the `unit-test` target.
 - **Console messages:** prefix with `[OK]`, `[ERR]`, or `[INIT]` as in `init/init.c`.
 - **PID 1 must never exit** (the kernel panics). Any change to `init` must preserve that.
 - **Docs:** every new component or behavior change updates or adds a numbered file in `docs/` (English) in the same commit.
