@@ -105,3 +105,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** `ui::App::on_pointer_enter()` in `src/ui/app.cpp` never called `wl_pointer_set_cursor()`. While BrisaOS's own compositor keeps a default arrow cursor until overridden, standard Wayland compositors (including Weston/WSLg) leave the pointer cursor hidden/undefined until the client attaches a cursor `wl_surface` in response to `wl_pointer.enter`.
 - **Fix:** Lazily allocate a 24×24 premultiplied `WL_SHM_FORMAT_ARGB8888` arrow cursor `wl_surface` in `ui::App::ensure_default_cursor()`, bind it via `wl_pointer_set_cursor()` on `wl_pointer.enter`, and clean it up in `App::disconnect()`.
 - **Status:** Fixed
+
+## BUG-014: Partial repaints hide sibling/child controls when `PaintContext::push_clip()` returns `false`
+
+- **Found in:** Hovering closed `ComboBox` controls inside `SettingCard` rows in Brisa Settings (`make run-app APP=settings`)
+- **Symptom:** Moving the mouse pointer over a dropdown (`ComboBox`) inside a card triggered a partial damage repaint around the dropdown, causing the entire control to vanish into the card background.
+- **Cause:** `PaintContext::push_clip()` in `src/ui/widget.cpp` pushed the old clip onto the stack, incremented `clip_depth_`, and overwrote `clip_logical_` and `canvas_.clip()` with an empty intersection *before* checking `!canvas_.clip().empty()`. Every caller skips `pop_clip()` when `push_clip()` returns `false`, so a disjoint sub-clip (such as a card's left-side text clip during a right-side control hover repaint) left the active logical and physical clips empty and skipped `paint_children(ctx)`.
+- **Fix:** Check that both `clip_logical_.intersect(logical_rect)` and `canvas_.clip().intersect(to_phys_rect(logical_rect))` are non-empty before pushing onto the clip stack or mutating the active clip in `PaintContext::push_clip()`.
+- **Status:** Fixed
