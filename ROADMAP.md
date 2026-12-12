@@ -272,7 +272,7 @@ Each app: uses the toolkit, supports light/dark, keyboard accessible, has screen
 
 - [x] **11.1** Terminal emulator (VT100/xterm escape sequences, tabs, copy/paste, scrollback).
 - [x] **11.2** File explorer: navigation pane, breadcrumbs, icons/list views, copy/move/delete with progress, trash, file associations, open removable drives.
-- [ ] **11.3** Settings: display, sound, network, personalization (wallpaper, theme, accent), date/time, language/keyboard, users, updates, about.
+- [x] **11.3** Settings: display, network, personalization (wallpaper, theme, accent), date/time, language/keyboard, input/devices, apps & notifications, accessibility, lock screen, about (audio, ACPI power, accounts, updates, Wi-Fi/Bluetooth gated for Phases 12–15). See [`docs/16-apps.md`](docs/16-apps.md).
 - [ ] **11.4** Text editor (Notepad-like): open/save, UTF-8, find/replace, undo.
 - [ ] **11.5** Task manager: processes with CPU/RAM, end task, startup services, performance graphs.
 - [ ] **11.6** Image viewer: open PNG/JPEG/SVG, zoom, next/previous.
