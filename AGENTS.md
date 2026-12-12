@@ -44,6 +44,9 @@ make                    # builds everything statically with musl-gcc -> build/in
 make disk               # GPT disk image (EFI + ext4 root) from rootfs/
 make run / run-serial   # boots the initramfs in QEMU, with a window or on the serial port
 make run-disk / run-disk-serial  # same, booting from the disk image
+make list-apps          # lists BrisaOS Wayland apps runnable directly on the host
+make build-app APP=...  # incrementally builds libui.a and one Wayland app (no initramfs)
+make run-app APP=... [ARGS="..."]  # builds and runs a BrisaOS Wayland app directly on host Wayland (WSLg/Linux, no QEMU)
 make unit-test          # host-side C and C++ unit tests (tests/)
 make screenshot-test    # only the QEMU screenshot tests (gfx, ui-gallery, desktop)
 make update-screenshots # recaptures reference PNGs in tests/screenshots/ (only when a visual change is intended)

@@ -3,6 +3,7 @@
 #endif
 
 #include "app.hpp"
+#include "font_manager.hpp"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -26,6 +27,30 @@ namespace {
 
 constexpr uint32_t DOUBLE_CLICK_MS = 400u;
 constexpr int32_t DOUBLE_CLICK_DIST = 4;
+
+constexpr int32_t CSD_TITLEBAR_HEIGHT = 32;
+constexpr int32_t CSD_BUTTON_WIDTH = 42;
+constexpr int32_t CSD_RESIZE_EDGE = 4;
+constexpr int32_t CSD_RESIZE_CORNER = 10;
+
+constexpr uint8_t CSD_BTN_NONE = 0;
+constexpr uint8_t CSD_BTN_MINIMIZE = 1;
+constexpr uint8_t CSD_BTN_MAXIMIZE = 2;
+constexpr uint8_t CSD_BTN_CLOSE = 3;
+
+constexpr gfx::Color CSD_BG_ACTIVE = gfx::Color::rgb(32, 38, 52);
+constexpr gfx::Color CSD_BG_INACTIVE = gfx::Color::rgb(26, 30, 40);
+constexpr gfx::Color CSD_SEP_ACTIVE = gfx::Color::rgb(52, 62, 82);
+constexpr gfx::Color CSD_SEP_INACTIVE = gfx::Color::rgb(40, 45, 58);
+constexpr gfx::Color CSD_BORDER_ACTIVE = gfx::Color::rgb(96, 165, 250);
+constexpr gfx::Color CSD_BORDER_INACTIVE = gfx::Color::rgb(60, 68, 86);
+constexpr gfx::Color CSD_TEXT_ACTIVE = gfx::Color::rgb(241, 245, 249);
+constexpr gfx::Color CSD_TEXT_INACTIVE = gfx::Color::rgb(148, 163, 184);
+constexpr gfx::Color CSD_BTN_HOVER = gfx::Color::rgb(54, 63, 84);
+constexpr gfx::Color CSD_CLOSE_HOVER = gfx::Color::rgb(196, 43, 28);
+constexpr gfx::Color CSD_ICON_ACTIVE = gfx::Color::rgb(226, 232, 240);
+constexpr gfx::Color CSD_ICON_INACTIVE = gfx::Color::rgb(148, 163, 184);
+constexpr gfx::Color CSD_ICON_WHITE = gfx::Color::rgb(255, 255, 255);
 
 int create_shm_file(size_t size) {
     int fd = memfd_create("brisa-ui-shm", MFD_CLOEXEC);
@@ -449,11 +474,15 @@ Window::Window(App *app, const WindowOptions &opts)
     : app_(app), surface_(nullptr), xdg_surface_(nullptr), xdg_toplevel_(nullptr),
       xdg_deco_(nullptr), viewport_(nullptr), frac_scale_(nullptr), frame_cb_(nullptr),
       width_(opts.width > 0 ? opts.width : 640), height_(opts.height > 0 ? opts.height : 480),
-      pending_w_(0), pending_h_(0), scale_120_(120u), transparent_(opts.transparent),
-      configured_(false), activated_(false), maximized_(false), fullscreen_(false),
-      resizing_(false), pending_activated_(false), pending_maximized_(false),
-      pending_fullscreen_(false), pending_resizing_(false), ssd_(!opts.client_side_decorations),
-      closed_(false), frame_pending_(false), frames_committed_(0) {}
+      pending_w_(0), pending_h_(0), min_width_(opts.min_width > 0 ? opts.min_width : 0),
+      min_height_(opts.min_height > 0 ? opts.min_height : 0), max_width_(0), max_height_(0),
+      scale_120_(120u), title_(opts.title ? opts.title : ""), transparent_(opts.transparent),
+      wants_ssd_(!opts.client_side_decorations), configured_(false), activated_(false),
+      maximized_(false), fullscreen_(false), resizing_(false), pending_activated_(false),
+      pending_maximized_(false), pending_fullscreen_(false), pending_resizing_(false),
+      ssd_(!opts.client_side_decorations && app && app->deco_mgr_ != nullptr), closed_(false),
+      frame_pending_(false), csd_client_entered_(false), csd_hover_(CSD_BTN_NONE),
+      csd_pressed_(CSD_BTN_NONE), frames_committed_(0) {}
 
 Window::~Window() {
     destroy_wayland_objects();
@@ -504,7 +533,7 @@ bool Window::create_wayland_objects(const WindowOptions &opts) {
         xdg_toplevel_set_app_id(xdg_toplevel_, opts.app_id);
     }
     if (opts.min_width > 0 || opts.min_height > 0) {
-        xdg_toplevel_set_min_size(xdg_toplevel_, opts.min_width, opts.min_height);
+        sync_size_limits();
     }
 
     if (app_->deco_mgr_) {
@@ -565,9 +594,11 @@ void Window::destroy_wayland_objects() {
 }
 
 void Window::set_title(const char *title) {
+    title_ = title ? title : "";
     if (xdg_toplevel_ && title) {
         xdg_toplevel_set_title(xdg_toplevel_, title);
     }
+    invalidate_chrome();
 }
 
 void Window::set_app_id(const char *app_id) {
@@ -577,14 +608,35 @@ void Window::set_app_id(const char *app_id) {
 }
 
 void Window::set_min_size(int32_t w, int32_t h) {
-    if (xdg_toplevel_) {
-        xdg_toplevel_set_min_size(xdg_toplevel_, w, h);
-    }
+    min_width_ = w > 0 ? w : 0;
+    min_height_ = h > 0 ? h : 0;
+    sync_size_limits();
 }
 
 void Window::set_max_size(int32_t w, int32_t h) {
-    if (xdg_toplevel_) {
-        xdg_toplevel_set_max_size(xdg_toplevel_, w, h);
+    max_width_ = w > 0 ? w : 0;
+    max_height_ = h > 0 ? h : 0;
+    sync_size_limits();
+}
+
+void Window::sync_size_limits() {
+    if (!xdg_toplevel_) {
+        return;
+    }
+    int32_t inset = csd_top_inset();
+    int32_t mh = (min_height_ > 0) ? (min_height_ + inset) : (inset > 0 ? inset + 1 : 0);
+    if (min_width_ > 0 || min_height_ > 0) {
+        xdg_toplevel_set_min_size(xdg_toplevel_, min_width_, mh);
+    }
+    if (max_width_ > 0 || max_height_ > 0) {
+        int32_t xh = (max_height_ > 0) ? (max_height_ + inset) : 0;
+        xdg_toplevel_set_max_size(xdg_toplevel_, max_width_, xh);
+    }
+}
+
+void Window::invalidate_chrome() {
+    if (has_auto_csd() && width_ > 0) {
+        shm_.invalidate_rect(gfx::Rect{0, 0, width_, CSD_TITLEBAR_HEIGHT});
     }
 }
 
@@ -633,6 +685,9 @@ void Window::invalidate() {
 }
 
 void Window::invalidate_rect(gfx::Rect logical_rect) {
+    if (has_auto_csd()) {
+        logical_rect.y += csd_top_inset();
+    }
     shm_.invalidate_rect(logical_rect);
 }
 
@@ -643,8 +698,52 @@ void Window::present_if_needed() {
     static struct wl_callback_listener frame_listener;
     frame_listener.done = &Window::cb_frame_done;
 
+    int32_t inset = csd_top_inset();
+    if (inset == 0) {
+        if (shm_.commit(app_->compositor_, app_->shm_, app_->viewporter_, surface_, &viewport_,
+                        width_, height_, scale_120_, transparent_, on_paint, &frame_cb_,
+                        &frame_listener, this)) {
+            frame_pending_ = (frame_cb_ != nullptr);
+            frames_committed_++;
+        }
+        return;
+    }
+
+    int32_t surf_h = height_ + inset;
+    if (xdg_surface_) {
+        xdg_surface_set_window_geometry(xdg_surface_, 0, 0, width_, surf_h);
+    }
+    Callback<void(gfx::Canvas &, gfx::Rect, uint32_t)> csd_paint =
+        [this, inset](gfx::Canvas &canvas, gfx::Rect dirty_phys, uint32_t scale_120) {
+            int32_t phys_top = scale_to_phys(inset, scale_120);
+            if (phys_top > canvas.height()) {
+                phys_top = canvas.height();
+            }
+            if (dirty_phys.y < phys_top) {
+                paint_csd_titlebar(canvas, scale_120);
+            }
+            if (on_paint && phys_top < canvas.height() && dirty_phys.bottom() > phys_top) {
+                gfx::Rect client_area{0, phys_top, canvas.width(), canvas.height() - phys_top};
+                gfx::Rect client_dirty = dirty_phys.intersect(client_area);
+                if (!client_dirty.empty()) {
+                    client_dirty.y -= phys_top;
+                    uint32_t *client_px = canvas.pixels() +
+                                          static_cast<size_t>(phys_top) *
+                                              static_cast<size_t>(canvas.width());
+                    gfx::Canvas client_canvas(client_px, canvas.width(),
+                                              canvas.height() - phys_top, canvas.stride_bytes());
+                    client_canvas.set_clip(client_dirty);
+                    on_paint(client_canvas, client_dirty, scale_120);
+                }
+            }
+            if (!maximized_) {
+                canvas.set_clip(dirty_phys);
+                paint_csd_border(canvas, scale_120);
+            }
+        };
+
     if (shm_.commit(app_->compositor_, app_->shm_, app_->viewporter_, surface_, &viewport_, width_,
-                    height_, scale_120_, transparent_, on_paint, &frame_cb_, &frame_listener,
+                    surf_h, scale_120_, transparent_, csd_paint, &frame_cb_, &frame_listener,
                     this)) {
         frame_pending_ = (frame_cb_ != nullptr);
         frames_committed_++;
@@ -653,28 +752,44 @@ void Window::present_if_needed() {
 
 void Window::handle_xdg_configure(uint32_t serial) {
     xdg_surface_ack_configure(xdg_surface_, serial);
-    bool resized = false;
-    if (pending_w_ > 0 && pending_h_ > 0 && (pending_w_ != width_ || pending_h_ != height_)) {
-        width_ = pending_w_;
-        height_ = pending_h_;
-        resized = true;
-    }
+    int32_t old_inset = csd_top_inset();
+    bool old_maximized = maximized_;
     bool focus_changed = (pending_activated_ != activated_);
     activated_ = pending_activated_;
     maximized_ = pending_maximized_;
     fullscreen_ = pending_fullscreen_;
     resizing_ = pending_resizing_;
+    int32_t new_inset = csd_top_inset();
+
+    bool resized = false;
+    if (pending_w_ > 0 && pending_h_ > 0) {
+        int32_t cw = pending_w_;
+        int32_t ch = pending_h_ - new_inset;
+        if (ch < 1) {
+            ch = 1;
+        }
+        if (cw != width_ || ch != height_) {
+            width_ = cw;
+            height_ = ch;
+            resized = true;
+        }
+    }
     bool first_cfg = !configured_;
     configured_ = true;
 
+    if (old_inset != new_inset) {
+        sync_size_limits();
+    }
     if ((resized || first_cfg) && on_resize) {
         on_resize(ResizeEvent{width_, height_, scale_120_});
     }
     if (focus_changed && on_focus) {
         on_focus(activated_);
     }
-    if (first_cfg || resized) {
+    if (first_cfg || resized || old_inset != new_inset || old_maximized != maximized_) {
         shm_.invalidate_all();
+    } else if (focus_changed && has_auto_csd()) {
+        invalidate_chrome();
     }
 }
 
@@ -696,7 +811,279 @@ void Window::handle_toplevel_close() {
 }
 
 void Window::handle_deco_configure(uint32_t mode) {
+    int32_t old_inset = csd_top_inset();
     ssd_ = (mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    if (old_inset != csd_top_inset()) {
+        sync_size_limits();
+        shm_.invalidate_all();
+    }
+}
+
+uint8_t Window::hit_test_csd_button(int32_t x, int32_t y) const {
+    if (!has_auto_csd() || y < 0 || y >= CSD_TITLEBAR_HEIGHT || x < 0 || x >= width_) {
+        return CSD_BTN_NONE;
+    }
+    int32_t from_right = width_ - x;
+    if (from_right <= CSD_BUTTON_WIDTH && width_ >= CSD_BUTTON_WIDTH) {
+        return CSD_BTN_CLOSE;
+    }
+    if (from_right <= CSD_BUTTON_WIDTH * 2 && width_ >= CSD_BUTTON_WIDTH * 2) {
+        return CSD_BTN_MAXIMIZE;
+    }
+    if (from_right <= CSD_BUTTON_WIDTH * 3 && width_ >= CSD_BUTTON_WIDTH * 3) {
+        return CSD_BTN_MINIMIZE;
+    }
+    return CSD_BTN_NONE;
+}
+
+uint32_t Window::hit_test_csd_resize(int32_t x, int32_t y) const {
+    if (!has_auto_csd() || maximized_) {
+        return 0u;
+    }
+    int32_t surf_w = width_;
+    int32_t surf_h = height_ + CSD_TITLEBAR_HEIGHT;
+    bool on_left = x >= 0 && x < CSD_RESIZE_EDGE;
+    bool on_right = x >= surf_w - CSD_RESIZE_EDGE && x < surf_w;
+    bool on_top = y >= 0 && y < CSD_RESIZE_EDGE;
+    bool on_bottom = y >= surf_h - CSD_RESIZE_EDGE && y < surf_h;
+    if (!on_left && !on_right && !on_top && !on_bottom) {
+        return 0u;
+    }
+    bool near_left = x < CSD_RESIZE_CORNER;
+    bool near_right = x >= surf_w - CSD_RESIZE_CORNER;
+    bool near_top = y < CSD_RESIZE_CORNER;
+    bool near_bottom = y >= surf_h - CSD_RESIZE_CORNER;
+
+    uint32_t edges = 0u;
+    if (on_top || ((on_left || on_right) && near_top)) {
+        edges |= XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    } else if (on_bottom || ((on_left || on_right) && near_bottom)) {
+        edges |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    }
+    if (on_left || ((on_top || on_bottom) && near_left)) {
+        edges |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    } else if (on_right || ((on_top || on_bottom) && near_right)) {
+        edges |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    }
+    return edges;
+}
+
+void Window::paint_csd_titlebar(gfx::Canvas &canvas, uint32_t scale_120) {
+    int32_t width = canvas.width();
+    int32_t h = scale_to_phys(CSD_TITLEBAR_HEIGHT, scale_120);
+    if (width <= 0 || h <= 0) {
+        return;
+    }
+    if (h > canvas.height()) {
+        h = canvas.height();
+    }
+
+    gfx::Color bg = activated_ ? CSD_BG_ACTIVE : CSD_BG_INACTIVE;
+    gfx::Color sep = activated_ ? CSD_SEP_ACTIVE : CSD_SEP_INACTIVE;
+    gfx::Color text_col = activated_ ? CSD_TEXT_ACTIVE : CSD_TEXT_INACTIVE;
+    gfx::Color icon_col = activated_ ? CSD_ICON_ACTIVE : CSD_ICON_INACTIVE;
+
+    int32_t sep_h = scale_to_phys(1, scale_120);
+    if (sep_h < 1) sep_h = 1;
+    int32_t btn_w = scale_to_phys(CSD_BUTTON_WIDTH, scale_120);
+    int32_t stroke = scale_to_phys(1, scale_120);
+    if (stroke < 1) stroke = 1;
+    int32_t half_icon = scale_to_phys(5, scale_120);
+    if (half_icon < 3) half_icon = 3;
+
+    canvas.fill_rect(gfx::Rect{0, 0, width, h - sep_h}, bg);
+    canvas.fill_rect(gfx::Rect{0, h - sep_h, width, sep_h}, sep);
+
+    int32_t buttons_left = width;
+    if (width >= btn_w) {
+        int32_t bx = width - btn_w;
+        buttons_left = bx;
+        if (csd_hover_ == CSD_BTN_CLOSE) {
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, CSD_CLOSE_HOVER);
+        }
+        gfx::Color ccol = (csd_hover_ == CSD_BTN_CLOSE) ? CSD_ICON_WHITE : icon_col;
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
+        for (int32_t s = 0; s < stroke; s++) {
+            canvas.draw_line_aa(cx - half_icon + s, cy - half_icon, cx + half_icon + s,
+                                cy + half_icon, ccol);
+            canvas.draw_line_aa(cx - half_icon + s, cy + half_icon, cx + half_icon + s,
+                                cy - half_icon, ccol);
+        }
+    }
+    if (width >= btn_w * 2) {
+        int32_t bx = width - btn_w * 2;
+        buttons_left = bx;
+        if (csd_hover_ == CSD_BTN_MAXIMIZE) {
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, CSD_BTN_HOVER);
+        }
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
+        if (maximized_) {
+            int32_t sq = scale_to_phys(8, scale_120);
+            int32_t off3 = scale_to_phys(3, scale_120);
+            canvas.stroke_rect(gfx::Rect{cx - off3, cy - half_icon, sq, sq}, stroke, icon_col);
+            canvas.fill_rect(gfx::Rect{cx - half_icon, cy - off3, sq, sq},
+                             csd_hover_ == CSD_BTN_MAXIMIZE ? CSD_BTN_HOVER : bg);
+            canvas.stroke_rect(gfx::Rect{cx - half_icon, cy - off3, sq, sq}, stroke, icon_col);
+        } else {
+            canvas.stroke_rect(gfx::Rect{cx - half_icon, cy - half_icon, half_icon * 2,
+                                         half_icon * 2},
+                               stroke, icon_col);
+        }
+    }
+    if (width >= btn_w * 3) {
+        int32_t bx = width - btn_w * 3;
+        buttons_left = bx;
+        if (csd_hover_ == CSD_BTN_MINIMIZE) {
+            canvas.fill_rect(gfx::Rect{bx, 0, btn_w, h - sep_h}, CSD_BTN_HOVER);
+        }
+        int32_t cx = bx + btn_w / 2;
+        int32_t cy = (h - sep_h) / 2;
+        canvas.fill_rect(gfx::Rect{cx - half_icon, cy, half_icon * 2, stroke}, icon_col);
+    }
+
+    const gfx::Font *f = ui::fonts().get(FontRole::SemiBold, 13u, scale_120);
+    int32_t pad_left = scale_to_phys(12, scale_120);
+    int32_t pad_gap = scale_to_phys(18, scale_120);
+    if (f && !title_.empty() && buttons_left > pad_gap + 2) {
+        gfx::Rect prev_clip = canvas.clip();
+        canvas.intersect_clip(gfx::Rect{pad_left, 0, buttons_left - pad_gap, h - sep_h});
+        int32_t ty = (h - sep_h - f->line_height()) / 2;
+        if (ty < 2) {
+            ty = 2;
+        }
+        f->draw_text(canvas, pad_left, ty, title_.c_str(), text_col);
+        canvas.set_clip(prev_clip);
+    }
+}
+
+void Window::paint_csd_border(gfx::Canvas &canvas, uint32_t scale_120) {
+    int32_t b = scale_to_phys(1, scale_120);
+    if (b < 1) b = 1;
+    gfx::Color col = activated_ ? CSD_BORDER_ACTIVE : CSD_BORDER_INACTIVE;
+    canvas.stroke_rect(canvas.bounds(), b, col);
+}
+
+void Window::handle_pointer(const PointerEvent &ev) {
+    if (!has_auto_csd()) {
+        if (on_pointer) {
+            on_pointer(ev);
+        }
+        return;
+    }
+
+    int32_t inset = csd_top_inset();
+    if (ev.kind == PointerEventKind::Leave) {
+        if (csd_hover_ != CSD_BTN_NONE) {
+            csd_hover_ = CSD_BTN_NONE;
+            invalidate_chrome();
+        }
+        csd_pressed_ = CSD_BTN_NONE;
+        if (csd_client_entered_) {
+            csd_client_entered_ = false;
+            if (on_pointer) {
+                PointerEvent cev = ev;
+                cev.y -= inset;
+                on_pointer(cev);
+            }
+        }
+        return;
+    }
+
+    uint32_t resize_edges = hit_test_csd_resize(ev.x, ev.y);
+    bool in_chrome = (ev.y < inset);
+
+    if (in_chrome) {
+        if (csd_client_entered_) {
+            csd_client_entered_ = false;
+            if (on_pointer) {
+                PointerEvent leave_ev = ev;
+                leave_ev.kind = PointerEventKind::Leave;
+                leave_ev.y = 0;
+                on_pointer(leave_ev);
+            }
+        }
+        uint8_t hit_btn = hit_test_csd_button(ev.x, ev.y);
+        if (hit_btn != csd_hover_) {
+            csd_hover_ = hit_btn;
+            invalidate_chrome();
+        }
+        if (ev.kind == PointerEventKind::Down && ev.button == MouseButton::Left) {
+            if (hit_btn != CSD_BTN_NONE) {
+                csd_pressed_ = hit_btn;
+            } else if (resize_edges != 0u) {
+                start_interactive_resize(ev.serial, resize_edges);
+            } else if (ev.click_count == 2) {
+                set_maximized(!maximized_);
+            } else {
+                start_interactive_move(ev.serial);
+            }
+        } else if (ev.kind == PointerEventKind::Up && ev.button == MouseButton::Left) {
+            uint8_t pressed = csd_pressed_;
+            csd_pressed_ = CSD_BTN_NONE;
+            if (pressed != CSD_BTN_NONE && pressed == hit_btn) {
+                if (pressed == CSD_BTN_CLOSE) {
+                    handle_toplevel_close();
+                    return;
+                }
+                if (pressed == CSD_BTN_MAXIMIZE) {
+                    set_maximized(!maximized_);
+                } else if (pressed == CSD_BTN_MINIMIZE) {
+                    set_minimized();
+                }
+            }
+        }
+        return;
+    }
+
+    if (csd_hover_ != CSD_BTN_NONE) {
+        csd_hover_ = CSD_BTN_NONE;
+        invalidate_chrome();
+    }
+    if (ev.kind == PointerEventKind::Up && csd_pressed_ != CSD_BTN_NONE) {
+        csd_pressed_ = CSD_BTN_NONE;
+        return;
+    }
+    if (ev.kind == PointerEventKind::Down && ev.button == MouseButton::Left &&
+        resize_edges != 0u) {
+        start_interactive_resize(ev.serial, resize_edges);
+        return;
+    }
+
+    PointerEvent cev = ev;
+    cev.y -= inset;
+    if (!csd_client_entered_ && cev.kind == PointerEventKind::Motion) {
+        csd_client_entered_ = true;
+        if (on_pointer) {
+            PointerEvent enter_ev = cev;
+            enter_ev.kind = PointerEventKind::Enter;
+            on_pointer(enter_ev);
+        }
+    } else if (cev.kind == PointerEventKind::Enter) {
+        csd_client_entered_ = true;
+    }
+    if (on_pointer) {
+        on_pointer(cev);
+    }
+}
+
+void Window::handle_wheel(const WheelEvent &ev) {
+    if (!has_auto_csd()) {
+        if (on_wheel) {
+            on_wheel(ev);
+        }
+        return;
+    }
+    int32_t inset = csd_top_inset();
+    if (ev.y < inset) {
+        return;
+    }
+    WheelEvent cev = ev;
+    cev.y -= inset;
+    if (on_wheel) {
+        on_wheel(cev);
+    }
 }
 
 void Window::handle_preferred_scale(uint32_t scale_120) {
@@ -805,7 +1192,11 @@ bool Popup::create_wayland_objects(const PopupOptions &opts) {
     xdg_positioner_set_size(pos, width_, height_);
     int32_t aw = opts.anchor_rect.w > 0 ? opts.anchor_rect.w : 1;
     int32_t ah = opts.anchor_rect.h > 0 ? opts.anchor_rect.h : 1;
-    xdg_positioner_set_anchor_rect(pos, opts.anchor_rect.x, opts.anchor_rect.y, aw, ah);
+    int32_t ay = opts.anchor_rect.y;
+    if (!opts.parent_popup && opts.parent_window) {
+        ay += opts.parent_window->csd_top_inset();
+    }
+    xdg_positioner_set_anchor_rect(pos, opts.anchor_rect.x, ay, aw, ah);
     xdg_positioner_set_anchor(pos, opts.anchor);
     xdg_positioner_set_gravity(pos, opts.gravity);
     xdg_positioner_set_constraint_adjustment(pos, opts.constraint_adjustment);
@@ -1870,8 +2261,8 @@ void App::on_pointer_enter(void *data, struct wl_pointer *, uint32_t serial,
         t.popup->on_pointer(ev);
     } else if (t.layer && t.layer->on_pointer) {
         t.layer->on_pointer(ev);
-    } else if (t.win && t.win->on_pointer) {
-        t.win->on_pointer(ev);
+    } else if (t.win) {
+        t.win->handle_pointer(ev);
     } else if (surf && app->on_ext_pointer) {
         app->on_ext_pointer(surf, ev);
     }
@@ -1895,8 +2286,8 @@ void App::on_pointer_leave(void *data, struct wl_pointer *, uint32_t serial,
         t.popup->on_pointer(ev);
     } else if (t.layer && t.layer->on_pointer) {
         t.layer->on_pointer(ev);
-    } else if (t.win && t.win->on_pointer) {
-        t.win->on_pointer(ev);
+    } else if (t.win) {
+        t.win->handle_pointer(ev);
     } else if (surf && app->on_ext_pointer) {
         app->on_ext_pointer(surf, ev);
     }
@@ -1920,8 +2311,8 @@ void App::on_pointer_motion(void *data, struct wl_pointer *, uint32_t time_ms, i
         t.popup->on_pointer(ev);
     } else if (t.layer && t.layer->on_pointer) {
         t.layer->on_pointer(ev);
-    } else if (t.win && t.win->on_pointer) {
-        t.win->on_pointer(ev);
+    } else if (t.win) {
+        t.win->handle_pointer(ev);
     } else if (app->pointer_focus_ && app->on_ext_pointer) {
         app->on_ext_pointer(app->pointer_focus_, ev);
     }
@@ -1967,8 +2358,8 @@ void App::on_pointer_button(void *data, struct wl_pointer *, uint32_t serial, ui
         t.popup->on_pointer(ev);
     } else if (t.layer && t.layer->on_pointer) {
         t.layer->on_pointer(ev);
-    } else if (t.win && t.win->on_pointer) {
-        t.win->on_pointer(ev);
+    } else if (t.win) {
+        t.win->handle_pointer(ev);
     } else if (app->pointer_focus_ && app->on_ext_pointer) {
         app->on_ext_pointer(app->pointer_focus_, ev);
     }
@@ -1995,8 +2386,8 @@ void App::on_pointer_axis(void *data, struct wl_pointer *, uint32_t time_ms, uin
         t.popup->on_wheel(ev);
     } else if (t.layer && t.layer->on_wheel) {
         t.layer->on_wheel(ev);
-    } else if (t.win && t.win->on_wheel) {
-        t.win->on_wheel(ev);
+    } else if (t.win) {
+        t.win->handle_wheel(ev);
     } else if (app->pointer_focus_ && app->on_ext_wheel) {
         app->on_ext_wheel(app->pointer_focus_, ev);
     }

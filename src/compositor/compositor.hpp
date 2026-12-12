@@ -31,6 +31,7 @@ struct CompositorConfig {
     bool open_evdev;             /* true in production, false in host unit tests */
     bool verbose;                /* log client lifecycle and completed frames */
     bool install_signals;        /* true in production, false in host unit tests */
+    bool disable_ssd;            /* true to omit zxdg_decoration_manager_v1 (for CSD fallback tests) */
     bool use_listen_fd;          /* serve listen_fd (bound by the crash-restart keeper) */
     int listen_fd;               /* listening socket for socket_name; owned by the display */
 };
@@ -1184,6 +1185,7 @@ class Compositor {
     bool running_;
     bool session_active_;
     bool open_evdev_;
+    bool disable_ssd_;
     bool verbose_;
     int exit_rc_;
 

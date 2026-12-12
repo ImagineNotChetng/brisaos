@@ -497,6 +497,168 @@ void test_wayland_client_window_and_input() {
     rmdir(tmp_dir);
 }
 
+void test_wayland_client_csd_fallback() {
+    char tmp_dir[] = "/tmp/brisa-ui-csd-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "UI-CSD-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.socket_name = "wayland-ui-csd";
+    cfg.keymap_name = nullptr;
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.repeat_rate = 50;
+    cfg.repeat_delay = 40;
+    cfg.open_evdev = false;
+    cfg.verbose = false;
+    cfg.install_signals = false;
+    cfg.disable_ssd = true;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+    assert(compositor.step(0) == 0);
+
+    int sync_pipe[2] = {-1, -1};
+    assert(pipe(sync_pipe) == 0);
+
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(sync_pipe[0]);
+        ui::App app;
+        if (!app.connect("wayland-ui-csd")) {
+            _exit(10);
+        }
+
+        ui::WindowOptions wopts;
+        wopts.title = "CSD";
+        wopts.app_id = "org.brisa.uicsd";
+        wopts.width = 240;
+        wopts.height = 160;
+        wopts.client_side_decorations = false;
+        wopts.transparent = false;
+
+        ui::Window *win = app.create_window(wopts);
+        if (!win) {
+            _exit(11);
+        }
+
+        bool got_client_click = false;
+        bool got_close = false;
+
+        win->on_paint = [&](gfx::Canvas &canvas, gfx::Rect, uint32_t) {
+            canvas.fill_rect(canvas.bounds(), gfx::Color::rgb(40, 120, 200));
+        };
+
+        win->on_pointer = [&](const ui::PointerEvent &ev) {
+            if (ev.kind == ui::PointerEventKind::Down && ev.button == ui::MouseButton::Left) {
+                if (ev.x == 60 && ev.y == 25) {
+                    got_client_click = true;
+                    char tag = 'C';
+                    ssize_t ign = write(sync_pipe[1], &tag, 1);
+                    (void)ign;
+                }
+            }
+        };
+
+        win->on_close = [&]() {
+            got_close = true;
+            app.quit(0);
+        };
+
+        uint64_t deadline = ui::monotonic_ms() + 3000;
+        while ((!win->configured() || win->frames_committed() < 1) && ui::monotonic_ms() < deadline) {
+            app.step(10);
+        }
+        if (!win->configured() || win->server_side_decorations() || !win->has_auto_csd() ||
+            win->csd_top_inset() != 32 || win->width() != 240 || win->height() != 160 ||
+            win->frames_committed() < 1) {
+            _exit(12);
+        }
+
+        char ready = '1';
+        if (write(sync_pipe[1], &ready, 1) != 1) {
+            _exit(13);
+        }
+
+        app.loop().add_timer(5000, 0, [&]() { app.quit(99); });
+        int rc = app.run();
+        if (rc != 0 || !got_client_click || !got_close) {
+            _exit(14);
+        }
+        app.destroy_window(win);
+        app.disconnect();
+        close(sync_pipe[1]);
+        _exit(0);
+    }
+
+    close(sync_pipe[1]);
+
+    auto wait_sync_byte = [&](char expected, uint64_t timeout_ms) {
+        uint64_t end = ui::monotonic_ms() + timeout_ms;
+        while (ui::monotonic_ms() < end) {
+            compositor.step(5);
+            struct pollfd p = {sync_pipe[0], POLLIN, 0};
+            if (poll(&p, 1, 0) > 0 && (p.revents & POLLIN)) {
+                char c = 0;
+                if (read(sync_pipe[0], &c, 1) == 1 && c == expected) {
+                    return true;
+                }
+            }
+            int wst = 0;
+            if (waitpid(child, &wst, WNOHANG) == child) {
+                return false;
+            }
+        }
+        return false;
+    };
+
+    assert(wait_sync_byte('1', 3000));
+    for (int i = 0; i < 10 && compositor.mapped_surface_count() == 0; i++) {
+        compositor.step(5);
+    }
+    assert(compositor.mapped_surface_count() == 1);
+    uint32_t win_id = compositor.mapped_surface_id_at(0);
+    gfx::Rect geom = compositor.surface_geometry_by_id(win_id);
+    assert(geom.w == 240 && geom.h == 192);
+    assert(!compositor.surface_has_ssd(win_id));
+
+    /* Titlebar backdrop at (100, 16) and client blue fill at (120, 32 + 80). */
+    assert(pixel_at(headless, geom.x + 100, geom.y + 16) == gfx::Color::rgb(32, 38, 52).to_argb());
+    assert(pixel_at(headless, geom.x + 120, geom.y + 112) == gfx::Color::rgb(40, 120, 200).to_argb());
+
+    /* Click in client area: surface y = 32 + 25 must arrive as client y = 25. */
+    send_ptr_abs(compositor, geom.x + 60, geom.y + 57);
+    send_ptr_btn(compositor, BTN_LEFT, 1);
+    send_ptr_btn(compositor, BTN_LEFT, 0);
+    assert(wait_sync_byte('C', 2000));
+
+    /* Click the CSD close button on the top-right of the titlebar. */
+    send_ptr_abs(compositor, geom.x + 225, geom.y + 16);
+    send_ptr_btn(compositor, BTN_LEFT, 1);
+    send_ptr_btn(compositor, BTN_LEFT, 0);
+
+    int status = 0;
+    uint64_t wait_end = ui::monotonic_ms() + 3000;
+    while (waitpid(child, &status, WNOHANG) == 0 && ui::monotonic_ms() < wait_end) {
+        compositor.step(10);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        fprintf(stderr, "csd child failed: exited=%d status=%d\n", WIFEXITED(status),
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        assert(false);
+    }
+
+    close(sync_pipe[0]);
+    compositor.destroy();
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -505,6 +667,7 @@ int main() {
     test_damage_tracker();
     test_event_loop_timers_and_fds();
     test_wayland_client_window_and_input();
+    test_wayland_client_csd_fallback();
     printf("[PASS] test_ui_core\n");
     return 0;
 }

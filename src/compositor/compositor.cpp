@@ -453,6 +453,7 @@ Compositor::Compositor()
       running_(false),
       session_active_(true),
       open_evdev_(false),
+      disable_ssd_(false),
       verbose_(false),
       exit_rc_(0),
       active_clients_(0),
@@ -531,6 +532,7 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
 
     verbose_ = cfg.verbose;
     open_evdev_ = cfg.open_evdev;
+    disable_ssd_ = cfg.disable_ssd;
     session_active_ = true;
     cursor_mode_ = cfg.cursor_mode;
 
@@ -616,7 +618,8 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
     init_session_lock_globals();
     init_workspace_globals();
     if (!compositor_global_ || !seat_global_ || !xdg_wm_base_global_ ||
-        !decoration_manager_global_ || !xdg_output_manager_global_ || !viewporter_global_ ||
+        (!disable_ssd_ && !decoration_manager_global_) || !xdg_output_manager_global_ ||
+        !viewporter_global_ ||
         !fractional_scale_manager_global_ || !layer_shell_global_ ||
         !foreign_toplevel_list_global_ || !brisa_shell_global_ ||
         !session_lock_manager_global_ || !workspace_manager_global_ ||

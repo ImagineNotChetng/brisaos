@@ -70,6 +70,8 @@ class Canvas {
     int32_t width() const { return width_; }
     int32_t height() const { return height_; }
     uint32_t stride_bytes() const { return stride_bytes_; }
+    uint32_t *pixels() { return pixels_; }
+    const uint32_t *pixels() const { return pixels_; }
     Rect bounds() const { return Rect{0, 0, width_, height_}; }
     Rect clip() const { return clip_; }
 

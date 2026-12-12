@@ -201,6 +201,8 @@ class Window {
     bool fullscreen() const { return fullscreen_; }
     bool resizing() const { return resizing_; }
     bool server_side_decorations() const { return ssd_; }
+    bool has_auto_csd() const { return wants_ssd_ && !ssd_ && !fullscreen_; }
+    int32_t csd_top_inset() const { return has_auto_csd() ? 32 : 0; }
     bool closed() const { return closed_; }
     uint64_t frames_committed() const { return frames_committed_; }
 
@@ -245,6 +247,14 @@ class Window {
     void handle_deco_configure(uint32_t mode);
     void handle_preferred_scale(uint32_t scale_120);
     void handle_frame_done();
+    void handle_pointer(const PointerEvent &ev);
+    void handle_wheel(const WheelEvent &ev);
+    void paint_csd_titlebar(gfx::Canvas &canvas, uint32_t scale_120);
+    void paint_csd_border(gfx::Canvas &canvas, uint32_t scale_120);
+    void invalidate_chrome();
+    void sync_size_limits();
+    uint8_t hit_test_csd_button(int32_t x, int32_t y) const;
+    uint32_t hit_test_csd_resize(int32_t x, int32_t y) const;
 
     static void cb_xdg_configure(void *data, struct xdg_surface *xs, uint32_t serial);
     static void cb_toplevel_configure(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h,
@@ -269,8 +279,14 @@ class Window {
     int32_t height_;
     int32_t pending_w_;
     int32_t pending_h_;
+    int32_t min_width_;
+    int32_t min_height_;
+    int32_t max_width_;
+    int32_t max_height_;
     uint32_t scale_120_;
+    String title_;
     bool transparent_;
+    bool wants_ssd_;
     bool configured_;
     bool activated_;
     bool maximized_;
@@ -283,6 +299,9 @@ class Window {
     bool ssd_;
     bool closed_;
     bool frame_pending_;
+    bool csd_client_entered_;
+    uint8_t csd_hover_;
+    uint8_t csd_pressed_;
     uint64_t frames_committed_;
 };
 
