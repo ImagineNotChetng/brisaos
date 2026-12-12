@@ -135,6 +135,8 @@ Goal: a usable command line that runs real programs.
 - [x] **3.12** Move `mem`, `uptime` etc. out of the shell into standalone programs (`free`, `uptime`).
 - [x] **3.13** Document the shell and utilities (`docs/06` updated, `docs/08-core-utilities.md`).
 
+Note: the own shell from this phase was later replaced by GNU bash ([ADR 0019](docs/decisions/0019-system-shell.md)).
+
 ---
 
 ## Phase 4: Persistent storage & root filesystem → `v0.5` ✅

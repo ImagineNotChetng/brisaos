@@ -1,86 +1,62 @@
-# Interactive Command Shell (`/bin/sh`)
+# Command Shell (`/bin/bash`, `/bin/sh`)
 
-This document explains how BrisaOS's `/bin/sh` works: its architecture across `shell.c`, `parser.c`, `exec.c`, and `lineedit.c`, supported syntax, built-ins, job control, and script execution.
+BrisaOS ships GNU bash as its only shell ([ADR 0019](decisions/0019-system-shell.md)). It replaced the project's own Phase 3 shell, which had no control flow, functions, globbing or command substitution, so third-party POSIX scripts could not run. This document covers how bash is built, installed and configured, and how it is tested.
 
 ---
 
-## Architecture and Packaging
+## Build and Packaging
 
-[`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) compiles the shell statically against `musl` ([ADR 0003](decisions/0003-c-library.md)) from four modules under [`src/shell/`](../src/shell/) and installs it as `/bin/sh` (`0755`):
+[`scripts/build-bash.sh`](../scripts/build-bash.sh) builds bash once into `build/bash/` and is skipped while `build/bash/bash` exists (delete `build/bash/` to rebuild after changing the script or a patch):
 
-| Module | Responsibility |
+1. Downloads the pinned `bash-5.3.tar.gz` and the official patches `bash53-001` to `bash53-020` from `ftp.gnu.org`, and verifies the SHA-256 of the tarball and of the concatenated patches. The pinned values were checked against the GNU keyring signatures when they were added.
+2. Applies the official patches (`-p0`), then the BrisaOS patches in [`scripts/patches/bash-*.patch`](../scripts/patches/) (`-p1`).
+3. Configures with `musl-gcc`, `--enable-static-link --without-bash-malloc --disable-nls`, and `-DSYS_BASHRC="/etc/bash.bashrc"`. Without curses, bash uses its bundled termcap and readline.
+4. Installs the stripped static binary (~1.4 MB) and the license text (`COPYING`) into `build/bash/`.
+
+[`scripts/build-initramfs.sh`](../scripts/build-initramfs.sh) and [`scripts/build-disk.sh`](../scripts/build-disk.sh) install:
+
+| Path | Contents |
 | :--- | :--- |
-| [`shell.c`](../src/shell/shell.c) | Entry point (`-c`, script file, interactive REPL), built-in dispatch, command history, background job table |
-| [`parser.h`](../src/shell/parser.h) / [`parser.c`](../src/shell/parser.c) | List splitting (`;`, `&`, `&&`, `||`), pipeline & redirection parsing, quoting/escapes, `$VAR` / `$?` / `$0..$9` / `$#` expansion |
-| [`exec.h`](../src/shell/exec.h) / [`exec.c`](../src/shell/exec.c) | `PATH` lookup, `fork()` + `execve()`, pipelines (`pipe` + `dup2`), redirections, process groups, `tcsetpgrp()` |
-| [`lineedit.h`](../src/shell/lineedit.h) / [`lineedit.c`](../src/shell/lineedit.c) | Raw-mode (`termios`) interactive editing, arrow keys, history navigation, `Tab` command & path completion |
+| `/bin/bash` | The static bash binary (`0755`) |
+| `/bin/sh` | Symlink to `bash`. Invoked as `sh`, bash runs in POSIX mode, which scripts with `#!/bin/sh` expect |
+| `/etc/bash.bashrc` | System-wide settings read by every interactive bash (from [`etc/bash.bashrc`](../etc/bash.bashrc)): the `brisa> ` prompt |
+| `/usr/share/licenses/bash/COPYING` | The GPLv3 license text, which must ship with the binary |
 
-PID 1 (`init`) supervises `/bin/sh` instances on `tty1`–`tty3` and `ttyS0` via `/etc/services.d/*.conf` (see [`docs/07`](07-init-services.md)).
+CI caches `build/bash/` and `~/.cache/brisa-bash` keyed on the build script and its patches.
 
----
+### BrisaOS patch: line-buffered `stderr`
 
-## Parsing and Variable Expansion
-
-1. **Command Lists (`sh_split_list`)**: splits input lines on unquoted `;`, `&`, `&&`, and `||` operators while respecting single quotes, double quotes, backslash escapes, and `#` comments. `&&` and `||` evaluate left-to-right with equal precedence.
-2. **Pipelines & Redirections (`sh_parse_pipeline`)**: splits each segment on `|` and attaches `<` (stdin), `>` (stdout truncate), `>>` (stdout append), `2>` (stderr truncate), and `2>>` (stderr append).
-3. **Tokenization & Expansion**:
-   - Single quotes (`'...'`) preserve every character literally, including `$` and `\`.
-   - Double quotes (`"..."`) preserve spaces and special operators while still expanding `$VAR`, `${VAR}`, `$?`, `$$`, `$0`–`$9`, `$#`, and honoring `\"`, `\\`, `\$`, `` \` ``.
-   - Backslash (`\`) outside quotes escapes the following character.
-   - Arguments and input lines grow dynamically without fixed-count limits.
+Bash's readline 8.3 draws the prompt and the edited line one character per `write()` on `stderr`, which is unbuffered. On a console shared with daemon and kernel messages (`ttyS0`, `tty1`), those messages could land between the characters and split `brisa> `. [`bash-stderr-linebuf.patch`](../scripts/patches/bash-stderr-linebuf.patch) makes `stderr` line-buffered at the start of `main()`. Readline ends every redisplay with `fflush()`, so each prompt is now a single `write()`. Bash's own error messages still appear at each newline, and the places where bash prints a prompt without a newline (`read -p`, `select`) already call `fflush(stderr)`.
 
 ---
 
-## Execution, Pipelines, and Job Control
+## Sessions and Environment
 
-- **External Programs**: commands without `/` are resolved across `PATH` directories (checking `stat` and `X_OK`, returning `127` if missing or `126` if not executable). Children run via `fork()` + `execve()`. The exit code (or `128 + signal`) is stored in `$?`.
-- **Single Built-ins vs Pipelines**: single built-ins run in-process (saving/restoring any redirected stdio file descriptors) so state changes (`cd`, `export`, `unset`, `exit`) persist. Built-ins appearing inside a multi-stage pipeline run in forked sub-stages.
-- **Job Control Basics**:
-  - Interactive shells ignore `SIGQUIT`, `SIGTSTP`, `SIGTTIN`, and `SIGTTOU`, and stay in their own foreground process group.
-  - Each foreground pipeline runs in its own process group (`setpgid`) and receives TTY foreground control (`tcsetpgrp`) when interactive job control is active; `Ctrl+C` (`SIGINT`) terminates only the foreground process group and returns control to the prompt (`$?` = `130`).
-  - Commands terminated by `&` launch in a background process group without waiting, print `[id] pid`, and are reaped non-blockingly (`waitpid(..., WNOHANG)`) before each prompt or via `jobs`/`fg`.
+- PID 1 supervises `/bin/bash` on `tty1`–`tty3` and `ttyS0` (`exec=/bin/bash` in [`etc/services.d/tty*.conf`](../etc/services.d/)). The `init` fallback without service units still runs `/bin/sh`, now bash in POSIX mode (see [`docs/07`](07-init-services.md)).
+- `init` exports `SHELL=/bin/bash`, so the terminal app (`bterm`) starts bash and reads `/etc/bash.bashrc`. It also exports `LC_CTYPE=C.UTF-8`, so readline treats input such as `ñ` or `é` as UTF-8 characters (musl's default `C` locale is byte-based). `LC_CTYPE` only affects character handling: the UI language still comes from `LANG`/`LC_MESSAGES` (see [`docs/14`](14-ui-toolkit.md)).
+- Interactive non-login shells read `/etc/bash.bashrc` and then `~/.bashrc`. When invoked as `sh` (for example `havoc /bin/sh`), bash follows POSIX rules and reads only `$ENV`, so it shows bash's default prompt instead of `brisa> `.
 
 ---
 
-## Built-in Commands
+## Features
 
-| Built-in | Behavior |
-| :--- | :--- |
-| `help` | Lists shell built-ins and notes external `/bin` utilities |
-| `cd [dir]` | Changes directory (`HOME` default, `cd -` swaps to `OLDPWD`), updates `PWD`/`OLDPWD` |
-| `pwd` | Prints current working directory via `getcwd()` |
-| `history [-c]` | Lists recorded commands (up to 256 entries) or clears history with `-c` |
-| `jobs` / `fg [id]` | Lists active background jobs or waits on a job in the foreground |
-| `export [K=V]` | Sets or displays exported environment variables |
-| `unset <VAR>` | Removes environment variables |
-| `env` | Prints the current environment |
-| `reboot` / `poweroff` | Signals PID 1 (`SIGUSR2` / `SIGTERM`) and exits so `init` shuts down cleanly |
-| `exit [code]` | Exits the shell with `code` (or `$?` if omitted) |
+All of GNU bash, including the features the previous shell lacked:
 
-System utilities such as `ls`, `cat`, `free`, `uptime`, and `clear` live as standalone binaries in `/bin/` (see [`docs/08`](08-core-utilities.md)).
+- Control flow (`if`, `for`, `while`, `case`), functions, arithmetic `$((...))`, command substitution `$(...)`, globbing (`*.txt`), here-documents.
+- Readline line editing (arrows, `Home`/`End`, `Ctrl+A`/`Ctrl+E`, `Ctrl+K`, `Ctrl+U`, `Ctrl+L`), history (`Up`/`Down`, `history`) and `Tab` completion of commands and paths.
+- Job control: `Ctrl+C` interrupts only the foreground job, `&` starts background jobs, plus `jobs`, `fg` and `bg`.
+- Scripts: `sh script.sh`, `bash -c`, and `#!` scripts through the kernel's `CONFIG_BINFMT_SCRIPT=y`.
+- `help` lists bash's built-ins.
 
----
-
-## Interactive Line Editing
-
-When `stdin` is a TTY, `sh_readline_fd()` switches the terminal to raw mode (`ECHO` and `ICANON` disabled) and restores the original `termios` before executing commands:
-
-- **Cursor & Editing**: `Left`/`Right` arrows, `Home`/`End` (`Ctrl+A`/`Ctrl+E`), `Backspace`, `Delete`, `Ctrl+K` (kill to end), `Ctrl+U` (kill to start), `Ctrl+L` (clear screen), `Ctrl+C` (cancel line), `Ctrl+D` (EOF on empty line). Input is UTF-8: non-ASCII characters (`ñ`, `é`, `€`) are accepted, and the cursor keys, `Backspace` and `Delete` move over or remove whole characters.
-- **History**: `Up`/`Down` arrows walk command history while preserving an unsent draft line.
-- **Tab Completion**: completes built-ins and executable names from `PATH` in command position (when no `/` is present), or filesystem paths otherwise (appending `/` to directories and completing longest common prefixes when multiple matches exist).
-
----
-
-## Script Execution
-
-- `sh script.sh [arg1 ...]` reads and executes commands from `script.sh`, setting `$0`, `$1`–`$9`, and `$#`.
-- `sh -c "commands" [arg0 ...]` executes a command string directly.
-- `#!` scripts (e.g. `#!/bin/sh`) execute directly via `execve()` using the kernel's `CONFIG_BINFMT_SCRIPT=y` support.
+Commands that were built into the previous shell and are not bash built-ins are standalone utilities: `env`, `reboot` and `poweroff` (see [`docs/08`](08-core-utilities.md)).
 
 ---
 
 ## Testing
 
-Shell logic is verified at two levels on every `make test` run:
-- Host unit tests: [`tests/test_shell_parser.c`](../tests/test_shell_parser.c), [`tests/test_shell_exec.c`](../tests/test_shell_exec.c), [`tests/test_shell_lineedit.c`](../tests/test_shell_lineedit.c).
-- QEMU serial integration tests: [`scripts/boot-test.sh`](../scripts/boot-test.sh).
+[`scripts/boot-test.sh`](../scripts/boot-test.sh) checks bash over the serial console on every `make test` run:
+- the prompt, `help`, `$BASH_VERSION`, quoting, variables, pipes, redirections, `;`/`&&`/`||`, background jobs, `Ctrl+C`, history navigation, line editing, and `Tab` completion;
+- scripting: `if`, `for`, `while`, `case`, functions, `$(...)`, globbing, `sh script.sh`, `#!/bin/sh` and `sh -c`;
+- packaging: `/bin/sh` is a link to `bash`, the license file, and the `env`, `reboot` and `poweroff` utilities.
+
+[`scripts/test-keymap.sh`](../scripts/test-keymap.sh) types `ñé` on `tty1` through bash, and [`scripts/test-consoles.sh`](../scripts/test-consoles.sh) checks that each console runs its own bash session.

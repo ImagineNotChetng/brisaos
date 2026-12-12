@@ -19,13 +19,13 @@ musl-gcc -static -Wall -Wextra -Werror -O2 "$PROJECT_ROOT/tests/test_consoles.c"
 rm -rf "$TEST_STAGE"
 mkdir -p "$TEST_STAGE"/{bin,dev,etc/services.d,proc,root,run,sys,tmp}
 cp "$BUILD_DIR/init" "$TEST_STAGE/init"
-cp "$BUILD_DIR/sh" "$TEST_STAGE/bin/sh"
+cp "$BUILD_DIR/bash/bash" "$TEST_STAGE/bin/bash"
 cp "$BUILD_DIR/test_consoles" "$TEST_STAGE/bin/test_consoles"
 cp "$PROJECT_ROOT/etc/hostname" "$TEST_STAGE/etc/hostname"
 cp "$PROJECT_ROOT/etc/services.d/"*.conf "$TEST_STAGE/etc/services.d/"
-# Run the verifier on ttyS0 while tty1..tty3 run real /bin/sh sessions.
+# Run the verifier on ttyS0 while tty1..tty3 run real /bin/bash sessions.
 sed -i 's|^exec=.*|exec=/bin/test_consoles|' "$TEST_STAGE/etc/services.d/ttyS0.conf"
-chmod 0755 "$TEST_STAGE/init" "$TEST_STAGE/bin/sh" "$TEST_STAGE/bin/test_consoles"
+chmod 0755 "$TEST_STAGE/init" "$TEST_STAGE/bin/bash" "$TEST_STAGE/bin/test_consoles"
 chmod 0644 "$TEST_STAGE/etc/hostname" "$TEST_STAGE/etc/services.d/"*.conf
 (cd "$TEST_STAGE" && find . -print0 | cpio --null -o --format=newc | gzip -9 > "$TEST_INITRAMFS")
 

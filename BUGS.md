@@ -89,3 +89,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** Commit `bd9f4d8` updated the UI strings to `"BrisaOS"` without regenerating `tests/screenshots/*.png` via `make update-screenshots`.
 - **Fix:** Regenerated and reviewed the screenshot reference PNGs with `make update-screenshots`.
 - **Status:** Fixed
+
+## BUG-012: bash 5.3 prompt `brisa> ` split by other console output
+
+- **Found in:** Replacing the own shell with GNU bash (ADR 0019), `scripts/boot-test.sh`
+- **Symptom:** The boot test timed out waiting for `brisa> ` on `ttyS0`: the serial log showed `br`, then `dhcpc`/`netd` messages, then `isa> `.
+- **Cause:** Readline 8.3 (bundled with bash 5.3) draws the prompt and the edited line one character per `write()` on bash's unbuffered `stderr` (7 writes for `brisa> `). Messages that daemons and the kernel write to the same console could land between the characters.
+- **Fix:** `scripts/patches/bash-stderr-linebuf.patch` makes bash's `stderr` line-buffered. Readline ends every redisplay with `fflush()`, so the prompt is one `write()` (checked by counting `syscw` in `/proc/<pid>/io` on a PTY).
+- **Status:** Fixed

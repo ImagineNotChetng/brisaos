@@ -19,13 +19,13 @@ ROOT_LABEL="brisa-root"
 ROOT_UUID="49a8d8e6-7c3b-4d21-9b1f-100000000001"
 
 UTILS=(
-    ls cat echo mkdir rmdir rm cp mv touch ln chmod
+    ls cat echo env mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
     dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping notify-send
 )
-SBIN_UTILS=(modprobe)
+SBIN_UTILS=(modprobe reboot poweroff)
 
-if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/sh" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ] || [ ! -x "$BUILD_DIR/gfxdemo" ] || [ ! -x "$BUILD_DIR/compositor" ] || [ ! -x "$BUILD_DIR/havoc" ] || [ ! -x "$BUILD_DIR/ui-gallery" ] || [ ! -x "$BUILD_DIR/desktop-shell" ]; then
+if [ ! -x "$BUILD_DIR/init" ] || [ ! -x "$BUILD_DIR/bash/bash" ] || [ ! -x "$BUILD_DIR/devd" ] || [ ! -x "$BUILD_DIR/dhcpc" ] || [ ! -x "$BUILD_DIR/netd" ] || [ ! -x "$BUILD_DIR/netctl" ] || [ ! -x "$BUILD_DIR/fwctl" ] || [ ! -x "$BUILD_DIR/fetch" ] || [ ! -x "$BUILD_DIR/drmtest" ] || [ ! -x "$BUILD_DIR/inputtest" ] || [ ! -x "$BUILD_DIR/gfxdemo" ] || [ ! -x "$BUILD_DIR/compositor" ] || [ ! -x "$BUILD_DIR/havoc" ] || [ ! -x "$BUILD_DIR/ui-gallery" ] || [ ! -x "$BUILD_DIR/desktop-shell" ]; then
     echo "[ERR] Binaries missing in $BUILD_DIR; run 'make' first." >&2
     exit 1
 fi
@@ -69,8 +69,9 @@ ln -s e2fsck "$ROOTFS_DIR/sbin/fsck.ext4"
 ln -s /proc/mounts "$ROOTFS_DIR/etc/mtab"
 ln -s /run/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
 
-cp "$BUILD_DIR/sh" "$ROOTFS_DIR/bin/sh"
-chmod 0755 "$ROOTFS_DIR/bin/sh"
+cp "$BUILD_DIR/bash/bash" "$ROOTFS_DIR/bin/bash"
+chmod 0755 "$ROOTFS_DIR/bin/bash"
+ln -s bash "$ROOTFS_DIR/bin/sh"
 
 for util in "${UTILS[@]}" fetch netctl drmtest inputtest gfxdemo compositor havoc ui-gallery desktop-shell; do
     cp "$BUILD_DIR/$util" "$ROOTFS_DIR/bin/$util"
@@ -85,6 +86,11 @@ cp "$PROJECT_ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/hosts" "$ROOTFS_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$ROOTFS_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$ROOTFS_DIR/etc/devd.rules"
+cp "$PROJECT_ROOT/etc/bash.bashrc" "$ROOTFS_DIR/etc/bash.bashrc"
+chmod 0644 "$ROOTFS_DIR/etc/bash.bashrc"
+mkdir -p "$ROOTFS_DIR/usr/share/licenses/bash"
+cp "$BUILD_DIR/bash/COPYING" "$ROOTFS_DIR/usr/share/licenses/bash/COPYING"
+chmod 0644 "$ROOTFS_DIR/usr/share/licenses/bash/COPYING"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$ROOTFS_DIR"
 if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
     mkdir -p "$ROOTFS_DIR/etc/ssl/certs"

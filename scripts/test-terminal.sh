@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless QEMU integration test for BrisaOS Terminal (roadmap 11.1):
 # Verifies /bin/terminal in Light & Dark themes via QEMU screendump, real PS/2 keyboard
-# input through compositor -> Wayland -> TerminalPane -> PTY -> /bin/sh, multi-tab
+# input through compositor -> Wayland -> TerminalPane -> PTY -> $SHELL (/bin/bash), multi-tab
 # creation/closing (Ctrl+Shift+T / Ctrl+Shift+W), and clean exit on Alt+F4.
 set -u
 

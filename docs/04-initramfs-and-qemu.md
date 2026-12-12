@@ -29,7 +29,7 @@ The `Makefile` at the repository root wraps the scripts so the system builds and
 
 | Command | What it does |
 | :--- | :--- |
-| `make` | Runs `build-initramfs.sh` to produce `build/initramfs.cpio.gz`. It only rebuilds when `init/init.c`, `src/shell/shell.c` or the packaging script changed. |
+| `make` | Runs `build-initramfs.sh` to produce `build/initramfs.cpio.gz`. It only rebuilds when a source file, a file under `etc/` or `share/`, or a build script changed. |
 | `make kernel` | Downloads, verifies and builds the pinned kernel into `build/bzImage` (see [`docs/02`](02-kernel-build.md)). |
 | `make run` | Builds if needed, then boots QEMU with `run-qemu.sh`. |
 | `make run-serial` | Same, without a window: the console is the serial port in the terminal (see below). |

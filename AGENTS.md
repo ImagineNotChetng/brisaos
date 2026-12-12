@@ -8,12 +8,11 @@ BrisaOS: an OS built on the official **Linux kernel** (6.18, x86_64) with a full
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** roadmap Phases 0–9 done and Phase 10 (desktop shell) nearly done (only 10.11, its doc, is left). The system boots from an ext4 disk or the initramfs in QEMU with a supervising `init`, `/bin/sh` and core utilities, `devd` (hotplug, module autoload, USB automount), networking (DHCP, DNS, HTTP/TLS, firewall), DRM/KMS graphics with text and images, a Wayland compositor (software or Mesa GPU backend), an own C++ UI toolkit, and a desktop shell (taskbar, Start menu, notifications, quick settings, lock screen, virtual desktops). Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** roadmap Phases 0–9 done and Phase 10 (desktop shell) nearly done (only 10.11, its doc, is left). The system boots from an ext4 disk or the initramfs in QEMU with a supervising `init`, GNU bash as `/bin/bash` and `/bin/sh`, core utilities, `devd` (hotplug, module autoload, USB automount), networking (DHCP, DNS, HTTP/TLS, firewall), DRM/KMS graphics with text and images, a Wayland compositor (software or Mesa GPU backend), an own C++ UI toolkit, and a desktop shell (taskbar, Start menu, notifications, quick settings, lock screen, virtual desktops). Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
 | `init/` | PID 1 (`init.c`, `service.c`, ...): mounts filesystems, handles signals, reaps orphans, supervises `etc/services.d/`, root device, fstab, persistent logs, zram, RTC |
-| `src/shell/` | Built-in command shell (`shell.c`, `parser.c`, `exec.c`, `lineedit.c`) installed as `/bin/sh` |
 | `src/utils/` | Standalone static `musl` core utilities installed into `/bin` and `/sbin` |
 | `src/devd/` | Device manager daemon (`/sbin/devd`): kernel uevents, `/dev` nodes, permissions, symlinks |
 | `src/net/` | Networking (C): netlink, DHCP client, `netd`/`netctl`, HTTP fetch, firewall (`fwctl`) |
@@ -29,7 +28,7 @@ BrisaOS: an OS built on the official **Linux kernel** (6.18, x86_64) with a full
 | `Makefile` | Entry point for every build, run and test command (see below) |
 | `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` on every push and PR that is not only docs/Markdown |
 | `docs/decisions/` | Architecture decision records |
-| `scripts/` | `build-kernel.sh`, `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh`, third-party builds (`build-mbedtls.sh`, `build-text-deps.sh`, `build-image-libs.sh`, `build-wayland.sh`, `build-havoc.sh`, `build-mesa.sh`, `gen-wayland-protocols.sh`), `boot-test.sh`, QEMU integration tests (`test-*.sh`), screenshot harness, `measure-boot.sh` |
+| `scripts/` | `build-kernel.sh`, `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh`, third-party builds (`build-bash.sh` with its `patches/`, `build-mbedtls.sh`, `build-text-deps.sh`, `build-image-libs.sh`, `build-wayland.sh`, `build-havoc.sh`, `build-mesa.sh`, `gen-wayland-protocols.sh`), `boot-test.sh`, QEMU integration tests (`test-*.sh`), screenshot harness, `measure-boot.sh` |
 | `docs/` | One numbered doc per component, in English |
 | `BUGS.md` | Log of bugs discovered during development and their resolution status |
 | `build/`, `rootfs/` | Generated output, ignored by Git. Never commit binaries. |
@@ -55,7 +54,7 @@ make check              # builds third-party deps if missing, then GCC -fanalyze
 make clean              # removes what `make` builds under build/ (keeps build/bzImage and third-party deps)
 ```
 
-Third-party libraries (mbedTLS, FreeType/HarfBuzz, image libs, Wayland, xkbcommon, havoc, Mesa) are built once by the `scripts/build-*.sh` scripts into `build/` and skipped while their outputs exist; to rebuild one after changing its script, delete its directory under `build/`. Everything is linked statically except Mesa (dynamic, see [ADR 0016](docs/decisions/0016-mesa-gpu-build.md)).
+Third-party components (bash, mbedTLS, FreeType/HarfBuzz, image libs, Wayland, xkbcommon, havoc, Mesa) are built once by the `scripts/build-*.sh` scripts into `build/` and skipped while their outputs exist; to rebuild one after changing its script, delete its directory under `build/`. Everything is linked statically except Mesa (dynamic, see [ADR 0016](docs/decisions/0016-mesa-gpu-build.md)).
 
 `make kernel` downloads the pinned kernel, verifies its checksum and builds `build/bzImage` and the XZ-compressed modules in `build/modules/` from `kernel/minimal.config` (takes minutes; needed once, and after changing the kernel config). See [`docs/02-kernel-build.md`](docs/02-kernel-build.md).
 

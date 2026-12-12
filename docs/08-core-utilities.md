@@ -55,6 +55,9 @@ Per [ADR 0003](decisions/0003-c-library.md) and [ADR 0004](decisions/0004-core-u
 | `date` | [`date.c`](../src/utils/date.c) | `date [-u] [+FORMAT]`: prints local time (zone from `/etc/localtime` or `TZ`) or UTC (`-u`) via `strftime()` |
 | `sleep` | [`sleep.c`](../src/utils/sleep.c) | `sleep SECONDS`: sleeps (fractional seconds supported) via `nanosleep()` |
 | `clear` | [`clear.c`](../src/utils/clear.c) | Clears the terminal (`\033[2J\033[H`) |
+| `env` | [`env.c`](../src/utils/env.c) | `env [NAME=VALUE]... [COMMAND [ARG]...]`: prints the environment, or runs `COMMAND` with the added variables (`#!/usr/bin/env` scripts) |
+| `reboot` (`/sbin`) | [`reboot.c`](../src/utils/reboot.c) | Asks `init` for a clean reboot (`SIGUSR2` to PID 1, see [`docs/07`](07-init-services.md#clean-shutdown-sequence)) |
+| `poweroff` (`/sbin`) | [`poweroff.c`](../src/utils/poweroff.c) | Asks `init` for a clean poweroff (`SIGTERM` to PID 1) |
 
 ### Devices and Kernel Modules
 
