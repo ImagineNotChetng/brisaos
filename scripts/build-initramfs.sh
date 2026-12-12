@@ -157,6 +157,7 @@ for src in \
     "$PROJECT_ROOT/src/desktop/auth.cpp" \
     "$PROJECT_ROOT/src/desktop/lock_screen.cpp" \
     "$PROJECT_ROOT/src/desktop/task_view.cpp" \
+    "$PROJECT_ROOT/src/desktop/live_sync.cpp" \
     "$PROJECT_ROOT/src/desktop/main.cpp"; do
     obj="$DESKTOP_OBJ_DIR/$(basename "${src%.cpp}").o"
     REALGCC=g++ musl-gcc "${CXXFLAGS[@]}" "${UAPI[@]}" "${TEXT_INC[@]}" "${IMAGE_INC[@]}" \
