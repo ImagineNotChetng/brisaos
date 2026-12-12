@@ -1375,6 +1375,10 @@ int main(int argc, char **argv) {
 
     desktop::LiveConfigWatcher live_watcher;
     uint32_t live_fd_watch = 0;
+    if (!user_apps_dir.empty()) {
+        ui::String apps_marker = ui::String::format("%s/.keep", user_apps_dir.c_str());
+        ensure_parent_dir(apps_marker.c_str());
+    }
     if (live_watcher.open(runtime_dir.c_str(), auth_file_path,
                           user_apps_dir.empty() ? nullptr : user_apps_dir.c_str())) {
         live_fd_watch = app.loop().add_fd(
