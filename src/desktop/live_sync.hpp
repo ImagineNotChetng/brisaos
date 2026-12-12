@@ -19,6 +19,7 @@ enum LiveConfigFlag : uint32_t {
     LIVE_CHANGE_SETTINGS = 1u << 4,
     LIVE_CHANGE_AUTH = 1u << 5,
     LIVE_CHANGE_APPS = 1u << 6,
+    LIVE_CHANGE_TIME = 1u << 7,
 };
 
 struct WallpaperConfState {
@@ -96,6 +97,7 @@ class LiveConfigWatcher {
     int rt_wd_;
     int auth_wd_;
     int apps_wd_;
+    int etc_wd_;
     ui::String auth_basename_;
 };
 

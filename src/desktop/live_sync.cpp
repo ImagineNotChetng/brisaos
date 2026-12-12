@@ -262,7 +262,7 @@ bool parse_brisa_settings_conf(const char *path, BrisaSettingsConfState *out) {
 }
 
 LiveConfigWatcher::LiveConfigWatcher()
-    : fd_(-1), rt_wd_(-1), auth_wd_(-1), apps_wd_(-1) {}
+    : fd_(-1), rt_wd_(-1), auth_wd_(-1), apps_wd_(-1), etc_wd_(-1) {}
 
 LiveConfigWatcher::~LiveConfigWatcher() {
     close();
@@ -295,6 +295,8 @@ bool LiveConfigWatcher::open(const char *runtime_dir, const char *auth_file_path
         apps_wd_ = inotify_add_watch(fd_, user_apps_dir, MASK);
     }
 
+    etc_wd_ = inotify_add_watch(fd_, "/etc", MASK | IN_DELETE);
+
     if (rt_wd_ < 0 && auth_wd_ < 0 && apps_wd_ < 0) {
         close();
         return false;
@@ -310,6 +312,7 @@ void LiveConfigWatcher::close() {
     rt_wd_ = -1;
     auth_wd_ = -1;
     apps_wd_ = -1;
+    etc_wd_ = -1;
     auth_basename_.clear();
 }
 
@@ -348,6 +351,9 @@ uint32_t LiveConfigWatcher::drain_changed_mask() {
                     if (nlen > 4 && strcmp(ev->name + nlen - 4, ".app") == 0) {
                         changed |= LIVE_CHANGE_APPS;
                     }
+                }
+                if (etc_wd_ >= 0 && ev->wd == etc_wd_ && strcmp(ev->name, "localtime") == 0) {
+                    changed |= LIVE_CHANGE_TIME;
                 }
             }
             off += static_cast<ssize_t>(sizeof(struct inotify_event) + ev->len);

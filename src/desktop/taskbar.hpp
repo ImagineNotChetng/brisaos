@@ -93,6 +93,8 @@ class TaskbarView : public ui::Widget {
     void set_battery_percent(int32_t pct); /* < 0 hides battery icon when AC/absent */
 
     /* Formats local clock & date text; returns true if the displayed minute/date changed. */
+    void set_use_24h(bool use_24h);
+    bool use_24h() const { return use_24h_; }
     bool update_clock(time_t now_epoch);
     const ui::String &clock_text() const { return clock_text_; }
     const ui::String &date_text() const { return date_text_; }
@@ -150,6 +152,7 @@ class TaskbarView : public ui::Widget {
     int32_t unread_notifs_;
     bool net_online_;
     bool vol_muted_;
+    bool use_24h_;
     int32_t battery_pct_;
 
     ui::String clock_text_;

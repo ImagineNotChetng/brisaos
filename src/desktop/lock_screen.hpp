@@ -33,6 +33,7 @@ class LockScreenView : public ui::Widget {
     void set_auth_backend(const AuthBackend *backend);
     void configure(LockMode mode, const char *active_user);
     void set_wallpaper_theme(ui::ThemeMode mode);
+    void set_use_24h(bool use_24h);
     void update_clock(time_t now_epoch);
     void focus_password();
 
@@ -79,6 +80,7 @@ class LockScreenView : public ui::Widget {
     bool power_open_;
     bool hovered_hc_;
     bool hovered_power_;
+    bool use_24h_;
 };
 
 /* Wayland ext-session-lock-v1 client hosting LockScreenView across the primary output. */
@@ -105,6 +107,7 @@ class SessionLockClient {
     void handle_wheel(struct wl_surface *surf, const ui::WheelEvent &ev);
     void handle_key(struct wl_surface *surf, const ui::KeyEvent &ev);
     void present_if_needed();
+    void set_use_24h(bool use_24h);
     void update_clock(time_t now_epoch);
     void on_theme_changed(ui::ThemeMode mode);
 

@@ -138,7 +138,7 @@ TaskbarView::TaskbarView()
       tray_bell_rect_{0, 0, 0, 0}, tray_clock_rect_{0, 0, 0, 0}, show_desktop_rect_{0, 0, 0, 0},
       hovered_zone_(HitZone::None), hovered_slot_(-1), kb_index_(-1), start_open_(false),
       show_task_view_btn_(false), task_view_open_(false), qs_open_(false), notif_open_(false),
-      unread_notifs_(0), net_online_(true), vol_muted_(false), battery_pct_(-1) {
+      unread_notifs_(0), net_online_(true), vol_muted_(false), use_24h_(true), battery_pct_(-1) {
     set_focusable(true);
     set_accessible_name("Taskbar");
     update_clock(time(nullptr));
@@ -282,6 +282,14 @@ void TaskbarView::set_battery_percent(int32_t pct) {
     }
 }
 
+void TaskbarView::set_use_24h(bool use_24h) {
+    if (use_24h_ != use_24h) {
+        use_24h_ = use_24h;
+        update_clock(time(nullptr));
+        invalidate_rect(tray_clock_rect_);
+    }
+}
+
 bool TaskbarView::update_clock(time_t now_epoch) {
     struct tm tm_buf;
     if (!localtime_r(&now_epoch, &tm_buf)) {
@@ -289,7 +297,14 @@ bool TaskbarView::update_clock(time_t now_epoch) {
     }
     char tstr[32];
     char dstr[48];
-    snprintf(tstr, sizeof(tstr), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+    if (use_24h_) {
+        snprintf(tstr, sizeof(tstr), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+    } else {
+        int h12 = tm_buf.tm_hour % 12;
+        if (h12 == 0) h12 = 12;
+        snprintf(tstr, sizeof(tstr), "%d:%02d %s", h12, tm_buf.tm_min,
+                 tm_buf.tm_hour >= 12 ? "PM" : "AM");
+    }
     snprintf(dstr, sizeof(dstr), "%04d-%02d-%02d", tm_buf.tm_year + 1900, tm_buf.tm_mon + 1,
              tm_buf.tm_mday);
     bool changed = (strcmp(clock_text_.c_str(), tstr) != 0 || strcmp(date_text_.c_str(), dstr) != 0);

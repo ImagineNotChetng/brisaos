@@ -2141,6 +2141,25 @@ void test_live_config_sync() {
     assert(sc.has_brightness && sc.brightness == 65);
     assert(sc.has_use_24h && !sc.use_24h);
 
+    /* TaskbarView 12h vs 24h clock formatting (15:05 -> 3:05 PM). */
+    {
+        desktop::TaskbarView tb;
+        struct tm fix{};
+        fix.tm_year = 2026 - 1900;
+        fix.tm_mon = 5;
+        fix.tm_mday = 10;
+        fix.tm_hour = 15;
+        fix.tm_min = 5;
+        fix.tm_isdst = -1;
+        time_t t = mktime(&fix);
+        tb.set_use_24h(true);
+        tb.update_clock(t);
+        assert(tb.clock_text() == "15:05");
+        tb.set_use_24h(false);
+        tb.update_clock(t);
+        assert(tb.clock_text() == "3:05 PM");
+    }
+
     watcher.close();
     unlink(theme_p.c_str());
     unlink(wp_p.c_str());

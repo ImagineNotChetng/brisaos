@@ -33,7 +33,8 @@ LockScreenView::LockScreenView()
       password_required_(false),
       power_open_(false),
       hovered_hc_(false),
-      hovered_power_(false) {
+      hovered_power_(false),
+      use_24h_(true) {
     set_focusable(true);
     set_accessible_name(ui::tr("lock.title"));
     wallpaper_.use_theme_default(ui::active_theme_mode());
@@ -94,18 +95,32 @@ void LockScreenView::set_wallpaper_theme(ui::ThemeMode mode) {
     invalidate();
 }
 
+void LockScreenView::set_use_24h(bool use_24h) {
+    if (use_24h_ != use_24h) {
+        use_24h_ = use_24h;
+        update_clock(time(nullptr));
+    }
+}
+
 void LockScreenView::update_clock(time_t now_epoch) {
     struct tm tm_buf;
     if (localtime_r(&now_epoch, &tm_buf)) {
         char tbuf[32];
         char dbuf[48];
-        snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+        if (use_24h_) {
+            snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+        } else {
+            int h12 = tm_buf.tm_hour % 12;
+            if (h12 == 0) h12 = 12;
+            snprintf(tbuf, sizeof(tbuf), "%d:%02d %s", h12, tm_buf.tm_min,
+                     tm_buf.tm_hour >= 12 ? "PM" : "AM");
+        }
         snprintf(dbuf, sizeof(dbuf), "%04d-%02d-%02d", tm_buf.tm_year + 1900, tm_buf.tm_mon + 1,
                  tm_buf.tm_mday);
         clock_text_ = tbuf;
         date_text_ = dbuf;
     } else {
-        clock_text_ = "00:00";
+        clock_text_ = use_24h_ ? "00:00" : "12:00 AM";
         date_text_ = "1970-01-01";
     }
     invalidate();
@@ -503,6 +518,15 @@ void SessionLockClient::handle_wheel(struct wl_surface *surf, const ui::WheelEve
 void SessionLockClient::handle_key(struct wl_surface *surf, const ui::KeyEvent &ev) {
     if (locked_ && surface_ && surf == surface_) {
         host_.dispatch_key(ev);
+    }
+}
+
+void SessionLockClient::set_use_24h(bool use_24h) {
+    if (view_) {
+        view_->set_use_24h(use_24h);
+        if (locked_) {
+            host_.invalidate_all();
+        }
     }
 }
 

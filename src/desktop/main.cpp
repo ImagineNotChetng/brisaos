@@ -527,6 +527,10 @@ int main(int argc, char **argv) {
 
     auto *taskbar = new desktop::TaskbarView();
     taskbar->set_task_view_visible(true);
+    if (have_boot_sc && boot_sc.has_use_24h) {
+        taskbar->set_use_24h(boot_sc.use_24h);
+        lock_client.set_use_24h(boot_sc.use_24h);
+    }
     taskbar->set_known_apps(known_apps);
     {
         ui::Vec<ui::String> init_pins;
@@ -1352,7 +1356,20 @@ int main(int argc, char **argv) {
                         redraw = true;
                     }
                 }
+                if (sc.has_use_24h && sc.use_24h != taskbar->use_24h()) {
+                    taskbar->set_use_24h(sc.use_24h);
+                    lock_client.set_use_24h(sc.use_24h);
+                    redraw = true;
+                }
             }
+        }
+
+        if (mask & desktop::LIVE_CHANGE_TIME) {
+            tzset();
+            time_t now = time(nullptr);
+            taskbar->update_clock(now);
+            lock_client.update_clock(now);
+            redraw = true;
         }
 
         if (mask & desktop::LIVE_CHANGE_AUTH) {
