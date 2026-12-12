@@ -97,3 +97,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** Readline 8.3 (bundled with bash 5.3) draws the prompt and the edited line one character per `write()` on bash's unbuffered `stderr` (7 writes for `brisa> `). Messages that daemons and the kernel write to the same console could land between the characters.
 - **Fix:** `scripts/patches/bash-stderr-linebuf.patch` makes bash's `stderr` line-buffered. Readline ends every redisplay with `fflush()`, so the prompt is one `write()` (checked by counting `syscw` in `/proc/<pid>/io` on a PTY).
 - **Status:** Fixed
+
+## BUG-013: Mouse cursor disappeared over `libui.a` windows on WSLg / standard Wayland compositors
+
+- **Found in:** Host preview testing (`make run-app APP=settings` on WSLg/Weston)
+- **Symptom:** Moving the mouse pointer over a `ui::App` window (`settings`, `explorer`, `ui-gallery`) hid the mouse cursor.
+- **Cause:** `ui::App::on_pointer_enter()` in `src/ui/app.cpp` never called `wl_pointer_set_cursor()`. While BrisaOS's own compositor keeps a default arrow cursor until overridden, standard Wayland compositors (including Weston/WSLg) leave the pointer cursor hidden/undefined until the client attaches a cursor `wl_surface` in response to `wl_pointer.enter`.
+- **Fix:** Lazily allocate a 24×24 premultiplied `WL_SHM_FORMAT_ARGB8888` arrow cursor `wl_surface` in `ui::App::ensure_default_cursor()`, bind it via `wl_pointer_set_cursor()` on `wl_pointer.enter`, and clean it up in `App::disconnect()`.
+- **Status:** Fixed
