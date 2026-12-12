@@ -70,6 +70,14 @@ jobs:
             build/havoc
           key: clients-v1-${{ hashFiles('scripts/build-wayland.sh', 'scripts/build-havoc.sh') }}
 
+      - name: Restore bash cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/brisa-bash
+            build/bash
+          key: bash-v1-${{ hashFiles('scripts/build-bash.sh', 'scripts/patches/bash-*.patch') }}
+
       - name: Restore Mesa GPU libraries cache
         uses: actions/cache@v6
         with:

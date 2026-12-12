@@ -25,7 +25,7 @@ When the Linux kernel executes `/init` as `PID 1`, it performs the following ste
    * Once filesystems are mounted, [`init/persistlog.c`](../init/persistlog.c) opens `/var/log/init.log` (appending `init_log()` lines) and saves a kernel ring buffer snapshot via `klogctl()` to `/var/log/kern.log` (skipped cleanly when `/` is read-only). Both files rotate up to 3 backups (`.1`–`.3`) when reaching 64 KiB, and `/var/log/init.log` is synced and closed before `/` remounts read-only on shutdown.
 4. **Hostname, Environment, and zram Swap**:
    * Reads [`etc/hostname`](../etc/hostname) (`/etc/hostname` in the root filesystem, defaulting to `brisa`) and sets it with `sethostname()`.
-   * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`, `XDG_RUNTIME_DIR=/run/user/0`, and (when graphics are available) `WAYLAND_DISPLAY=wayland-0`.
+   * Sets baseline environment variables inherited by all child processes: `PATH=/bin:/sbin:/usr/bin:/usr/sbin`, `HOME=/root`, `TERM=linux`, `SHELL=/bin/bash`, `LC_CTYPE=C.UTF-8` (UTF-8 input in the shell, see [`docs/06`](06-interactive-shell.md)), `XDG_RUNTIME_DIR=/run/user/0`, and (when graphics are available) `WAYLAND_DISPLAY=wayland-0`.
    * Configures `/dev/zram0` via [`init/zram.c`](../init/zram.c) (~50% of `MemTotal`, `SWAPSPACE2` header + `swapon()`) and disables it cleanly with `swapoff()` during shutdown.
 
 ---
@@ -42,7 +42,7 @@ Per [ADR 0002](decisions/0002-service-model.md), services are defined as flat `k
 
 ```ini
 # Interactive shell on serial console
-exec=/bin/sh
+exec=/bin/bash
 tty=/dev/ttyS0
 after=tty1 tty2 tty3
 restart=always
@@ -75,8 +75,8 @@ Supported keys:
 Before launching services, `init` checks whether DRM/KMS graphics are available (`/dev/dri/card0` is a character device, `/dev/tty1` is accessible, `/bin/compositor` is executable, and the kernel command line does not contain `nogfx`):
 
 * **Graphics available (default in QEMU window mode):** `init` sets `WAYLAND_DISPLAY=wayland-0`, skips `tty1.conf` (`condition=text`), and starts `compositor.conf` (`condition=graphics`, `exec=/bin/compositor -R`, `tty=/dev/tty1`, `after=devd keymap`). The compositor takes `/dev/tty1` into `KD_GRAPHICS`/`K_OFF`/`VT_PROCESS` mode and handles `Ctrl+Alt+F1`..`F6` to suspend DRM master and `evdev` input when switching away.
-* **Headless / text mode (serial boot or `nogfx` kernel flag):** `init` skips `compositor.conf` and starts `tty1.conf` (`/bin/sh` on `/dev/tty1`).
-* **Text consoles always available:** `tty2.conf` (`/dev/tty2`), `tty3.conf` (`/dev/tty3`), and `ttyS0.conf` (`/dev/ttyS0`, used by `make run-serial` and `make test`) always run independent `/bin/sh` sessions. In graphical mode, press `Ctrl+Alt+F2` (or `Ctrl+Alt+F3`) to switch to a live text console, and `Alt+F1` (or `Ctrl+Alt+F1`) to return to the compositor.
+* **Headless / text mode (serial boot or `nogfx` kernel flag):** `init` skips `compositor.conf` and starts `tty1.conf` (`/bin/bash` on `/dev/tty1`).
+* **Text consoles always available:** `tty2.conf` (`/dev/tty2`), `tty3.conf` (`/dev/tty3`), and `ttyS0.conf` (`/dev/ttyS0`, used by `make run-serial` and `make test`) always run independent `/bin/bash` sessions. In graphical mode, press `Ctrl+Alt+F2` (or `Ctrl+Alt+F3`) to switch to a live text console, and `Alt+F1` (or `Ctrl+Alt+F1`) to return to the compositor.
 
 Each console or graphical session runs in its own session (`setsid()`) with its own controlling terminal (`TIOCSCTTY`), so exiting or restarting one service does not affect the others.
 
@@ -86,7 +86,7 @@ Each console or graphical session runs in its own session (`setsid()`) with its 
 
 ## Clean Shutdown Sequence
 
-When [`src/shell/shell.c`](../src/shell/shell.c) runs `poweroff` or `reboot`, it sends `SIGTERM` or `SIGUSR2` to `PID 1`. `init` then executes:
+The `poweroff` and `reboot` utilities ([`src/utils/poweroff.c`](../src/utils/poweroff.c), [`src/utils/reboot.c`](../src/utils/reboot.c)) send `SIGTERM` or `SIGUSR2` to `PID 1`. `init` then executes:
 
 1. Sends `SIGTERM` to each running supervised service and removes `/run/<name>.pid`.
 2. Sends `SIGTERM` to all remaining processes (`kill(-1, SIGTERM)`).

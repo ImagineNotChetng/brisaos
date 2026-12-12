@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Headless compositor-service integration test (roadmap 8.12):
 # Boots QEMU with virtio-gpu and default kernel arguments (no nogfx), verifying that:
-#   1. init detects /dev/dri/card0, skips tty1 (/bin/sh), and starts /bin/compositor -R on tty1;
+#   1. init detects /dev/dri/card0, skips tty1 (/bin/bash), and starts /bin/compositor -R on tty1;
 #   2. WAYLAND_DISPLAY=wayland-0 and /run/user/0/wayland-0 are ready automatically at boot;
-#   3. tty2 and tty3 still run independent /bin/sh text consoles;
+#   3. tty2 and tty3 still run independent /bin/bash text consoles;
 #   4. Ctrl+Alt+F2 switches from the compositor (tty1) to the text console (tty2), drops DRM
 #      master, reveals fbcon, and lets the user run commands on tty2;
 #   5. Alt+F1 switches back to tty1, re-acquires DRM master, and repaints the surviving client.

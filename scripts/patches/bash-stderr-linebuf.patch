@@ -1,0 +1,18 @@
+--- a/shell.c
++++ b/shell.c
+@@ -401,6 +401,15 @@
+   if (code)
+     exit (2);
+ 
++  /* BrisaOS: line-buffer stderr. Readline 8.3 draws the prompt and line one
++     character per write(2) on unbuffered stderr; buffering makes each redisplay
++     (which ends with fflush) a single write, so other console output cannot
++     split the prompt. Error messages still appear at each newline. */
++  {
++    static char stderr_buf[BUFSIZ];
++    setvbuf (stderr, stderr_buf, _IOLBF, sizeof (stderr_buf));
++  }
++
+   xtrace_init ();
+ 
+ #if defined (USING_BASH_MALLOC) && defined (DEBUG) && !defined (DISABLE_MALLOC_WRAPPERS)

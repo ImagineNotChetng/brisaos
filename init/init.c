@@ -611,6 +611,8 @@ static void configure_environment(int graphics_available) {
     setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
     setenv("HOME", "/root", 1);
     setenv("TERM", "linux", 1);
+    setenv("SHELL", "/bin/bash", 1);
+    setenv("LC_CTYPE", "C.UTF-8", 1);
     setenv("XDG_RUNTIME_DIR", "/run/user/0", 1);
     if (graphics_available) {
         setenv("WAYLAND_DISPLAY", "wayland-0", 1);

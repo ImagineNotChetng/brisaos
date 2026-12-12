@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Verifies that init sets hostname from /etc/hostname and exports PATH, HOME, TERM.
+# Verifies that init sets hostname from /etc/hostname and exports PATH, HOME, TERM,
+# SHELL, LC_CTYPE and XDG_RUNTIME_DIR.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

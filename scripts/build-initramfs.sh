@@ -6,11 +6,11 @@ BUILD_DIR="$PROJECT_ROOT/build"
 STAGE_DIR="/tmp/brisa-initramfs"
 
 UTILS=(
-    ls cat echo mkdir rmdir rm cp mv touch ln chmod
+    ls cat echo env mkdir rmdir rm cp mv touch ln chmod
     head tail grep wc ps kill free uptime df du mount umount
     dmesg uname date sleep clear lsmod lsinput loadkeys ip nslookup ping notify-send
 )
-SBIN_UTILS=(modprobe)
+SBIN_UTILS=(modprobe reboot poweroff)
 
 mkdir -p "$BUILD_DIR"
 bash "$PROJECT_ROOT/scripts/uapi-headers.sh"
@@ -21,6 +21,7 @@ bash "$PROJECT_ROOT/scripts/build-wayland.sh"
 bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
 bash "$PROJECT_ROOT/scripts/build-havoc.sh"
 bash "$PROJECT_ROOT/scripts/build-mesa.sh"
+bash "$PROJECT_ROOT/scripts/build-bash.sh"
 UAPI=(-isystem "$BUILD_DIR/uapi")
 MBEDTLS_INC=(-isystem "$BUILD_DIR/mbedtls/include")
 MBEDTLS_LIBS=("$BUILD_DIR/mbedtls/lib/libmbedtls.a" "$BUILD_DIR/mbedtls/lib/libmbedx509.a" "$BUILD_DIR/mbedtls/lib/libmbedcrypto.a")
@@ -172,11 +173,7 @@ REALGCC=g++ musl-gcc -static "${CXXFLAGS[@]}" -Wl,--gc-sections "${IMAGE_INC[@]}
 
 bash "$PROJECT_ROOT/scripts/build-apps.sh" build
 
-echo "[2/4] Compiling shell and $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
-musl-gcc -static -Wall -Wextra -Werror -O2 -I"$PROJECT_ROOT/src/shell" \
-    "$PROJECT_ROOT/src/shell/shell.c" "$PROJECT_ROOT/src/shell/parser.c" \
-    "$PROJECT_ROOT/src/shell/exec.c" "$PROJECT_ROOT/src/shell/lineedit.c" -o "$BUILD_DIR/sh"
-
+echo "[2/4] Compiling $((${#UTILS[@]} + ${#SBIN_UTILS[@]})) core utilities..."
 for util in "${UTILS[@]}" "${SBIN_UTILS[@]}"; do
     musl-gcc -static -Wall -Wextra -Werror -O2 "${UAPI[@]}" "$PROJECT_ROOT/src/utils/$util.c" -o "$BUILD_DIR/$util"
 done
@@ -203,8 +200,9 @@ cp -a "$BUILD_DIR/mesa/lib"/libz.so* "$BUILD_DIR/mesa/lib"/libdrm.so* \
     "$BUILD_DIR/mesa/lib"/libGLESv2.so* "$BUILD_DIR/mesa/lib"/libgallium-*.so \
     "$BUILD_DIR/mesa/lib/gbm" "$STAGE_DIR/lib/"
 cp "$BUILD_DIR/init" "$STAGE_DIR/init"
-cp "$BUILD_DIR/sh" "$STAGE_DIR/bin/sh"
-chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/sh"
+cp "$BUILD_DIR/bash/bash" "$STAGE_DIR/bin/bash"
+chmod 0755 "$STAGE_DIR/init" "$STAGE_DIR/bin/bash"
+ln -s bash "$STAGE_DIR/bin/sh"
 cp "$BUILD_DIR/devd" "$STAGE_DIR/sbin/devd"
 chmod 0755 "$STAGE_DIR/sbin/devd"
 cp "$BUILD_DIR/dhcpc" "$STAGE_DIR/sbin/dhcpc"
@@ -230,6 +228,11 @@ cp "$PROJECT_ROOT/etc/hostname" "$STAGE_DIR/etc/hostname"
 cp "$PROJECT_ROOT/etc/hosts" "$STAGE_DIR/etc/hosts"
 cp "$PROJECT_ROOT/etc/fstab" "$STAGE_DIR/etc/fstab"
 cp "$PROJECT_ROOT/etc/devd.rules" "$STAGE_DIR/etc/devd.rules"
+cp "$PROJECT_ROOT/etc/bash.bashrc" "$STAGE_DIR/etc/bash.bashrc"
+chmod 0644 "$STAGE_DIR/etc/bash.bashrc"
+mkdir -p "$STAGE_DIR/usr/share/licenses/bash"
+cp "$BUILD_DIR/bash/COPYING" "$STAGE_DIR/usr/share/licenses/bash/COPYING"
+chmod 0644 "$STAGE_DIR/usr/share/licenses/bash/COPYING"
 bash "$PROJECT_ROOT/scripts/install-zoneinfo.sh" "$STAGE_DIR"
 if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
     mkdir -p "$STAGE_DIR/etc/ssl/certs"
