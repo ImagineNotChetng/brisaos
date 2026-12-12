@@ -202,6 +202,34 @@ bool parse_brisa_settings_conf(const char *path, BrisaSettingsConfState *out) {
                 out->has_accent = true;
                 out->accent = c;
             }
+        } else if (strcmp(full_key, "appearance.wallpaper_path") == 0) {
+            out->has_wallpaper_path = true;
+            out->wallpaper_path = v;
+        } else if (strcmp(full_key, "appearance.wallpaper_mode") == 0) {
+            WallpaperMode m = WallpaperMode::Fill;
+            if (parse_wallpaper_mode(v, &m)) {
+                out->has_wallpaper_mode = true;
+                out->wallpaper_mode = m;
+            }
+        } else if (strcmp(full_key, "appearance.wallpaper_color") == 0) {
+            gfx::Color c;
+            if (parse_hex_color(v, &c)) {
+                out->has_wallpaper_color = true;
+                out->wallpaper_color = c;
+            }
+        } else if (strcmp(full_key, "display.brightness") == 0) {
+            char *end = nullptr;
+            long b = strtol(v, &end, 10);
+            if (end && *end == '\0' && b >= 5 && b <= 100) {
+                out->has_brightness = true;
+                out->brightness = static_cast<int32_t>(b);
+            }
+        } else if (strcmp(full_key, "time.use_24h") == 0) {
+            bool b = true;
+            if (parse_bool_str(v, &b)) {
+                out->has_use_24h = true;
+                out->use_24h = b;
+            }
         } else if (strcmp(full_key, "notifications.dnd") == 0) {
             bool b = false;
             if (parse_bool_str(v, &b)) {

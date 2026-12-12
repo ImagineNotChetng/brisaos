@@ -72,9 +72,53 @@ struct Options {
     int32_t repeat_delay = 0;
     bool verbose = false;
     bool respawn = false;
+    bool has_cli_repeat = false;
+    bool has_cli_scale = false;
     comp::OutputModeSpec out_specs[comp::DRM_MAX_OUTPUTS * 2];
     size_t out_spec_count = 0;
 };
+
+/* Reads saved repeat_rate, repeat_delay, and output scale from ~/.config/brisa/settings.conf. */
+bool read_saved_setting_int(const char *key, long min_v, long max_v, int32_t *out) {
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/' || !key || !key[0] || !out) {
+        return false;
+    }
+    char path[512];
+    int pn = snprintf(path, sizeof(path), "%s/.config/brisa/settings.conf", home);
+    if (pn <= 0 || static_cast<size_t>(pn) >= sizeof(path)) {
+        return false;
+    }
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        return false;
+    }
+    char line[512];
+    size_t klen = strlen(key);
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '#' || *p == ';') continue;
+        if (strncmp(p, key, klen) != 0) continue;
+        char *q = p + klen;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q != '=') continue;
+        q++;
+        while (*q == ' ' || *q == '\t') q++;
+        char *end = nullptr;
+        long v = strtol(q, &end, 10);
+        if (end != q && (*end == '\0' || *end == '\n' || *end == '\r' || *end == ' ')) {
+            if (v >= min_v && v <= max_v) {
+                *out = static_cast<int32_t>(v);
+                found = true;
+            }
+        }
+        break;
+    }
+    fclose(f);
+    return found;
+}
 
 /* Runs one compositor instance; listen_fd >= 0 is the socket inherited from the keeper. */
 int run_instance(int listen_fd, void *arg) {
@@ -124,6 +168,16 @@ int run_instance(int listen_fd, void *arg) {
     cfg.duration_sec = opt.duration_sec;
     cfg.repeat_rate = opt.repeat_rate;
     cfg.repeat_delay = opt.repeat_delay;
+    if (!opt.has_cli_repeat) {
+        int32_t saved_rate = 0;
+        int32_t saved_delay = 0;
+        if (read_saved_setting_int("input.repeat_rate", 10, 60, &saved_rate)) {
+            cfg.repeat_rate = saved_rate;
+        }
+        if (read_saved_setting_int("input.repeat_delay", 150, 800, &saved_delay)) {
+            cfg.repeat_delay = saved_delay;
+        }
+    }
     cfg.open_evdev = true;
     cfg.verbose = opt.verbose;
     cfg.install_signals = true;
@@ -142,6 +196,24 @@ int run_instance(int listen_fd, void *arg) {
             compositor.destroy();
             destroy_managers();
             return 1;
+        }
+    }
+    if (!opt.has_cli_scale) {
+        int32_t global_pct = 0;
+        bool has_global = read_saved_setting_int("display.scale_pct", 100, 200, &global_pct);
+        for (size_t i = 0; i < compositor.output_count(); i++) {
+            comp::OutputLayoutInfo lay = compositor.output_layout(i);
+            char skey[80];
+            snprintf(skey, sizeof(skey), "display.scale_%s", lay.name);
+            int32_t pct = 0;
+            if (!read_saved_setting_int(skey, 100, 200, &pct)) {
+                if (!has_global) continue;
+                pct = global_pct;
+            }
+            uint32_t sc120 = static_cast<uint32_t>((pct * 120 + 50) / 100);
+            if (sc120 >= comp::SCALE_100 && sc120 <= 480u && sc120 != lay.scale_120) {
+                compositor.set_output_scale(lay.id, sc120);
+            }
         }
     }
 
@@ -212,6 +284,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             opt.out_spec_count++;
+            opt.has_cli_scale = true;
         } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
             opt.keymap_name = argv[++i];
         } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
@@ -219,6 +292,7 @@ int main(int argc, char **argv) {
                 printf("[ERR] compositor: invalid repeat '%s' (expected RATE,DELAY)\n", argv[i]);
                 return 1;
             }
+            opt.has_cli_repeat = true;
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             opt.socket_name = argv[++i];
         } else if (strcmp(argv[i], "-B") == 0 && i + 1 < argc) {

@@ -2099,7 +2099,12 @@ void test_live_config_sync() {
 
     write_atomic(theme_p.c_str(), "dark\n");
     write_atomic(wp_p.c_str(), "mode=fit\npath=/usr/share/wallpapers/custom.png\ncolor=#112233\naccent=#ff5500\n");
-    write_atomic(sc_p.c_str(), "[locale]\nlang=es\n[notifications]\ndnd=true\n[a11y]\ntext_scale=1.25\nreduced_motion=true\n");
+    write_atomic(sc_p.c_str(),
+                 "[locale]\nlang=es\n[notifications]\ndnd=true\n[a11y]\ntext_scale=1.25\n"
+                 "reduced_motion=true\nappearance.wallpaper_mode = fit\n"
+                 "appearance.wallpaper_path = /usr/share/wallpapers/custom.png\n"
+                 "appearance.wallpaper_color = #112233\ndisplay.brightness = 65\n"
+                 "time.use_24h = false\n");
     write_atomic(auth_path.c_str(), "brisa:Matias::\n");
 
     struct pollfd pfd{};
@@ -2129,6 +2134,12 @@ void test_live_config_sync() {
     assert(sc.has_dnd && sc.dnd);
     assert(sc.has_reduced_motion && sc.reduced_motion);
     assert(sc.has_text_scale && sc.text_scale > 1.24f && sc.text_scale < 1.26f);
+    assert(sc.has_wallpaper_mode && sc.wallpaper_mode == desktop::WallpaperMode::Fit);
+    assert(sc.has_wallpaper_path && sc.wallpaper_path == "/usr/share/wallpapers/custom.png");
+    assert(sc.has_wallpaper_color && sc.wallpaper_color.r == 0x11 &&
+           sc.wallpaper_color.g == 0x22 && sc.wallpaper_color.b == 0x33);
+    assert(sc.has_brightness && sc.brightness == 65);
+    assert(sc.has_use_24h && !sc.use_24h);
 
     watcher.close();
     unlink(theme_p.c_str());

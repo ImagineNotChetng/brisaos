@@ -39,6 +39,14 @@ struct BrisaSettingsConfState {
     ui::ThemeMode theme = ui::ThemeMode::Light;
     bool has_accent = false;
     gfx::Color accent = ui::DEFAULT_ACCENT_LIGHT;
+    bool has_wallpaper_path = false;
+    ui::String wallpaper_path;
+    bool has_wallpaper_mode = false;
+    WallpaperMode wallpaper_mode = WallpaperMode::Fill;
+    bool has_wallpaper_color = false;
+    gfx::Color wallpaper_color = gfx::Color::rgb(0, 0, 0);
+    bool has_brightness = false;
+    int32_t brightness = 80;
     bool has_dnd = false;
     bool dnd = false;
     bool has_reduced_motion = false;
@@ -47,6 +55,8 @@ struct BrisaSettingsConfState {
     bool focus_ring = false;
     bool has_text_scale = false;
     float text_scale = 1.0f;
+    bool has_use_24h = false;
+    bool use_24h = true;
 };
 
 /* Parses #RRGGBB or RRGGBB hex color into an opaque gfx::Color. */

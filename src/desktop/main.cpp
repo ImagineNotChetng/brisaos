@@ -101,6 +101,41 @@ ui::String default_pins_path() {
     return ui::String("/tmp/brisa-pins.conf");
 }
 
+ui::String default_persistent_pins_path() {
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.config/brisa/pins.conf", home);
+    }
+    return ui::String();
+}
+
+ui::String default_user_settings_path() {
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.config/brisa/settings.conf", home);
+    }
+    return ui::String();
+}
+
+void ensure_parent_dir(const char *file_path) {
+    if (!file_path || !file_path[0]) return;
+    char buf[512];
+    size_t len = strlen(file_path);
+    if (len >= sizeof(buf)) return;
+    memcpy(buf, file_path, len + 1);
+    char *slash = strrchr(buf, '/');
+    if (!slash || slash == buf) return;
+    *slash = '\0';
+    for (char *p = buf + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(buf, 0755);
+            *p = '/';
+        }
+    }
+    mkdir(buf, 0755);
+}
+
 void build_taskbar_specs(const desktop::AppRegistry &reg, const char *lang,
                          ui::Vec<desktop::TaskbarAppSpec> &specs) {
     specs.clear();
@@ -162,9 +197,11 @@ uint32_t ms_until_next_minute() {
 
 int main(int argc, char **argv) {
     ui::ThemeMode init_theme = ui::ThemeMode::Light;
+    bool cli_theme = false;
     const char *init_lang = nullptr;
     const char *wallpaper_path = nullptr;
     desktop::WallpaperMode wp_mode = desktop::WallpaperMode::Fill;
+    bool cli_wp_mode = false;
     bool show_icons = true;
     bool start_in_login = false;
     const char *auth_file_path = nullptr;
@@ -187,6 +224,7 @@ int main(int argc, char **argv) {
                 printf("[ERR] desktop-shell: invalid theme '%s'\n", t);
                 return 1;
             }
+            cli_theme = true;
         } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
             init_lang = argv[++i];
         } else if (strcmp(argv[i], "--wallpaper") == 0 && i + 1 < argc) {
@@ -196,6 +234,7 @@ int main(int argc, char **argv) {
                 printf("[ERR] desktop-shell: invalid wallpaper mode '%s'\n", argv[i]);
                 return 1;
             }
+            cli_wp_mode = true;
         } else if (strcmp(argv[i], "--no-icons") == 0) {
             show_icons = false;
         } else if (strcmp(argv[i], "--login") == 0) {
@@ -213,7 +252,45 @@ int main(int argc, char **argv) {
         }
     }
 
-    ui::set_theme(init_theme);
+    desktop::BrisaSettingsConfState boot_sc;
+    bool have_boot_sc = false;
+    {
+        ui::String cfg_p = default_user_settings_path();
+        if (!cfg_p.empty()) {
+            have_boot_sc = desktop::parse_brisa_settings_conf(cfg_p.c_str(), &boot_sc);
+        }
+    }
+    if (have_boot_sc) {
+        if (!cli_theme && boot_sc.has_theme) {
+            init_theme = boot_sc.theme;
+        }
+        if (!init_lang && boot_sc.has_lang) {
+            init_lang = boot_sc.lang.c_str();
+        }
+        if (!cli_wp_mode && boot_sc.has_wallpaper_mode) {
+            wp_mode = boot_sc.wallpaper_mode;
+        }
+        if (!wallpaper_path && boot_sc.has_wallpaper_path && !boot_sc.wallpaper_path.empty()) {
+            wallpaper_path = boot_sc.wallpaper_path.c_str();
+        }
+        if (boot_sc.has_reduced_motion) {
+            ui::a11y().set_reduced_motion(boot_sc.reduced_motion);
+        }
+        if (boot_sc.has_focus_ring) {
+            ui::a11y().set_always_show_focus_ring(boot_sc.focus_ring);
+        }
+        if (boot_sc.has_text_scale) {
+            ui::a11y().set_text_scale(boot_sc.text_scale);
+        }
+    }
+
+    if (init_theme == ui::ThemeMode::HighContrast) {
+        ui::set_theme(init_theme);
+    } else if (have_boot_sc && boot_sc.has_accent) {
+        ui::set_theme(init_theme, boot_sc.accent);
+    } else {
+        ui::set_theme(init_theme);
+    }
     if (init_lang) {
         ui::i18n().set_locale(init_lang);
     }
@@ -341,7 +418,15 @@ int main(int argc, char **argv) {
 
     desktop::PinStore pin_store;
     ui::String pins_path = default_pins_path();
-    if (!pin_store.load_file(pins_path.c_str())) {
+    ui::String persist_pins_path = default_persistent_pins_path();
+    bool loaded_pins = pin_store.load_file(pins_path.c_str());
+    if (!loaded_pins && !persist_pins_path.empty()) {
+        loaded_pins = pin_store.load_file(persist_pins_path.c_str());
+        if (loaded_pins) {
+            pin_store.save_file(pins_path.c_str());
+        }
+    }
+    if (!loaded_pins) {
         const ui::Vec<desktop::AppDescriptor> &apps = app_registry.apps();
         for (size_t i = 0; i < apps.size(); i++) {
             if (!apps[i].no_display && apps[i].pinned) {
@@ -349,14 +434,25 @@ int main(int argc, char **argv) {
             }
         }
     }
+    auto save_pins_both = [&]() {
+        pin_store.save_file(pins_path.c_str());
+        if (!persist_pins_path.empty()) {
+            ensure_parent_dir(persist_pins_path.c_str());
+            pin_store.save_file(persist_pins_path.c_str());
+        }
+    };
 
     auto *desktop_view = new desktop::DesktopView();
     desktop_view->set_show_icons(show_icons);
+    if (have_boot_sc && boot_sc.has_wallpaper_color) {
+        desktop_view->wallpaper().set_solid_color(boot_sc.wallpaper_color);
+    }
     desktop_view->wallpaper().set_mode(wp_mode);
-    if (wallpaper_path) {
+    if (wallpaper_path && wp_mode != desktop::WallpaperMode::Solid) {
         if (!desktop_view->wallpaper().load_file(wallpaper_path)) {
             printf("[ERR] desktop-shell: failed to load wallpaper '%s', using default\n",
                    wallpaper_path);
+            desktop_view->wallpaper().use_theme_default(init_theme);
         }
     } else {
         desktop_view->wallpaper().use_theme_default(init_theme);
@@ -646,6 +742,9 @@ int main(int argc, char **argv) {
 
     /* Notifications: Unix socket server, stacked toasts (Overlay), and Notification Center (Top). */
     desktop::NotificationStore notify_store;
+    if (have_boot_sc && boot_sc.has_dnd) {
+        notify_store.set_dnd(boot_sc.dnd);
+    }
     desktop::NotifyServer notify_server;
     ui::String notify_sock = desktop::default_notify_socket_path();
     uint64_t notify_fd_watch = 0;
@@ -817,6 +916,9 @@ int main(int argc, char **argv) {
     /* Quick Settings flyout: volume, brightness, network, battery, dark mode. */
     desktop::SystemControls sys_ctrl;
     sys_ctrl.refresh_all();
+    if (have_boot_sc && boot_sc.has_brightness) {
+        sys_ctrl.set_brightness(boot_sc.brightness);
+    }
 
     ui::WidgetHost qs_host;
     auto *qs_view = new desktop::QuickSettingsView();
@@ -1113,6 +1215,10 @@ int main(int argc, char **argv) {
                 desktop::PinStore next_pins;
                 if (next_pins.load_file(pins_path.c_str())) {
                     pin_store = ui::move(next_pins);
+                    if (!persist_pins_path.empty()) {
+                        ensure_parent_dir(persist_pins_path.c_str());
+                        pin_store.save_file(persist_pins_path.c_str());
+                    }
                     ui::Vec<ui::String> pids;
                     for (size_t i = 0; i < pin_store.count(); i++) {
                         pids.push_back(pin_store.at(i));
@@ -1302,14 +1408,14 @@ int main(int argc, char **argv) {
         shell.close(id);
         app.flush();
     };
-    taskbar->on_pin_changed = [&pin_store, pins_path, &sync_start_apps](const ui::String &app_key,
+    taskbar->on_pin_changed = [&pin_store, save_pins_both, &sync_start_apps](const ui::String &app_key,
                                                                         bool pinned) {
         if (pinned) {
             pin_store.pin(app_key.c_str());
         } else {
             pin_store.unpin(app_key.c_str());
         }
-        pin_store.save_file(pins_path.c_str());
+        save_pins_both();
         sync_start_apps();
     };
     taskbar->on_show_desktop_clicked = [&shell, &app, &close_start_menu]() {
@@ -1321,14 +1427,14 @@ int main(int argc, char **argv) {
     start_view->on_launch_app = [verbose](const ui::String &cmd) {
         launch_command(cmd.c_str(), verbose);
     };
-    start_view->on_toggle_pin = [&pin_store, pins_path, taskbar, &sync_start_apps](
+    start_view->on_toggle_pin = [&pin_store, save_pins_both, taskbar, &sync_start_apps](
                                     const ui::String &app_id, bool pinned) {
         if (pinned) {
             pin_store.pin(app_id.c_str());
         } else {
             pin_store.unpin(app_id.c_str());
         }
-        pin_store.save_file(pins_path.c_str());
+        save_pins_both();
         taskbar->set_pinned(app_id.c_str(), pinned);
         sync_start_apps();
     };
