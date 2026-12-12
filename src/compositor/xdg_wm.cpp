@@ -448,9 +448,11 @@ void Compositor::init_xdg_globals() {
     decorations_.init();
     xdg_wm_base_global_ =
         wl_global_create(display_, &xdg_wm_base_interface, 6, this, &Compositor::bind_xdg_wm_base);
-    decoration_manager_global_ =
-        wl_global_create(display_, &zxdg_decoration_manager_v1_interface, 1, this,
-                         &Compositor::bind_decoration_manager);
+    if (!disable_ssd_) {
+        decoration_manager_global_ =
+            wl_global_create(display_, &zxdg_decoration_manager_v1_interface, 1, this,
+                             &Compositor::bind_decoration_manager);
+    }
     xdg_output_manager_global_ =
         wl_global_create(display_, &zxdg_output_manager_v1_interface, 3, this,
                          &Compositor::bind_xdg_output_manager);

@@ -26,7 +26,7 @@ XKB_INC := -isystem $(BUILD_DIR)/xkbcommon/include
 XKB_LIBS := $(BUILD_DIR)/xkbcommon/lib/libxkbcommon.a
 SOURCES      := $(C_SOURCES) $(CXX_SOURCES) $(UI_HEADERS) $(DESKTOP_HEADERS) src/utils/input_class.h src/net/nl.h src/net/dhcp.h src/net/http.h src/net/netstate.h src/net/fwrule.h src/gfx/drm.h src/gfx/keymap.h src/gfx/input.h src/gfx/canvas.hpp src/gfx/text.hpp src/gfx/image.hpp src/gfx/cursor.hpp src/gfx/demo_scene.hpp src/compositor/region.hpp src/compositor/xkb_keymap.hpp src/compositor/decoration.hpp src/compositor/snap.hpp src/compositor/output.hpp src/compositor/drm_output.hpp src/compositor/gbm_output.hpp src/compositor/vt.hpp src/compositor/compositor.hpp src/compositor/respawn.hpp init/service.h init/rootdev.h init/fstab.h init/persistlog.h init/zram.h init/rtc.h src/devd/uevent.h src/devd/rules.h src/devd/blkprobe.h src/shell/parser.h src/shell/exec.h src/shell/lineedit.h etc/hostname etc/hosts etc/fstab etc/devd.rules etc/keymap $(wildcard protocols/*.xml) $(wildcard share/keymaps/*.map) $(wildcard share/icons/*.svg) $(wildcard share/locale/*.lang) $(wildcard share/wallpapers/*.svg) $(wildcard share/apps/*.app) $(wildcard etc/services.d/*.conf) $(wildcard ../brisa-apps/*/Makefile ../brisa-apps/*/src/* ../brisa-apps/*/share/apps/*.app) $(wildcard apps/*/Makefile apps/*/src/* apps/*/share/apps/*.app) scripts/build-initramfs.sh scripts/build-apps.sh scripts/build-mbedtls.sh scripts/build-text-deps.sh scripts/build-image-libs.sh scripts/build-wayland.sh scripts/gen-wayland-protocols.sh scripts/build-havoc.sh scripts/build-mesa.sh scripts/uapi-headers.sh scripts/install-zoneinfo.sh $(wildcard $(BUILD_DIR)/modules/*/modules.dep)
 
-.PHONY: all kernel disk run run-serial run-disk run-disk-serial unit-test screenshot-test update-screenshots test check clean
+.PHONY: all kernel disk run run-serial run-disk run-disk-serial list-apps build-app run-app unit-test screenshot-test update-screenshots test check clean
 
 all: $(INITRAMFS)
 
@@ -56,6 +56,19 @@ run-disk: $(DISK_IMG)
 
 run-disk-serial: $(DISK_IMG)
 	bash scripts/run-qemu.sh disk-serial
+
+# Lists BrisaOS Wayland apps that can be built and run directly on the host.
+list-apps:
+	bash scripts/run-app.sh --list
+
+# Incrementally builds libui.a and one Wayland app (e.g. make build-app APP=explorer).
+build-app:
+	bash scripts/run-app.sh --build-only $(APP)
+
+# Builds and launches a BrisaOS Wayland app directly on the host desktop (no QEMU).
+# Example: make run-app APP=explorer ARGS="--theme dark"
+run-app:
+	bash scripts/run-app.sh $(APP) $(ARGS)
 
 # Host unit tests for init and shell logic that do not require PID 1.
 unit-test: $(INITRAMFS)
@@ -180,4 +193,4 @@ check:
 # Removes only what `make` builds; build/bzImage is built outside the repo and kept.
 clean:
 	rm -f $(BUILD_DIR)/init $(BUILD_DIR)/sh $(BUILD_DIR)/devd $(BUILD_DIR)/dhcpc $(BUILD_DIR)/netd $(BUILD_DIR)/netctl $(BUILD_DIR)/fwctl $(BUILD_DIR)/drmtest $(BUILD_DIR)/inputtest $(BUILD_DIR)/gfxdemo $(BUILD_DIR)/compositor $(BUILD_DIR)/ui-gallery $(BUILD_DIR)/desktop-shell $(BUILD_DIR)/libui.a $(BUILD_DIR)/drm_cursor_test.o $(BUILD_DIR)/gfx_*.o $(UTIL_BINS) $(INITRAMFS) $(DISK_IMG) $(BUILD_DIR)/boot-test.log $(BUILD_DIR)/measure-boot.log $(BUILD_DIR)/test_* $(BUILD_DIR)/test-*
-	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj $(BUILD_DIR)/desktop_obj $(BUILD_DIR)/apps $(BUILD_DIR)/bterm $(BUILD_DIR)/terminal
+	rm -rf rootfs $(BUILD_DIR)/uapi $(BUILD_DIR)/screenshots $(BUILD_DIR)/protocols $(BUILD_DIR)/comp_obj $(BUILD_DIR)/comp_test_obj $(BUILD_DIR)/ui_obj $(BUILD_DIR)/desktop_obj $(BUILD_DIR)/apps $(BUILD_DIR)/app-sandbox $(BUILD_DIR)/bterm $(BUILD_DIR)/terminal

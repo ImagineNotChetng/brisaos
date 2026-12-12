@@ -81,3 +81,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** Compliant clients destroy `xdg_toplevel` and `xdg_surface` before `wl_surface`. `on_xdg_toplevel_destroy()` and `on_xdg_surface_destroy()` in `src/compositor/xdg_wm.cpp` cleared `xdg_surface->toplevel` and `surface->xdg_surface` without calling `unmap_surface(surf)`. When `on_surface_resource_destroy()` subsequently ran `unmap_surface(surf)`, `has_ssd(surf)` returned `false` because the role pointers were already `nullptr`, so `window_frame_rect(surf)` only returned the client content rect and omitted the titlebar and 1 px border from damage.
 - **Fix:** Call `unmap_surface(surf)` in `on_xdg_toplevel_destroy()` and `on_xdg_surface_destroy()` before clearing the role pointers, matching `on_xdg_popup_destroy()` and `on_layer_surface_destroy()`, so `window_frame_rect(surf)` includes the full SSD frame when queueing damage.
 - **Status:** Fixed
+
+## BUG-011: `gfxdemo` and `ui-gallery` screenshot references still contained pre-rename `"WinLinux"` strings
+
+- **Found in:** Running `scripts/test-screenshots.sh` and `scripts/test-ui-gallery.sh` after commit `bd9f4d8` (`chore: rename the project from WinLinux to BrisaOS`)
+- **Symptom:** The `gfxdemo_*.png` and `ui_gallery_*.png` reference comparisons failed (~0.32%–1.09% pixel diff) solely on the strings renamed from `"WinLinux"` to `"BrisaOS"` (`gfxdemo` taskbar badge/window title and `ui-gallery` titlebar, header, textbox sample text, and tree root label).
+- **Cause:** Commit `bd9f4d8` updated the UI strings to `"BrisaOS"` without regenerating `tests/screenshots/*.png` via `make update-screenshots`.
+- **Fix:** Regenerated and reviewed the screenshot reference PNGs with `make update-screenshots`.
+- **Status:** Fixed

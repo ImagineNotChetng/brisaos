@@ -267,3 +267,25 @@ The gallery displays all 16 widgets across three Fluent cards on a live Mica bac
   - `ui_gallery_hc_es_dialog.png` (High Contrast + Spanish + modal Dialog, 100%)
 
 To refresh reference PNGs after intentional visual changes, run `make update-screenshots` and inspect every updated image before committing.
+
+---
+
+## Running Apps Directly on the Host (No QEMU)
+
+Because `ui::App` clients are static `musl` x86_64 Linux Wayland (`xdg-shell` + `wl_shm`) binaries with local repository fallbacks for fonts (`build/fonts/`), icons (`share/icons/`), and locales (`share/locale/`), any BrisaOS Wayland application can be compiled incrementally and launched directly as a native window on a Linux Wayland desktop or Windows 11 via WSLg without rebuilding the initramfs or booting QEMU:
+
+```bash
+make list-apps                              # list built-in and discovered apps
+make build-app APP=explorer                 # incrementally rebuild libui.a + explorer only
+make run-app APP=explorer                   # build & open explorer in build/app-sandbox
+make run-app APP=explorer ARGS="--theme dark /tmp"
+make run-app APP=terminal                   # build & launch bterm (or APP=bterm)
+make run-app APP=ui-gallery ARGS="--theme dark --lang es"
+```
+
+Key behaviors provided by [`scripts/run-app.sh`](../scripts/run-app.sh) and `ui::Window`:
+
+- **Incremental builds:** only recompiled `src/ui/` objects, `build/libui.a`, and the selected app are built; `init`, utilities, the compositor, and `initramfs.cpio.gz` are skipped.
+- **Automatic Wayland socket discovery:** if `XDG_RUNTIME_DIR` is unset (common in WSL2 terminals), `run-app.sh` checks `/run/user/$(id -u)` and `/mnt/wslg/runtime-dir` automatically.
+- **Automatic Client-Side Decorations (CSD) fallback:** when a Wayland compositor does not advertise `zxdg_decoration_manager_v1` (such as WSLg's Weston or GNOME Mutter) or negotiates `MODE_CLIENT_SIDE`, `ui::Window` automatically draws a 32 px Windows 11-style titlebar (drag-to-move, double-click maximize, minimize/maximize/close buttons, and edge resize) and shifts client coordinates and popups transparently. Under BrisaOS's compositor (which negotiates server-side decorations), the CSD fallback stays disabled with zero overhead.
+- **Safe default path for `explorer`:** if no directory argument is supplied in `ARGS`, `run-app.sh` creates and opens `build/app-sandbox/` so testing file operations never touches real user directories by accident.
