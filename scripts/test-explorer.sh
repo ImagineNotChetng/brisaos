@@ -191,18 +191,19 @@ COMP_PID="$(grep '\[OK\] compositor: listening' "$LOG" | tail -n 1 | grep -o 'pi
 [ -n "$COMP_PID" ] || fail "could not extract compositor PID"
 mon_cmds "mouse_move 398 298"
 
-# 2. Launch /bin/explorer in Light single-pane mode and verify screendump.
+# 2. Launch /bin/explorer in default Light dual-pane mode and verify screendump.
 printf 'explorer --theme light --width 760 --height 540 --no-anim -v /tmp/exptest &\n' >&"$QIN"
 wait_for "[READY] explorer theme=light lang=en size=760x540" "$STEP_TIMEOUT"
+wait_for "dual=1" "$STEP_TIMEOUT"
 sleep 0.4
 screendump "$DUMP_LIGHT"
 verify_explorer_ppm "$DUMP_LIGHT" "light"
 
-# 3. Toggle Dual-Pane split view with F3 and verify visual change.
+# 3. Toggle split view with F3 (dual -> single) and verify visual change.
 type_keys f3
 sleep 0.4
 screendump "$DUMP_DUAL"
-verify_ppm_diff "$DUMP_LIGHT" "$DUMP_DUAL" 4000 "F3 dual-pane split toggle"
+verify_ppm_diff "$DUMP_LIGHT" "$DUMP_DUAL" 4000 "F3 dual-to-single split toggle"
 
 # 4. Create a new folder via Ctrl+Shift+N dialog + real PS/2 keyboard input.
 type_keys ctrl-shift-n
@@ -233,6 +234,7 @@ echo "[PASS] Alt+F4 clean exit verified"
 # 7. Launch /bin/explorer in Dark dual-pane Spanish mode and verify screendump.
 printf 'explorer --theme dark --lang es --dual --width 760 --height 540 --no-anim -v /tmp/exptest &\n' >&"$QIN"
 wait_for "[READY] explorer theme=dark lang=es size=760x540" "$STEP_TIMEOUT"
+wait_for "dual=1" "$STEP_TIMEOUT"
 sleep 0.4
 screendump "$DUMP_DARK"
 verify_explorer_ppm "$DUMP_DARK" "dark"
