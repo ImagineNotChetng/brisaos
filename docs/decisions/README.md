@@ -34,3 +34,4 @@ Roadmap tasks marked **[DECISION]** in [`ROADMAP.md`](../../ROADMAP.md) must pro
 | [0017](0017-ui-toolkit.md) | UI toolkit (own retained-mode toolkit on `gfx`, `libwayland-client` and `libxkbcommon`) | Accepted |
 | [0018](0018-virtual-desktops.md) | Virtual desktops in 1.0 (`ext-workspace-v1`, `zbrisa_shell_v1`, and Task View) | Accepted |
 | [0019](0019-system-shell.md) | System shell: GNU bash as `/bin/bash` and `/bin/sh` (replaces the own shell) | Accepted |
+| [0020](0020-settings-live-sync.md) | Live synchronization between Settings, `desktop-shell`, and `compositor` | Accepted |
