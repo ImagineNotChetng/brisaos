@@ -2,6 +2,7 @@
 #include "xkb_keymap.hpp"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <fractional-scale-v1-server-protocol.h>
 #include <limits.h>
 #include <linux-dmabuf-v1-server-protocol.h>
@@ -12,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <viewporter-server-protocol.h>
@@ -449,6 +452,11 @@ Compositor::Compositor()
       repeat_key_(0),
       repeat_active_(false),
       key_repeat_ticks_(0),
+      runtime_dir_{},
+      socket_name_{},
+      ctl_sock_fd_(-1),
+      ctl_sock_source_(nullptr),
+      ctl_sock_path_{},
       initialized_(false),
       running_(false),
       session_active_(true),
@@ -669,6 +677,7 @@ bool Compositor::init(Output output, const CompositorConfig &cfg, int32_t init_x
                                                      &Compositor::on_input_readable, this);
     }
     sync_input_sources();
+    init_ctl_socket();
 
     if (cfg.install_signals) {
         sigint_source_ = wl_event_loop_add_signal(loop_, SIGINT, &Compositor::on_signal, this);
@@ -1588,6 +1597,234 @@ void Compositor::set_key_repeat(int32_t rate_cps, int32_t delay_ms) {
     }
 }
 
+bool Compositor::set_keymap(const char *keymap_name) {
+    if (!initialized_ || !keymap_name || !keymap_name[0]) {
+        return false;
+    }
+    struct gfx_keymap next_km;
+    gfx_keymap_init(&next_km);
+    int rc = -1;
+    if (strchr(keymap_name, '/')) {
+        rc = gfx_keymap_load_file(&next_km, keymap_name);
+    } else {
+        rc = gfx_keymap_load_name(&next_km, keymap_name);
+        if (rc < 0) {
+            char local_path[192];
+            snprintf(local_path, sizeof(local_path), "share/keymaps/%s.map", keymap_name);
+            rc = gfx_keymap_load_file(&next_km, local_path);
+        }
+    }
+    if (rc < 0) {
+        return false;
+    }
+
+    next_km.modifiers = input_.keymap.modifiers;
+    next_km.pending_dead = 0;
+    input_.keymap = next_km;
+
+    uint32_t size = 0;
+    int fd = create_xkb_keymap_fd(&input_.keymap, &size);
+    if (fd >= 0) {
+        ResourceNode *node = nullptr;
+        wl_list_for_each(node, &keyboard_resources_, link) {
+            wl_keyboard_send_keymap(node->resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+        }
+        close(fd);
+    }
+    if (verbose_) {
+        printf("[OK] compositor: keymap=%s\n", input_.keymap.name);
+        fflush(stdout);
+    }
+    return true;
+}
+
+Compositor::OutputSlot *Compositor::find_output_by_spec(const char *spec) {
+    if (!spec || !spec[0] || strcmp(spec, "0") == 0) {
+        return first_active_output();
+    }
+    char *end = nullptr;
+    unsigned long id = strtoul(spec, &end, 10);
+    if (end && *end == '\0' && id > 0) {
+        return find_output_by_id(static_cast<uint32_t>(id));
+    }
+    for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+        if (outputs_[i].active && strcmp(outputs_[i].name, spec) == 0) {
+            return &outputs_[i];
+        }
+    }
+    return nullptr;
+}
+
+void Compositor::init_ctl_socket() {
+    if (!loop_ || !runtime_dir_[0]) {
+        return;
+    }
+    int n = snprintf(ctl_sock_path_, sizeof(ctl_sock_path_), "%s/compositor-ctl.sock", runtime_dir_);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(ctl_sock_path_)) {
+        ctl_sock_path_[0] = '\0';
+        return;
+    }
+
+    struct sockaddr_un addr{};
+    if (strlen(ctl_sock_path_) >= sizeof(addr.sun_path)) {
+        ctl_sock_path_[0] = '\0';
+        return;
+    }
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return;
+    }
+    unlink(ctl_sock_path_);
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", ctl_sock_path_);
+
+    if (bind(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0 ||
+        listen(fd, 8) < 0) {
+        close(fd);
+        unlink(ctl_sock_path_);
+        ctl_sock_path_[0] = '\0';
+        return;
+    }
+    chmod(ctl_sock_path_, 0600);
+
+    ctl_sock_fd_ = fd;
+    ctl_sock_source_ = wl_event_loop_add_fd(loop_, ctl_sock_fd_, WL_EVENT_READABLE,
+                                            &Compositor::on_ctl_readable, this);
+    if (!ctl_sock_source_) {
+        close(ctl_sock_fd_);
+        ctl_sock_fd_ = -1;
+        unlink(ctl_sock_path_);
+        ctl_sock_path_[0] = '\0';
+    }
+}
+
+void Compositor::destroy_ctl_socket() {
+    if (ctl_sock_source_) {
+        wl_event_source_remove(ctl_sock_source_);
+        ctl_sock_source_ = nullptr;
+    }
+    if (ctl_sock_fd_ >= 0) {
+        close(ctl_sock_fd_);
+        ctl_sock_fd_ = -1;
+    }
+    if (ctl_sock_path_[0]) {
+        unlink(ctl_sock_path_);
+        ctl_sock_path_[0] = '\0';
+    }
+}
+
+bool Compositor::handle_ctl_line(const char *line, char *resp, size_t resp_cap) {
+    if (!line || !resp || resp_cap == 0) {
+        return false;
+    }
+    char cmd[32] = {};
+    char arg1[128] = {};
+    char arg2[64] = {};
+    char arg3[64] = {};
+    int parts = sscanf(line, "%31s %127s %63s %63s", cmd, arg1, arg2, arg3);
+    if (parts <= 0) {
+        snprintf(resp, resp_cap, "ERR empty\n");
+        return false;
+    }
+
+    if (strcmp(cmd, "GET_STATE") == 0) {
+        snprintf(resp, resp_cap, "OK keymap=%s repeat=%d,%d outputs=%zu\n",
+                 input_.keymap.name, repeat_rate_, repeat_delay_, output_count_);
+        return true;
+    }
+    if (strcmp(cmd, "SET_OUTPUT_SCALE") == 0 && parts >= 3) {
+        OutputSlot *slot = find_output_by_spec(arg1);
+        long pct = strtol(arg2, nullptr, 10);
+        if (!slot || pct < 100 || pct > 400) {
+            snprintf(resp, resp_cap, "ERR invalid output or scale\n");
+            return false;
+        }
+        uint32_t sc120 = static_cast<uint32_t>((pct * 120l + 50l) / 100l);
+        if (sc120 < SCALE_100) sc120 = SCALE_100;
+        if (sc120 > 480u) sc120 = 480u;
+        bool ok = set_output_scale(slot->id, sc120);
+        if (ok && display_) {
+            wl_display_flush_clients(display_);
+        }
+        snprintf(resp, resp_cap, ok ? "OK scale=%ld\n" : "ERR scale_failed\n", pct);
+        return ok;
+    }
+    if (strcmp(cmd, "SET_OUTPUT_POS") == 0 && parts >= 4) {
+        OutputSlot *slot = find_output_by_spec(arg1);
+        if (!slot) {
+            snprintf(resp, resp_cap, "ERR output_not_found\n");
+            return false;
+        }
+        int32_t ox = static_cast<int32_t>(strtol(arg2, nullptr, 10));
+        int32_t oy = static_cast<int32_t>(strtol(arg3, nullptr, 10));
+        bool ok = set_output_position(slot->id, ox, oy);
+        if (ok && display_) {
+            wl_display_flush_clients(display_);
+        }
+        snprintf(resp, resp_cap, ok ? "OK pos=%d,%d\n" : "ERR pos_failed\n", ox, oy);
+        return ok;
+    }
+    if (strcmp(cmd, "SET_KEYMAP") == 0 && parts >= 2) {
+        bool ok = set_keymap(arg1);
+        if (ok && display_) {
+            wl_display_flush_clients(display_);
+        }
+        snprintf(resp, resp_cap, ok ? "OK keymap=%s\n" : "ERR invalid_keymap\n",
+                 input_.keymap.name);
+        return ok;
+    }
+    if (strcmp(cmd, "SET_REPEAT") == 0 && parts >= 3) {
+        int32_t rate = static_cast<int32_t>(strtol(arg1, nullptr, 10));
+        int32_t delay = static_cast<int32_t>(strtol(arg2, nullptr, 10));
+        if (rate < 0) rate = 0;
+        if (rate > 200) rate = 200;
+        if (delay < 50) delay = 50;
+        if (delay > 5000) delay = 5000;
+        set_key_repeat(rate, delay);
+        if (display_) {
+            wl_display_flush_clients(display_);
+        }
+        snprintf(resp, resp_cap, "OK repeat=%d,%d\n", repeat_rate_, repeat_delay_);
+        return true;
+    }
+
+    snprintf(resp, resp_cap, "ERR unknown_command\n");
+    return false;
+}
+
+int Compositor::on_ctl_readable(int fd, uint32_t mask, void *data) {
+    (void)mask;
+    auto *self = static_cast<Compositor *>(data);
+    if (!self || fd < 0) {
+        return 0;
+    }
+    while (true) {
+        int cfd = accept(fd, nullptr, nullptr);
+        if (cfd < 0) {
+            break;
+        }
+        char req[256] = {};
+        ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+        if (n > 0) {
+            req[n] = '\0';
+            char *nl = strpbrk(req, "\r\n");
+            if (nl) *nl = '\0';
+            char resp[256] = {};
+            self->handle_ctl_line(req, resp, sizeof(resp));
+            size_t rlen = strlen(resp);
+            size_t off = 0;
+            while (off < rlen) {
+                ssize_t w = send(cfd, resp + off, rlen - off, MSG_NOSIGNAL);
+                if (w <= 0) break;
+                off += static_cast<size_t>(w);
+            }
+        }
+        close(cfd);
+    }
+    return 0;
+}
+
 void Compositor::restore_default_cursor() {
     bool was_custom = cursor_client_controlled_ || cursor_surface_ != nullptr || !cursor_.visible();
     cursor_surface_ = nullptr;
@@ -1999,6 +2236,7 @@ void Compositor::destroy() {
 
     clear_input_sources();
     clear_output_fd_sources();
+    destroy_ctl_socket();
     if (input_hotplug_source_) {
         wl_event_source_remove(input_hotplug_source_);
         input_hotplug_source_ = nullptr;

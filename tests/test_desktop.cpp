@@ -5,6 +5,7 @@
 #include "compositor.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "live_sync.hpp"
 #include "lock_screen.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
@@ -2069,6 +2070,76 @@ void test_virtual_desktops_and_task_view() {
     rmdir(tmp_dir);
 }
 
+void test_live_config_sync() {
+    char tmp_dir[] = "/tmp/brisa-live-sync-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    ui::String rt_dir = ui::String::format("%s/rt", tmp_dir);
+    ui::String etc_dir = ui::String::format("%s/etc", tmp_dir);
+    assert(mkdir(rt_dir.c_str(), 0700) == 0);
+    assert(mkdir(etc_dir.c_str(), 0700) == 0);
+    ui::String auth_path = ui::String::format("%s/brisa-auth.conf", etc_dir.c_str());
+
+    desktop::LiveConfigWatcher watcher;
+    assert(watcher.open(rt_dir.c_str(), auth_path.c_str(), nullptr));
+    assert(watcher.is_open() && watcher.fd() >= 0);
+
+    ui::String theme_p = ui::String::format("%s/theme.conf", rt_dir.c_str());
+    ui::String wp_p = ui::String::format("%s/wallpaper.conf", rt_dir.c_str());
+    ui::String sc_p = ui::String::format("%s/brisa-settings.conf", rt_dir.c_str());
+
+    auto write_atomic = [](const char *dst, const char *txt) {
+        ui::String tmp = ui::String::format("%s.tmp", dst);
+        FILE *f = fopen(tmp.c_str(), "w");
+        assert(f != nullptr);
+        fputs(txt, f);
+        fclose(f);
+        assert(rename(tmp.c_str(), dst) == 0);
+    };
+
+    write_atomic(theme_p.c_str(), "dark\n");
+    write_atomic(wp_p.c_str(), "mode=fit\npath=/usr/share/wallpapers/custom.png\ncolor=#112233\naccent=#ff5500\n");
+    write_atomic(sc_p.c_str(), "[locale]\nlang=es\n[notifications]\ndnd=true\n[a11y]\ntext_scale=1.25\nreduced_motion=true\n");
+    write_atomic(auth_path.c_str(), "brisa:Matias::\n");
+
+    struct pollfd pfd{};
+    pfd.fd = watcher.fd();
+    pfd.events = POLLIN;
+    assert(poll(&pfd, 1, 200) == 1);
+
+    uint32_t mask = watcher.drain_changed_mask();
+    assert((mask & desktop::LIVE_CHANGE_THEME) != 0);
+    assert((mask & desktop::LIVE_CHANGE_WALLPAPER) != 0);
+    assert((mask & desktop::LIVE_CHANGE_SETTINGS) != 0);
+    assert((mask & desktop::LIVE_CHANGE_AUTH) != 0);
+
+    ui::ThemeMode tm = ui::ThemeMode::Light;
+    assert(desktop::parse_theme_conf(theme_p.c_str(), &tm) && tm == ui::ThemeMode::Dark);
+
+    desktop::WallpaperConfState wc;
+    assert(desktop::parse_wallpaper_conf(wp_p.c_str(), &wc));
+    assert(wc.has_mode && wc.mode == desktop::WallpaperMode::Fit);
+    assert(wc.has_path && wc.path == "/usr/share/wallpapers/custom.png");
+    assert(wc.has_color && wc.color.r == 0x11 && wc.color.g == 0x22 && wc.color.b == 0x33);
+    assert(wc.has_accent && wc.accent.r == 0xff && wc.accent.g == 0x55 && wc.accent.b == 0x00);
+
+    desktop::BrisaSettingsConfState sc;
+    assert(desktop::parse_brisa_settings_conf(sc_p.c_str(), &sc));
+    assert(sc.has_lang && sc.lang == "es");
+    assert(sc.has_dnd && sc.dnd);
+    assert(sc.has_reduced_motion && sc.reduced_motion);
+    assert(sc.has_text_scale && sc.text_scale > 1.24f && sc.text_scale < 1.26f);
+
+    watcher.close();
+    unlink(theme_p.c_str());
+    unlink(wp_p.c_str());
+    unlink(sc_p.c_str());
+    unlink(auth_path.c_str());
+    rmdir(rt_dir.c_str());
+    rmdir(etc_dir.c_str());
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -2085,6 +2156,7 @@ int main() {
     test_quick_settings_and_system_controls();
     test_session_lock_and_auth();
     test_virtual_desktops_and_task_view();
+    test_live_config_sync();
     printf("[PASS] test_desktop\n");
     return 0;
 }

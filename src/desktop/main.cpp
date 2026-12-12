@@ -1,9 +1,11 @@
+#include "a11y.hpp"
 #include "alt_tab.hpp"
 #include "app.hpp"
 #include "app_registry.hpp"
 #include "auth.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "live_sync.hpp"
 #include "lock_screen.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
@@ -1010,11 +1012,7 @@ int main(int argc, char **argv) {
     };
     tv_view->on_request_close = [&]() { schedule_close_task_view(); };
 
-    auto apply_theme_all = [&](ui::ThemeMode mode) {
-        ui::set_theme(mode);
-        sys_ctrl.save_theme_mode(mode);
-        desktop_view->on_theme_changed(mode);
-        lock_client.on_theme_changed(mode);
+    auto invalidate_all_surfaces = [&]() {
         bg_host.invalidate_all();
         bar_host.invalidate_all();
         start_host.invalidate_all();
@@ -1026,6 +1024,178 @@ int main(int argc, char **argv) {
         sync_quick_settings();
         qs_host.invalidate_all();
     };
+
+    auto apply_theme_all = [&](ui::ThemeMode mode) {
+        ui::set_theme(mode);
+        sys_ctrl.save_theme_mode(mode);
+        desktop_view->on_theme_changed(mode);
+        lock_client.on_theme_changed(mode);
+        invalidate_all_surfaces();
+    };
+
+    ui::String runtime_dir;
+    {
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        runtime_dir = (rt && rt[0]) ? rt : "/tmp";
+    }
+    ui::String user_apps_dir;
+    {
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            user_apps_dir = ui::String::format("%s/.local/share/apps", home);
+        }
+    }
+
+    auto apply_live_changes = [&](uint32_t mask) {
+        if (mask == desktop::LIVE_CHANGE_NONE) return;
+        bool redraw = false;
+
+        if (mask & desktop::LIVE_CHANGE_THEME) {
+            ui::String tp = ui::String::format("%s/theme.conf", runtime_dir.c_str());
+            ui::ThemeMode next_mode = ui::active_theme_mode();
+            if (desktop::parse_theme_conf(tp.c_str(), &next_mode) &&
+                next_mode != ui::active_theme_mode()) {
+                if (next_mode == ui::ThemeMode::HighContrast) {
+                    ui::set_theme(next_mode);
+                } else {
+                    ui::set_theme(next_mode, ui::active_theme().accent);
+                }
+                desktop_view->on_theme_changed(next_mode);
+                lock_client.on_theme_changed(next_mode);
+                redraw = true;
+            }
+        }
+
+        if (mask & desktop::LIVE_CHANGE_WALLPAPER) {
+            ui::String wp = ui::String::format("%s/wallpaper.conf", runtime_dir.c_str());
+            desktop::WallpaperConfState wcs;
+            if (desktop::parse_wallpaper_conf(wp.c_str(), &wcs)) {
+                if (wcs.has_accent && wcs.accent.to_argb() != ui::active_theme().accent.to_argb()) {
+                    ui::set_accent_color(wcs.accent);
+                    redraw = true;
+                }
+                if (wcs.has_color &&
+                    wcs.color.to_argb() != desktop_view->wallpaper().solid_color().to_argb()) {
+                    desktop_view->wallpaper().set_solid_color(wcs.color);
+                    redraw = true;
+                }
+                if (wcs.has_mode && wcs.mode != desktop_view->wallpaper().mode()) {
+                    desktop_view->wallpaper().set_mode(wcs.mode);
+                    redraw = true;
+                }
+                if (wcs.has_path) {
+                    if (wcs.path.empty()) {
+                        if (desktop_view->wallpaper().has_custom_file()) {
+                            desktop_view->wallpaper().use_theme_default(ui::active_theme_mode());
+                            redraw = true;
+                        }
+                    } else if (strcmp(wcs.path.c_str(),
+                                      desktop_view->wallpaper().path().c_str()) != 0) {
+                        if (!desktop_view->wallpaper().load_file(wcs.path.c_str())) {
+                            desktop_view->wallpaper().use_theme_default(ui::active_theme_mode());
+                        }
+                        redraw = true;
+                    }
+                }
+            }
+        }
+
+        if (mask & (desktop::LIVE_CHANGE_PINS | desktop::LIVE_CHANGE_APPS)) {
+            if (mask & desktop::LIVE_CHANGE_APPS) {
+                app_registry.load_defaults();
+                build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
+                taskbar->set_known_apps(known_apps);
+                populate_desktop_icons(*desktop_view, app_registry, ui::i18n().current_locale());
+                sync_start_apps();
+                redraw = true;
+            }
+            if (mask & desktop::LIVE_CHANGE_PINS) {
+                desktop::PinStore next_pins;
+                if (next_pins.load_file(pins_path.c_str())) {
+                    pin_store = ui::move(next_pins);
+                    ui::Vec<ui::String> pids;
+                    for (size_t i = 0; i < pin_store.count(); i++) {
+                        pids.push_back(pin_store.at(i));
+                    }
+                    taskbar->set_pinned_ids(pids);
+                    sync_start_apps();
+                    redraw = true;
+                }
+            }
+        }
+
+        if (mask & desktop::LIVE_CHANGE_DISPLAY) {
+            sys_ctrl.refresh_brightness();
+            sync_quick_settings();
+            redraw = true;
+        }
+
+        if (mask & desktop::LIVE_CHANGE_SETTINGS) {
+            ui::String sp = ui::String::format("%s/brisa-settings.conf", runtime_dir.c_str());
+            desktop::BrisaSettingsConfState sc;
+            if (desktop::parse_brisa_settings_conf(sp.c_str(), &sc)) {
+                if (sc.has_lang && strcmp(sc.lang.c_str(), ui::i18n().current_locale()) != 0) {
+                    ui::i18n().set_locale(sc.lang.c_str());
+                    build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
+                    taskbar->set_known_apps(known_apps);
+                    populate_desktop_icons(*desktop_view, app_registry,
+                                           ui::i18n().current_locale());
+                    sync_start_apps();
+                    redraw = true;
+                }
+                if (sc.has_dnd && sc.dnd != notify_store.dnd()) {
+                    notify_store.set_dnd(sc.dnd);
+                    redraw = true;
+                }
+                if (sc.has_reduced_motion && sc.reduced_motion != ui::a11y().reduced_motion()) {
+                    ui::a11y().set_reduced_motion(sc.reduced_motion);
+                }
+                if (sc.has_focus_ring &&
+                    sc.focus_ring != ui::a11y().always_show_focus_ring()) {
+                    ui::a11y().set_always_show_focus_ring(sc.focus_ring);
+                    redraw = true;
+                }
+                if (sc.has_text_scale) {
+                    int32_t cur_pct = static_cast<int32_t>(ui::a11y().text_scale() * 100.0f + 0.5f);
+                    int32_t next_pct = static_cast<int32_t>(sc.text_scale * 100.0f + 0.5f);
+                    if (cur_pct != next_pct) {
+                        ui::a11y().set_text_scale(sc.text_scale);
+                        redraw = true;
+                    }
+                }
+            }
+        }
+
+        if (mask & desktop::LIVE_CHANGE_AUTH) {
+            auth_backend.load_default(auth_file_path);
+            if (auth_backend.user_count() > 0 && auth_backend.user_at(0)) {
+                current_user = auth_backend.user_at(0)->username;
+                start_view->set_username(current_user.c_str());
+            }
+        }
+
+        if (redraw) {
+            invalidate_all_surfaces();
+            app.flush();
+            if (verbose) {
+                printf("[OK] desktop-shell: live-sync mask=0x%x\n", mask);
+                fflush(stdout);
+            }
+        }
+    };
+
+    desktop::LiveConfigWatcher live_watcher;
+    uint32_t live_fd_watch = 0;
+    if (live_watcher.open(runtime_dir.c_str(), auth_file_path,
+                          user_apps_dir.empty() ? nullptr : user_apps_dir.c_str())) {
+        live_fd_watch = app.loop().add_fd(
+            live_watcher.fd(), POLLIN, [&live_watcher, &apply_live_changes](short) {
+                uint32_t changed = live_watcher.drain_changed_mask();
+                if (changed != desktop::LIVE_CHANGE_NONE) {
+                    apply_live_changes(changed);
+                }
+            });
+    }
 
     auto trigger_lock = [&](desktop::LockMode mode) {
         close_start_menu();
@@ -1330,6 +1500,11 @@ int main(int argc, char **argv) {
         app.loop().cancel_timer(toast_timer_id);
         toast_timer_id = 0;
     }
+    if (live_fd_watch != 0) {
+        app.loop().remove_fd(live_fd_watch);
+        live_fd_watch = 0;
+    }
+    live_watcher.close();
     if (notify_fd_watch != 0) {
         app.loop().remove_fd(notify_fd_watch);
         notify_fd_watch = 0;
