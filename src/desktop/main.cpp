@@ -136,6 +136,72 @@ void ensure_parent_dir(const char *file_path) {
     mkdir(buf, 0755);
 }
 
+void update_user_settings_kv(const char *const *keys, const char *const *vals, size_t count) {
+    ui::String path = default_user_settings_path();
+    if (path.empty() || !keys || !vals || count == 0) {
+        return;
+    }
+    ensure_parent_dir(path.c_str());
+
+    ui::Vec<ui::String> lines;
+    FILE *in = fopen(path.c_str(), "r");
+    if (in) {
+        char buf[1024];
+        while (fgets(buf, sizeof(buf), in)) {
+            size_t len = strlen(buf);
+            while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) {
+                buf[--len] = '\0';
+            }
+            lines.push_back(ui::String(buf));
+        }
+        fclose(in);
+    }
+
+    for (size_t k = 0; k < count; k++) {
+        if (!keys[k] || !vals[k]) {
+            continue;
+        }
+        size_t klen = strlen(keys[k]);
+        ui::String entry = ui::String::format("%s = %s", keys[k], vals[k]);
+        bool replaced = false;
+        for (size_t i = 0; i < lines.size(); i++) {
+            const char *s = lines[i].c_str();
+            while (*s == ' ' || *s == '\t') {
+                s++;
+            }
+            if (strncmp(s, keys[k], klen) == 0) {
+                const char *after = s + klen;
+                while (*after == ' ' || *after == '\t') {
+                    after++;
+                }
+                if (*after == '=') {
+                    lines[i] = entry;
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+        if (!replaced) {
+            lines.push_back(entry);
+        }
+    }
+
+    ui::String tmp = ui::String::format("%s.tmp.%d", path.c_str(), static_cast<int>(getpid()));
+    FILE *out = fopen(tmp.c_str(), "w");
+    if (!out) {
+        return;
+    }
+    for (size_t i = 0; i < lines.size(); i++) {
+        fputs(lines[i].c_str(), out);
+        fputc('\n', out);
+    }
+    if (fclose(out) == 0) {
+        rename(tmp.c_str(), path.c_str());
+    } else {
+        unlink(tmp.c_str());
+    }
+}
+
 void build_taskbar_specs(const desktop::AppRegistry &reg, const char *lang,
                          ui::Vec<desktop::TaskbarAppSpec> &specs) {
     specs.clear();
@@ -1130,6 +1196,16 @@ int main(int argc, char **argv) {
     auto apply_theme_all = [&](ui::ThemeMode mode) {
         ui::set_theme(mode);
         sys_ctrl.save_theme_mode(mode);
+        if (mode == ui::ThemeMode::HighContrast) {
+            const char *k[] = {"appearance.theme"};
+            const char *v[] = {theme_name(mode)};
+            update_user_settings_kv(k, v, 1);
+        } else {
+            const char *tname = theme_name(mode);
+            const char *k[] = {"appearance.theme", "appearance.last_base_theme"};
+            const char *v[] = {tname, tname};
+            update_user_settings_kv(k, v, 2);
+        }
         desktop_view->on_theme_changed(mode);
         lock_client.on_theme_changed(mode);
         invalidate_all_surfaces();
@@ -1157,11 +1233,7 @@ int main(int argc, char **argv) {
             ui::ThemeMode next_mode = ui::active_theme_mode();
             if (desktop::parse_theme_conf(tp.c_str(), &next_mode) &&
                 next_mode != ui::active_theme_mode()) {
-                if (next_mode == ui::ThemeMode::HighContrast) {
-                    ui::set_theme(next_mode);
-                } else {
-                    ui::set_theme(next_mode, ui::active_theme().accent);
-                }
+                ui::set_theme(next_mode);
                 desktop_view->on_theme_changed(next_mode);
                 lock_client.on_theme_changed(next_mode);
                 redraw = true;
@@ -1240,6 +1312,17 @@ int main(int argc, char **argv) {
             ui::String sp = ui::String::format("%s/brisa-settings.conf", runtime_dir.c_str());
             desktop::BrisaSettingsConfState sc;
             if (desktop::parse_brisa_settings_conf(sp.c_str(), &sc)) {
+                if (sc.has_theme && sc.theme != ui::active_theme_mode()) {
+                    ui::set_theme(sc.theme);
+                    desktop_view->on_theme_changed(sc.theme);
+                    lock_client.on_theme_changed(sc.theme);
+                    redraw = true;
+                }
+                if (sc.has_accent && ui::active_theme_mode() != ui::ThemeMode::HighContrast &&
+                    sc.accent.to_argb() != ui::active_theme().accent.to_argb()) {
+                    ui::set_accent_color(sc.accent);
+                    redraw = true;
+                }
                 if (sc.has_lang && strcmp(sc.lang.c_str(), ui::i18n().current_locale()) != 0) {
                     ui::i18n().set_locale(sc.lang.c_str());
                     build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
@@ -1344,10 +1427,17 @@ int main(int argc, char **argv) {
     qs_view->on_request_theme = [&](ui::ThemeMode mode) { apply_theme_all(mode); };
     qs_view->on_toggle_dnd = [&](bool dnd) {
         notify_store.set_dnd(dnd);
+        const char *k[] = {"notifications.dnd"};
+        const char *v[] = {dnd ? "true" : "false"};
+        update_user_settings_kv(k, v, 1);
         sync_quick_settings();
     };
     qs_view->on_brightness_changed = [&](int32_t pct) {
         sys_ctrl.set_brightness(pct);
+        ui::String bstr = ui::String::format("%d", sys_ctrl.brightness_percent());
+        const char *k[] = {"display.brightness"};
+        const char *v[] = {bstr.c_str()};
+        update_user_settings_kv(k, v, 1);
         sync_quick_settings();
     };
     qs_view->on_volume_changed = [&](int32_t pct) {
