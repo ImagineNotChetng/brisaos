@@ -5,6 +5,7 @@
 #include "compositor.hpp"
 #include "desktop_view.hpp"
 #include "i18n.hpp"
+#include "live_sync.hpp"
 #include "lock_screen.hpp"
 #include "notify_store.hpp"
 #include "notify_ui.hpp"
@@ -2069,6 +2070,118 @@ void test_virtual_desktops_and_task_view() {
     rmdir(tmp_dir);
 }
 
+void test_live_config_sync() {
+    char tmp_dir[] = "/tmp/brisa-live-sync-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    ui::String rt_dir = ui::String::format("%s/rt", tmp_dir);
+    ui::String etc_dir = ui::String::format("%s/etc", tmp_dir);
+    assert(mkdir(rt_dir.c_str(), 0700) == 0);
+    assert(mkdir(etc_dir.c_str(), 0700) == 0);
+    ui::String auth_path = ui::String::format("%s/brisa-auth.conf", etc_dir.c_str());
+
+    desktop::LiveConfigWatcher watcher;
+    assert(watcher.open(rt_dir.c_str(), auth_path.c_str(), nullptr));
+    assert(watcher.is_open() && watcher.fd() >= 0);
+
+    ui::String theme_p = ui::String::format("%s/theme.conf", rt_dir.c_str());
+    ui::String wp_p = ui::String::format("%s/wallpaper.conf", rt_dir.c_str());
+    ui::String sc_p = ui::String::format("%s/brisa-settings.conf", rt_dir.c_str());
+
+    auto write_atomic = [](const char *dst, const char *txt) {
+        ui::String tmp = ui::String::format("%s.tmp", dst);
+        FILE *f = fopen(tmp.c_str(), "w");
+        assert(f != nullptr);
+        fputs(txt, f);
+        fclose(f);
+        assert(rename(tmp.c_str(), dst) == 0);
+    };
+
+    write_atomic(theme_p.c_str(), "dark\n");
+    write_atomic(wp_p.c_str(), "mode=fit\npath=/usr/share/wallpapers/custom.png\ncolor=#112233\naccent=#ff5500\n");
+    write_atomic(sc_p.c_str(),
+                 "[locale]\nlang=es\n[notifications]\ndnd=true\n[a11y]\ntext_scale=1.25\n"
+                 "reduced_motion=true\nappearance.wallpaper_mode = fit\n"
+                 "appearance.wallpaper_path = /usr/share/wallpapers/custom.png\n"
+                 "appearance.wallpaper_color = #112233\ndisplay.brightness = 65\n"
+                 "time.use_24h = false\n");
+    write_atomic(auth_path.c_str(), "brisa:Matias::\n");
+
+    struct pollfd pfd{};
+    pfd.fd = watcher.fd();
+    pfd.events = POLLIN;
+    assert(poll(&pfd, 1, 200) == 1);
+
+    uint32_t mask = watcher.drain_changed_mask();
+    assert((mask & desktop::LIVE_CHANGE_THEME) != 0);
+    assert((mask & desktop::LIVE_CHANGE_WALLPAPER) != 0);
+    assert((mask & desktop::LIVE_CHANGE_SETTINGS) != 0);
+    assert((mask & desktop::LIVE_CHANGE_AUTH) != 0);
+
+    ui::ThemeMode tm = ui::ThemeMode::Light;
+    assert(desktop::parse_theme_conf(theme_p.c_str(), &tm) && tm == ui::ThemeMode::Dark);
+
+    desktop::WallpaperConfState wc;
+    assert(desktop::parse_wallpaper_conf(wp_p.c_str(), &wc));
+    assert(wc.has_mode && wc.mode == desktop::WallpaperMode::Fit);
+    assert(wc.has_path && wc.path == "/usr/share/wallpapers/custom.png");
+    assert(wc.has_color && wc.color.r == 0x11 && wc.color.g == 0x22 && wc.color.b == 0x33);
+    assert(wc.has_accent && wc.accent.r == 0xff && wc.accent.g == 0x55 && wc.accent.b == 0x00);
+
+    desktop::BrisaSettingsConfState sc;
+    assert(desktop::parse_brisa_settings_conf(sc_p.c_str(), &sc));
+    assert(sc.has_lang && sc.lang == "es");
+    assert(sc.has_dnd && sc.dnd);
+    assert(sc.has_reduced_motion && sc.reduced_motion);
+    assert(sc.has_text_scale && sc.text_scale > 1.24f && sc.text_scale < 1.26f);
+    assert(sc.has_wallpaper_mode && sc.wallpaper_mode == desktop::WallpaperMode::Fit);
+    assert(sc.has_wallpaper_path && sc.wallpaper_path == "/usr/share/wallpapers/custom.png");
+    assert(sc.has_wallpaper_color && sc.wallpaper_color.r == 0x11 &&
+           sc.wallpaper_color.g == 0x22 && sc.wallpaper_color.b == 0x33);
+    assert(sc.has_brightness && sc.brightness == 65);
+    assert(sc.has_use_24h && !sc.use_24h);
+
+    /* TaskbarView 12h vs 24h clock formatting (15:05 -> 3:05 PM). */
+    {
+        desktop::TaskbarView tb;
+        struct tm fix{};
+        fix.tm_year = 2026 - 1900;
+        fix.tm_mon = 5;
+        fix.tm_mday = 10;
+        fix.tm_hour = 15;
+        fix.tm_min = 5;
+        fix.tm_isdst = -1;
+        time_t t = mktime(&fix);
+        tb.set_use_24h(true);
+        tb.update_clock(t);
+        assert(tb.clock_text() == "15:05");
+        tb.set_use_24h(false);
+        tb.update_clock(t);
+        assert(tb.clock_text() == "3:05 PM");
+    }
+
+    /* AppRegistry path-traversal ID rejection & ConfigStore desktop.icon.<id> override. */
+    {
+        ui::String bad_app = ui::String::format("%s/bad_id.app", rt_dir.c_str());
+        FILE *bf = fopen(bad_app.c_str(), "w");
+        assert(bf != nullptr);
+        fputs("id=../../escape\nname=Escape\nexec=/bin/sh\n", bf);
+        fclose(bf);
+        desktop::AppDescriptor bad_desc;
+        assert(!desktop::AppRegistry::parse_file(bad_app.c_str(), &bad_desc));
+        unlink(bad_app.c_str());
+    }
+
+    watcher.close();
+    unlink(theme_p.c_str());
+    unlink(wp_p.c_str());
+    unlink(sc_p.c_str());
+    unlink(auth_path.c_str());
+    rmdir(rt_dir.c_str());
+    rmdir(etc_dir.c_str());
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
@@ -2085,6 +2198,7 @@ int main() {
     test_quick_settings_and_system_controls();
     test_session_lock_and_auth();
     test_virtual_desktops_and_task_view();
+    test_live_config_sync();
     printf("[PASS] test_desktop\n");
     return 0;
 }

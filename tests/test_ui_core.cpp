@@ -7,6 +7,7 @@
 #include "compositor.hpp"
 #include "loop.hpp"
 #include "output.hpp"
+#include "widget.hpp"
 
 #include <assert.h>
 #include <linux/input-event-codes.h>
@@ -659,12 +660,43 @@ void test_wayland_client_csd_fallback() {
     rmdir(tmp_dir);
 }
 
+void test_paint_context_empty_push_clip() {
+    uint32_t fb[160 * 60];
+    for (size_t i = 0; i < 160u * 60u; i++) {
+        fb[i] = gfx::Color::rgb(10, 20, 30).to_argb();
+    }
+    gfx::Canvas canvas(fb, 160, 60);
+    ui::PaintContext ctx(canvas, 120u, gfx::Rect{100, 10, 50, 40});
+    gfx::Rect initial_logical = ctx.clip_logical();
+    gfx::Rect initial_phys = canvas.clip();
+    assert(initial_phys.x == 100 && initial_phys.y == 10 && initial_phys.w == 50 &&
+           initial_phys.h == 40);
+
+    /* Disjoint sub-clip returns false without corrupting the active clip or depth stack. */
+    assert(!ctx.push_clip(gfx::Rect{0, 10, 80, 40}));
+    assert(ctx.clip_logical().x == initial_logical.x);
+    assert(ctx.clip_logical().y == initial_logical.y);
+    assert(ctx.clip_logical().w == initial_logical.w);
+    assert(ctx.clip_logical().h == initial_logical.h);
+    assert(canvas.clip().x == initial_phys.x && canvas.clip().y == initial_phys.y &&
+           canvas.clip().w == initial_phys.w && canvas.clip().h == initial_phys.h);
+
+    /* Intersecting push/pop and subsequent draw still target the active partial clip. */
+    assert(ctx.push_clip(gfx::Rect{110, 15, 30, 20}));
+    ctx.fill_rect(gfx::Rect{100, 10, 50, 40}, gfx::Color::rgb(200, 80, 40));
+    ctx.pop_clip();
+
+    assert(fb[15 * 160 + 110] == gfx::Color::rgb(200, 80, 40).to_argb());
+    assert(fb[10 * 160 + 100] == gfx::Color::rgb(10, 20, 30).to_argb());
+}
+
 } // namespace
 
 int main() {
     test_vec_and_string();
     test_callback();
     test_damage_tracker();
+    test_paint_context_empty_push_clip();
     test_event_loop_timers_and_fds();
     test_wayland_client_window_and_input();
     test_wayland_client_csd_fallback();

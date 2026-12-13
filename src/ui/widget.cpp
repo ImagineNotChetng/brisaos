@@ -54,14 +54,22 @@ bool PaintContext::push_clip(gfx::Rect logical_rect) {
     if (clip_depth_ >= MAX_CLIP_DEPTH) {
         return false;
     }
+    gfx::Rect next_logical = clip_logical_.intersect(logical_rect);
+    if (next_logical.empty()) {
+        return false;
+    }
+    gfx::Rect pr = to_phys_rect(logical_rect);
+    gfx::Rect next_phys = canvas_.clip().intersect(pr);
+    if (next_phys.empty()) {
+        return false;
+    }
     phys_clip_stack_[clip_depth_] = canvas_.clip();
     logical_clip_stack_[clip_depth_] = clip_logical_;
     clip_depth_++;
 
-    clip_logical_ = clip_logical_.intersect(logical_rect);
-    gfx::Rect pr = to_phys_rect(logical_rect);
-    canvas_.intersect_clip(pr);
-    return !canvas_.clip().empty();
+    clip_logical_ = next_logical;
+    canvas_.set_clip(next_phys);
+    return true;
 }
 
 void PaintContext::pop_clip() {

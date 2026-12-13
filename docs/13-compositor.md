@@ -271,3 +271,17 @@ compositor [-d /dev/dri/card0] [-m WxH[@HZ]] [-o [NAME:]WxH[@HZ][+X+Y]] [-S [NAM
 - **Headless QEMU third-party client test (`scripts/test-thirdparty.sh`, `make test`):** boots BrisaOS with `virtio-gpu`, launches unmodified `/bin/havoc /bin/sh` against `/bin/compositor` at both `100%` (`800x600`) and `150%` HiDPI (`1280x800`), verifies SSD titlebar + accent border + terminal prompt rendering via QEMU `screendump`, injects real PS/2 keyboard input (including Shift modifiers) through `evdev` → `compositor` → `wl_keyboard`/XKB → `havoc`/`libxkbcommon` → PTY → `/bin/sh` (`TERM=xterm-256color`), and confirms clean `Alt+F4` (`xdg_toplevel.close`) teardown.
 - **Headless QEMU compositor-service & VT switch test (`scripts/test-compositor-service.sh`, `make test`):** boots QEMU with `virtio-gpu` without `nogfx`, verifying that `init` skips `tty1` and supervises `/bin/compositor -R` on `/dev/tty1`, exports `WAYLAND_DISPLAY=wayland-0`, connects a Wayland client automatically, keeps `tty2`/`tty3` active, switches cleanly to `tty2` via `Ctrl+Alt+F2` (dropping DRM master and revealing `fbcon` for shell commands), and switches back to `tty1` via `Alt+F1` (re-acquiring DRM master and repainting the surviving client).
 - **Boot & environment tests (`scripts/boot-test.sh`, `scripts/test-env.sh`):** verify `XDG_RUNTIME_DIR=/run/user/0` (`0700`), `/bin/compositor`, and `/bin/havoc -v`.
+
+---
+
+## Runtime Control Socket & Keymap Reload (`compositor-ctl.sock`, ADR 0020)
+
+Per [ADR 0020](decisions/0020-settings-live-sync.md), `comp::Compositor` binds `$XDG_RUNTIME_DIR/compositor-ctl.sock` (`chmod 0600`) inside its `wl_event_loop` (~0% idle CPU) to apply live runtime configuration changes without restarting active client sessions:
+
+- `SET_OUTPUT_SCALE <id|name|0> <pct>`: converts percentage (`100..400`) to `scale_120` and calls `set_output_scale()`.
+- `SET_OUTPUT_POS <id|name|0> <x> <y>`: calls `set_output_position()`.
+- `SET_KEYMAP <name|path>`: invokes `Compositor::set_keymap()`, reloads `gfx_keymap`, and broadcasts updated `wl_keyboard.keymap` memfds to bound keyboard resources.
+- `SET_REPEAT <rate> <delay>`: invokes `set_key_repeat()` and sends updated `wl_keyboard.repeat_info`.
+- `GET_STATE`: reports active keymap name, repeat rate/delay, and output count.
+
+Covered in `tests/test_compositor.cpp` (`test_compositor_ctl_socket`) and QEMU (`scripts/test-settings.sh`).

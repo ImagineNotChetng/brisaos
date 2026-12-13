@@ -537,6 +537,8 @@ class App {
     void arm_key_repeat(uint32_t keycode, uint32_t serial);
     void emit_key_event(KeyEventKind kind, uint32_t keycode, bool repeat, uint32_t serial,
                         uint32_t time_ms);
+    bool ensure_default_cursor();
+    void destroy_default_cursor();
 
     /* Static Wayland registry/seat/pointer/keyboard/output/wm_base callbacks. */
     static void on_registry_global(void *data, struct wl_registry *reg, uint32_t name,
@@ -612,6 +614,15 @@ class App {
     int32_t last_click_x_;
     int32_t last_click_y_;
     uint8_t click_count_;
+
+    struct wl_surface *cursor_surface_;
+    struct wl_shm_pool *cursor_pool_;
+    struct wl_buffer *cursor_buffer_;
+    int cursor_fd_;
+    uint32_t *cursor_pixels_;
+    size_t cursor_byte_size_;
+    int32_t cursor_hot_x_;
+    int32_t cursor_hot_y_;
 
     Vec<OutputInfo *> outputs_;
     Vec<Window *> windows_;

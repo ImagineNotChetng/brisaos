@@ -5627,6 +5627,77 @@ void test_linux_dmabuf_protocol() {
     printf("[PASS] test_linux_dmabuf_protocol\n");
 }
 
+void ctl_send_line(const char *sock_path, const char *cmd, char *out_buf, size_t out_cap) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(fd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(strlen(sock_path) < sizeof(addr.sun_path));
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+    assert(connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+    size_t len = strlen(cmd);
+    assert(send(fd, cmd, len, 0) == static_cast<ssize_t>(len));
+    ssize_t n = recv(fd, out_buf, out_cap - 1, 0);
+    assert(n > 0);
+    out_buf[n] = '\0';
+    close(fd);
+}
+
+void test_compositor_ctl_socket() {
+    char tmp_dir[] = "/tmp/brisa-comp-ctl-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput h1, h2;
+    assert(h1.init(1280, 800, 60, "OUT-1"));
+    assert(h2.init(800, 600, 60, "OUT-2"));
+
+    comp::CompositorConfig cfg{};
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+    cfg.keymap_name = "share/keymaps/us.map";
+
+    comp::Compositor compositor;
+    assert(compositor.init(h1.output(), cfg, 0, 0, comp::SCALE_100));
+    assert(compositor.add_output(h2.output(), 1280, 0, comp::SCALE_100) == 2);
+    assert(compositor.ctl_socket_path()[0] != '\0');
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        char resp[256];
+        ctl_send_line(compositor.ctl_socket_path(), "SET_OUTPUT_SCALE OUT-1 150\n", resp,
+                      sizeof(resp));
+        assert(strncmp(resp, "OK scale=150", 12) == 0);
+
+        ctl_send_line(compositor.ctl_socket_path(), "SET_OUTPUT_POS OUT-2 1600 100\n", resp,
+                      sizeof(resp));
+        assert(strncmp(resp, "OK pos=1600,100", 15) == 0);
+
+        ctl_send_line(compositor.ctl_socket_path(), "SET_KEYMAP es\n", resp, sizeof(resp));
+        assert(strncmp(resp, "OK keymap=", 10) == 0);
+
+        ctl_send_line(compositor.ctl_socket_path(), "SET_REPEAT 35 280\n", resp, sizeof(resp));
+        assert(strncmp(resp, "OK repeat=35,280", 16) == 0);
+
+        ctl_send_line(compositor.ctl_socket_path(), "GET_STATE\n", resp, sizeof(resp));
+        assert(strstr(resp, "repeat=35,280") != nullptr);
+        _exit(0);
+    }
+
+    assert(pump_until_exit(compositor, pid) == 0);
+    assert(compositor.output_layout(0).scale_120 == comp::SCALE_150);
+    assert(compositor.output_layout(1).x == 1600 && compositor.output_layout(1).y == 100);
+    assert(compositor.repeat_rate() == 35 && compositor.repeat_delay() == 280);
+    assert(strstr(compositor.keymap_name(), "es") != nullptr);
+
+    compositor.destroy();
+    h2.destroy();
+    h1.destroy();
+    rmdir(tmp_dir);
+    printf("[PASS] test_compositor_ctl_socket\n");
+}
+
 } // namespace
 
 int main() {
@@ -5653,6 +5724,7 @@ int main() {
     test_mesa_dlopen_and_fallback();
     test_gl_renderer_operations();
     test_linux_dmabuf_protocol();
+    test_compositor_ctl_socket();
     printf("[OK] all compositor unit tests passed\n");
     return 0;
 }

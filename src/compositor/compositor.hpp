@@ -138,6 +138,11 @@ class Compositor {
     int32_t repeat_rate() const { return repeat_rate_; }
     int32_t repeat_delay() const { return repeat_delay_; }
 
+    /* Loads a new Brisa keymap (.map name or path) and pushes updated XKB keymaps to keyboards. */
+    bool set_keymap(const char *keymap_name);
+    const char *keymap_name() const { return input_.keymap.name; }
+    const char *ctl_socket_path() const { return ctl_sock_path_; }
+
     /* Stacking order, placement, focus, and window management helpers. */
     size_t mapped_surface_count() const { return mapped_surfaces_; }
     uint32_t mapped_surface_id_at(size_t z_index) const;
@@ -802,6 +807,11 @@ class Compositor {
     void restore_default_cursor();
     void apply_cursor_surface();
     void send_keyboard_keymap(struct wl_resource *kbd_res);
+    OutputSlot *find_output_by_spec(const char *spec);
+    void init_ctl_socket();
+    void destroy_ctl_socket();
+    bool handle_ctl_line(const char *line, char *resp, size_t resp_cap);
+    static int on_ctl_readable(int fd, uint32_t mask, void *data);
     void send_keyboard_enter_to(struct wl_resource *kbd_res, SurfaceRecord *surf, uint32_t serial);
     void send_keyboard_modifiers_to_focused(uint32_t serial);
     bool update_modifier_state(uint16_t keycode, int32_t value, bool *out_changed);
@@ -1180,6 +1190,9 @@ class Compositor {
 
     char runtime_dir_[256];
     char socket_name_[64];
+    int ctl_sock_fd_;
+    struct wl_event_source *ctl_sock_source_;
+    char ctl_sock_path_[256];
 
     bool initialized_;
     bool running_;

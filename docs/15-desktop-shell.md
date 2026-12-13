@@ -207,7 +207,7 @@ By default, `init` starts `/bin/desktop-shell` automatically via `/etc/services.
 
 ### Automated Verification
 
-- **Host C++ unit & protocol tests (`make unit-test` → [`tests/test_desktop.cpp`](../tests/test_desktop.cpp)):** runs 13 test suites against `comp::Compositor` + `HeadlessOutput`:
+- **Host C++ unit & protocol tests (`make unit-test` → [`tests/test_desktop.cpp`](../tests/test_desktop.cpp)):** runs 14 test suites against `comp::Compositor` + `HeadlessOutput`:
   - `test_wallpaper_modes_and_rendering`
   - `test_desktop_view_icons_and_interaction`
   - `test_layer_shell_protocol_and_work_area`
@@ -221,4 +221,6 @@ By default, `init` starts `/bin/desktop-shell` automatically via `/etc/services.
   - `test_quick_settings_and_system_controls`
   - `test_session_lock_and_auth`
   - `test_virtual_desktops_and_task_view`
+  - `test_live_config_sync`
+- **Live runtime reload (`src/desktop/live_sync.{hpp,cpp}`, [ADR 0020](decisions/0020-settings-live-sync.md)):** `LiveConfigWatcher` monitors `$XDG_RUNTIME_DIR` (`theme.conf`, `wallpaper.conf`, `desktop-pins.conf`, `display.conf`, `brisa-settings.conf`), `/etc/brisa-auth.conf`, and `$HOME/.local/share/apps` via non-blocking `inotify` attached to `ui::EventLoop::add_fd()`, applying changes immediately when written atomically by `/bin/settings`.
 - **Headless QEMU integration test (`make screenshot-test` / `scripts/test-desktop.sh`):** boots BrisaOS with `virtio-gpu`, runs `/bin/compositor` and `/bin/desktop-shell`, captures QEMU `screendump`s to verify Light wallpaper + desktop icons + taskbar (`800×600`), Dark mode (`--no-icons`), Start menu open/close via click, `Escape`, and `Win` key tap, `notify-send` bottom-right toast (`340×84`), `Win+L` session lock / `Enter` unlock, and `Win+Tab` / `Win+Ctrl+D` / `Win+Ctrl+F4` virtual desktop creation and removal.

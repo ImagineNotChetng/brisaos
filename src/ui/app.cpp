@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <fractional-scale-v1-client-protocol.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,6 +178,93 @@ const struct wl_output_listener *output_listener() {
 void on_toplevel_configure_bounds(void *, struct xdg_toplevel *, int32_t, int32_t) {}
 void on_toplevel_wm_capabilities(void *, struct xdg_toplevel *, struct wl_array *) {}
 void on_popup_repositioned(void *, struct xdg_popup *, uint32_t) {}
+
+struct CursorVec2 {
+    float x;
+    float y;
+};
+
+float cursor_clamp01(float v) {
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+float cursor_polygon_sdf(CursorVec2 p, const CursorVec2 *verts, int count) {
+    float min_d2 = 1e9f;
+    bool inside = false;
+    for (int i = 0, j = count - 1; i < count; j = i++) {
+        CursorVec2 a = verts[j];
+        CursorVec2 b = verts[i];
+        CursorVec2 e{b.x - a.x, b.y - a.y};
+        CursorVec2 w{p.x - a.x, p.y - a.y};
+        float e2 = e.x * e.x + e.y * e.y;
+        float t = e2 > 0.0f ? cursor_clamp01((w.x * e.x + w.y * e.y) / e2) : 0.0f;
+        float dx = w.x - e.x * t;
+        float dy = w.y - e.y * t;
+        float d2 = dx * dx + dy * dy;
+        if (d2 < min_d2) {
+            min_d2 = d2;
+        }
+        bool cond = ((a.y > p.y) != (b.y > p.y)) &&
+                    (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x);
+        if (cond) {
+            inside = !inside;
+        }
+    }
+    float dist = sqrtf(min_d2);
+    return inside ? -dist : dist;
+}
+
+uint8_t cursor_sdf_cov(float d) {
+    float cov = cursor_clamp01(0.5f - d);
+    return static_cast<uint8_t>(cov * 255.0f + 0.5f);
+}
+
+void render_default_arrow_cursor(uint32_t *pixels, int32_t w, int32_t h) {
+    static constexpr CursorVec2 ARROW_VERTS[7] = {
+        {1.5f, 1.5f},
+        {1.5f, 18.2f},
+        {5.6f, 14.4f},
+        {8.6f, 20.6f},
+        {11.0f, 19.4f},
+        {8.0f, 13.4f},
+        {13.8f, 13.2f},
+    };
+    const gfx::Color shadow_col = gfx::Color::rgba(0, 0, 0, 72);
+    const gfx::Color border_col = gfx::Color::rgb(20, 24, 32);
+    const gfx::Color fill_col = gfx::Color::rgb(255, 255, 255);
+
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            CursorVec2 p{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
+            uint32_t px = 0;
+
+            float d_shadow =
+                cursor_polygon_sdf(CursorVec2{p.x - 1.4f, p.y - 1.8f}, ARROW_VERTS, 7) - 1.1f;
+            float shadow_cov = cursor_clamp01((1.6f - d_shadow) / 2.8f);
+            if (shadow_cov > 0.0f) {
+                uint8_t sa = static_cast<uint8_t>(shadow_cov * static_cast<float>(shadow_col.a) +
+                                                  0.5f);
+                if (sa > 0) {
+                    px = gfx::Color::rgba(shadow_col.r, shadow_col.g, shadow_col.b, sa).to_argb();
+                }
+            }
+
+            float d = cursor_polygon_sdf(p, ARROW_VERTS, 7);
+            uint8_t outer_cov = cursor_sdf_cov(d - 1.05f);
+            if (outer_cov > 0) {
+                px = gfx::blend_argb(
+                    px, gfx::Color::rgba(border_col.r, border_col.g, border_col.b, outer_cov));
+            }
+            uint8_t inner_cov = cursor_sdf_cov(d + 0.05f);
+            if (inner_cov > 0) {
+                px = gfx::blend_argb(
+                    px, gfx::Color::rgba(fill_col.r, fill_col.g, fill_col.b, inner_cov));
+            }
+            pixels[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+                premultiply_pixel(px);
+        }
+    }
+}
 
 } // namespace
 
@@ -1565,7 +1653,9 @@ App::App()
       modifiers_(MOD_NONE), repeat_rate_(25), repeat_delay_(400), repeat_timer_id_(0),
       repeat_keycode_(0), repeat_serial_(0), pointer_focus_(nullptr), keyboard_focus_(nullptr),
       pointer_x_(0), pointer_y_(0), last_input_serial_(0), last_click_time_(0), last_click_btn_(0),
-      last_click_x_(0), last_click_y_(0), click_count_(0) {}
+      last_click_x_(0), last_click_y_(0), click_count_(0), cursor_surface_(nullptr),
+      cursor_pool_(nullptr), cursor_buffer_(nullptr), cursor_fd_(-1), cursor_pixels_(nullptr),
+      cursor_byte_size_(0), cursor_hot_x_(1), cursor_hot_y_(1) {}
 
 App::~App() {
     disconnect();
@@ -1622,6 +1712,7 @@ bool App::connect(const char *socket_name) {
 void App::disconnect() {
     cancel_key_repeat();
     loop_.clear_external_fd();
+    destroy_default_cursor();
 
     while (!layer_surfaces_.empty()) {
         LayerSurface *ls = layer_surfaces_.back();
@@ -2241,13 +2332,105 @@ void App::on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) 
 
 void App::on_seat_name(void *, struct wl_seat *, const char *) {}
 
-void App::on_pointer_enter(void *data, struct wl_pointer *, uint32_t serial,
+bool App::ensure_default_cursor() {
+    if (cursor_surface_ && cursor_buffer_) {
+        return true;
+    }
+    if (!compositor_ || !shm_) {
+        return false;
+    }
+    static constexpr int32_t CURSOR_W = 24;
+    static constexpr int32_t CURSOR_H = 24;
+    size_t stride = static_cast<size_t>(CURSOR_W) * sizeof(uint32_t);
+    size_t bytes = stride * static_cast<size_t>(CURSOR_H);
+
+    int fd = create_shm_file(bytes);
+    if (fd < 0) {
+        return false;
+    }
+    void *mem = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+    auto *pixels = static_cast<uint32_t *>(mem);
+    render_default_arrow_cursor(pixels, CURSOR_W, CURSOR_H);
+
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm_, fd, static_cast<int32_t>(bytes));
+    if (!pool) {
+        munmap(mem, bytes);
+        close(fd);
+        return false;
+    }
+    struct wl_buffer *buffer =
+        wl_shm_pool_create_buffer(pool, 0, CURSOR_W, CURSOR_H, static_cast<int32_t>(stride),
+                                  WL_SHM_FORMAT_ARGB8888);
+    if (!buffer) {
+        wl_shm_pool_destroy(pool);
+        munmap(mem, bytes);
+        close(fd);
+        return false;
+    }
+    struct wl_surface *surf = wl_compositor_create_surface(compositor_);
+    if (!surf) {
+        wl_buffer_destroy(buffer);
+        wl_shm_pool_destroy(pool);
+        munmap(mem, bytes);
+        close(fd);
+        return false;
+    }
+
+    cursor_fd_ = fd;
+    cursor_pixels_ = pixels;
+    cursor_byte_size_ = bytes;
+    cursor_pool_ = pool;
+    cursor_buffer_ = buffer;
+    cursor_surface_ = surf;
+    cursor_hot_x_ = 1;
+    cursor_hot_y_ = 1;
+
+    wl_surface_attach(cursor_surface_, cursor_buffer_, 0, 0);
+    wl_surface_damage(cursor_surface_, 0, 0, CURSOR_W, CURSOR_H);
+    wl_surface_commit(cursor_surface_);
+    return true;
+}
+
+void App::destroy_default_cursor() {
+    if (cursor_surface_) {
+        wl_surface_destroy(cursor_surface_);
+        cursor_surface_ = nullptr;
+    }
+    if (cursor_buffer_) {
+        wl_buffer_destroy(cursor_buffer_);
+        cursor_buffer_ = nullptr;
+    }
+    if (cursor_pool_) {
+        wl_shm_pool_destroy(cursor_pool_);
+        cursor_pool_ = nullptr;
+    }
+    if (cursor_pixels_ && cursor_pixels_ != MAP_FAILED && cursor_byte_size_ > 0) {
+        munmap(cursor_pixels_, cursor_byte_size_);
+    }
+    cursor_pixels_ = nullptr;
+    cursor_byte_size_ = 0;
+    if (cursor_fd_ >= 0) {
+        close(cursor_fd_);
+        cursor_fd_ = -1;
+    }
+}
+
+void App::on_pointer_enter(void *data, struct wl_pointer *ptr, uint32_t serial,
                            struct wl_surface *surf, int32_t sx, int32_t sy) {
     auto *app = static_cast<App *>(data);
     app->pointer_focus_ = surf;
     app->pointer_x_ = wl_fixed_to_int(sx);
     app->pointer_y_ = wl_fixed_to_int(sy);
     app->last_input_serial_ = serial;
+
+    if (ptr && app->ensure_default_cursor()) {
+        wl_pointer_set_cursor(ptr, serial, app->cursor_surface_, app->cursor_hot_x_,
+                              app->cursor_hot_y_);
+    }
 
     PointerEvent ev;
     ev.kind = PointerEventKind::Enter;

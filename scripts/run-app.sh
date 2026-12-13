@@ -221,6 +221,7 @@ build_desktop_shell() {
         "$PROJECT_ROOT/src/desktop/auth.cpp"
         "$PROJECT_ROOT/src/desktop/lock_screen.cpp"
         "$PROJECT_ROOT/src/desktop/task_view.cpp"
+        "$PROJECT_ROOT/src/desktop/live_sync.cpp"
         "$PROJECT_ROOT/src/desktop/main.cpp"
     )
     local desktop_objs=()
@@ -321,6 +322,31 @@ EOF
     echo "$sandbox"
 }
 
+settings_has_sandbox_flag() {
+    local skip_next=0 arg
+    for arg in "$@"; do
+        if [ "$skip_next" -eq 1 ]; then
+            skip_next=0
+            continue
+        fi
+        case "$arg" in
+            --sandbox|--no-sandbox)
+                return 0
+                ;;
+            --theme|--accent|--lang|--page|--text-scale|--width|--height)
+                skip_next=1
+                ;;
+        esac
+    done
+    return 1
+}
+
+ensure_settings_sandbox() {
+    local sandbox="$BUILD_DIR/app-sandbox-settings"
+    mkdir -p "$sandbox/etc" "$sandbox/home"
+    echo "$sandbox"
+}
+
 BUILD_ONLY=0
 NO_BUILD=0
 
@@ -415,6 +441,9 @@ setup_wayland_env
 if [ "$(basename "$BIN")" = "explorer" ] && ! explorer_has_path_arg ${APP_ARGS[@]+"${APP_ARGS[@]}"}; then
     SANDBOX_DIR="$(ensure_explorer_sandbox)"
     APP_ARGS+=("$SANDBOX_DIR")
+elif [ "$(basename "$BIN")" = "settings" ] && ! settings_has_sandbox_flag ${APP_ARGS[@]+"${APP_ARGS[@]}"}; then
+    SANDBOX_DIR="$(ensure_settings_sandbox)"
+    APP_ARGS+=("--sandbox" "$SANDBOX_DIR")
 fi
 
 cd "$PROJECT_ROOT"
