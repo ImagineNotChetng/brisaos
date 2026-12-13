@@ -46,6 +46,9 @@ const char *guess_icon_for_app(const char *app_id, const char *title) {
     if (app_id && strstr(app_id, "settings")) {
         return "settings";
     }
+    if (app_id && (strstr(app_id, "editor") || strstr(app_id, "notepad"))) {
+        return "file";
+    }
     if (title && (strstr(title, "Terminal") || strstr(title, "havoc"))) {
         return "terminal";
     }

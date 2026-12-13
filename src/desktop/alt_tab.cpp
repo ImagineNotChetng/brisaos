@@ -30,6 +30,9 @@ const char *fallback_icon_name(const char *app_id, const char *title) {
     if (app_id && strstr(app_id, "settings")) {
         return "settings";
     }
+    if (app_id && (strstr(app_id, "editor") || strstr(app_id, "notepad"))) {
+        return "file";
+    }
     if (title && strstr(title, "Terminal")) {
         return "terminal";
     }
