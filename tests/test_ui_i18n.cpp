@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 namespace {
 
@@ -78,11 +79,44 @@ void test_locale_normalization_and_switching() {
     assert(ui::i18n().set_locale("en"));
 }
 
+void test_app_catalog_overlay() {
+    char tmp_dir[] = "/tmp/brisa-i18n-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    ui::String en_path = ui::String::format("%s/en.lang", tmp_dir);
+    ui::String fr_path = ui::String::format("%s/fr.lang", tmp_dir);
+    FILE *fe = fopen(en_path.c_str(), "w");
+    assert(fe != nullptr);
+    fputs("app.hello = Hello from app\napp.only_en = English fallback\n", fe);
+    fclose(fe);
+
+    FILE *ff = fopen(fr_path.c_str(), "w");
+    assert(ff != nullptr);
+    fputs("app.hello = Bonjour de l'application\n", ff);
+    fclose(ff);
+
+    ui::i18n().add_catalog_dir(tmp_dir);
+    assert(ui::i18n().set_locale("en"));
+    assert(strcmp(ui::tr("app.hello"), "Hello from app") == 0);
+
+    assert(ui::i18n().set_locale("fr"));
+    assert(strcmp(ui::i18n().current_locale(), "fr") == 0);
+    assert(strcmp(ui::tr("app.hello"), "Bonjour de l'application") == 0);
+    assert(strcmp(ui::tr("app.only_en"), "English fallback") == 0);
+    assert(strcmp(ui::tr("menu.file"), "File") == 0);
+
+    assert(ui::i18n().set_locale("en"));
+    unlink(en_path.c_str());
+    unlink(fr_path.c_str());
+    rmdir(tmp_dir);
+}
+
 } // namespace
 
 int main() {
     test_catalog_parity_and_utf8();
     test_locale_normalization_and_switching();
+    test_app_catalog_overlay();
     printf("[PASS] test_ui_i18n\n");
     return 0;
 }
