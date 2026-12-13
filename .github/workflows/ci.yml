@@ -16,8 +16,42 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
+
+      # A push to main that merges a pull request whose CI already passed on the same
+      # tree would repeat the same build and tests, so they are skipped. The cache and
+      # kernel steps still run: caches saved by a pull request are scoped to it, and
+      # main must save its own for later pull requests to restore.
+      - name: Check whether this push was already tested in its pull request
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr_head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null)][0].head.sha // empty')
+          if [ -z "$pr_head" ]; then
+            echo "Not a merged pull request: running the full CI."
+            exit 0
+          fi
+          pr_tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$pr_head" --jq .commit.tree.sha)
+          if [ "$pr_tree" != "$(git rev-parse 'HEAD^{tree}')" ]; then
+            echo "The merged tree differs from the pull request head $pr_head: running the full CI."
+            exit 0
+          fi
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request \
+            --commit "$pr_head" --status success --json databaseId --jq length)
+          if [ "$passed" -eq 0 ]; then
+            echo "No successful pull request CI run for $pr_head: running the full CI."
+            exit 0
+          fi
+          echo "Pull request head $pr_head passed CI with this same tree: skipping build and tests."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout sibling BrisaOS apps (when token configured)
         env:
@@ -101,6 +135,8 @@ jobs:
           key: mesa-v1-${{ hashFiles('scripts/build-mesa.sh') }}
 
       # Fast checks first: GCC's static analyzer, with every warning treated as an error.
+      # It also builds the third-party dependencies missing from the cache, so it runs
+      # even when the build and tests are skipped.
       - name: Static analysis
         run: make check
 
@@ -148,9 +184,11 @@ jobs:
           key: kernel-tree-${{ hashFiles('kernel/minimal.config', 'scripts/build-kernel.sh') }}
 
       - name: Build initramfs
+        if: steps.tested.outputs.skip != 'true'
         run: make
 
       - name: Boot test
+        if: steps.tested.outputs.skip != 'true'
         run: make test
 
       - name: Upload serial log
