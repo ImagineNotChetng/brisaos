@@ -19,6 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Checkout sibling BrisaOS apps (when token configured)
+        if: ${{ secrets.BRISA_APPS_TOKEN != '' }}
+        run: |
+          mkdir -p ../brisa-apps
+          git clone --depth 1 "https://x-access-token:${{ secrets.BRISA_APPS_TOKEN }}@github.com/brisaos/settings.git" ../brisa-apps/settings || true
+          git clone --depth 1 "https://x-access-token:${{ secrets.BRISA_APPS_TOKEN }}@github.com/brisaos/explorer.git" ../brisa-apps/explorer || true
+          git clone --depth 1 "https://x-access-token:${{ secrets.BRISA_APPS_TOKEN }}@github.com/brisaos/terminal.git" ../brisa-apps/terminal || true
+
       - name: Install build tools
         run: |
           sudo apt-get update

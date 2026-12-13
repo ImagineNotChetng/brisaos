@@ -117,7 +117,7 @@ invalidate_stale_app_objs() {
     local app_build="$1"
     [ -d "$app_build" ] || return 0
     local obj hdr
-    for obj in "$app_build"/*.o; do
+    while IFS= read -r obj; do
         [ -f "$obj" ] || continue
         for hdr in "$PROJECT_ROOT"/src/ui/*.hpp "$PROJECT_ROOT"/src/gfx/*.hpp "$PROJECT_ROOT"/src/gfx/*.h; do
             if [ -f "$hdr" ] && [ "$hdr" -nt "$obj" ]; then
@@ -125,7 +125,7 @@ invalidate_stale_app_objs() {
                 break
             fi
         done
-    done
+    done < <(find "$app_build" -type f -name '*.o')
 }
 
 CMD="${1:-build}"
