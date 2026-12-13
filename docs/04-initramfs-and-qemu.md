@@ -103,6 +103,8 @@ GitHub Actions runs the same commands on every push and pull request that touche
 4. Runs `make kernel` (only on a cache miss), `make` and `make test`.
 5. Uploads `build/boot-test.log` as the `boot-test-log` artifact, also when the test fails, to debug failures from the run's page.
 
+A push to `main` that merges a pull request skips `make` and `make test` when that pull request's head commit has a successful CI run and the same tree as the pushed commit: the result would be identical. The cache steps, `make check` (which builds the third-party dependencies missing from the cache) and the kernel build still run, because caches saved by a pull request are only visible to that pull request; this way `main` keeps saving the caches every later pull request restores. A direct push, a merge whose tree differs from the tested head (for example, when `main` moved after the pull request's CI) or a pull request without a green run gets the full CI.
+
 A red run on `main` means the system no longer boots or behaves as tested: fix it before adding anything else.
 
 ---
