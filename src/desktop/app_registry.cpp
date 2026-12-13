@@ -1,5 +1,6 @@
 #include "app_registry.hpp"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -254,6 +255,28 @@ bool AppRegistry::parse_file(const char *path, AppDescriptor *out) {
         }
         desc.id.assign(base, blen);
     }
+    /* Reject path-traversal or malformed IDs so .app IDs cannot escape app dirs. */
+    {
+        const char *id = desc.id.c_str();
+        unsigned char first = static_cast<unsigned char>(id[0]);
+        bool ok_id = isalnum(first) != 0;
+        size_t ilen = 0;
+        for (; ok_id && id[ilen]; ilen++) {
+            if (ilen >= 64) {
+                ok_id = false;
+                break;
+            }
+            unsigned char c = static_cast<unsigned char>(id[ilen]);
+            if (!(isalnum(c) || c == '.' || c == '_' || c == '-') ||
+                (c == '.' && id[ilen + 1] == '.')) {
+                ok_id = false;
+                break;
+            }
+        }
+        if (!ok_id) {
+            return false;
+        }
+    }
     if (desc.name.empty() || desc.exec_cmd.empty()) {
         return false;
     }
@@ -275,6 +298,22 @@ void AppRegistry::register_app(AppDescriptor app) {
         }
     }
     apps_.push_back(ui::move(app));
+}
+
+bool AppRegistry::apply_desktop_icon_override(const char *id, bool enabled) {
+    if (!id || !id[0]) {
+        return false;
+    }
+    for (size_t i = 0; i < apps_.size(); i++) {
+        if (strcmp(apps_[i].id.c_str(), id) == 0) {
+            if (apps_[i].desktop_icon != enabled) {
+                apps_[i].desktop_icon = enabled;
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
 }
 
 size_t AppRegistry::load_directory(const char *dir_path) {

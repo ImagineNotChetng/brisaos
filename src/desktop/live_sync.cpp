@@ -230,6 +230,23 @@ bool parse_brisa_settings_conf(const char *path, BrisaSettingsConfState *out) {
                 out->has_use_24h = true;
                 out->use_24h = b;
             }
+        } else if (strncmp(full_key, "desktop.icon.", 13) == 0 && full_key[13]) {
+            const char *aid = full_key + 13;
+            bool ok_id = isalnum(static_cast<unsigned char>(aid[0])) != 0;
+            for (size_t i = 0; ok_id && aid[i]; i++) {
+                unsigned char c = static_cast<unsigned char>(aid[i]);
+                if (i >= 64 || !(isalnum(c) || c == '.' || c == '_' || c == '-') ||
+                    (c == '.' && aid[i + 1] == '.')) {
+                    ok_id = false;
+                }
+            }
+            bool b = false;
+            if (ok_id && parse_bool_str(v, &b)) {
+                DesktopIconOverride ov;
+                ov.id = aid;
+                ov.enabled = b;
+                out->desktop_icon_overrides.push_back(ui::move(ov));
+            }
         } else if (strcmp(full_key, "notifications.dnd") == 0) {
             bool b = false;
             if (parse_bool_str(v, &b)) {

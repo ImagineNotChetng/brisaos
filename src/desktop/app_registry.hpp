@@ -47,6 +47,7 @@ class AppRegistry {
     size_t load_defaults();
 
     void register_app(AppDescriptor app);
+    bool apply_desktop_icon_override(const char *id, bool enabled);
 
     size_t count() const { return apps_.size(); }
     const ui::Vec<AppDescriptor> &apps() const { return apps_; }

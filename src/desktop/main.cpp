@@ -471,6 +471,12 @@ int main(int argc, char **argv) {
 
     desktop::AppRegistry app_registry;
     app_registry.load_defaults();
+    if (have_boot_sc) {
+        for (size_t i = 0; i < boot_sc.desktop_icon_overrides.size(); i++) {
+            app_registry.apply_desktop_icon_override(boot_sc.desktop_icon_overrides[i].id.c_str(),
+                                                     boot_sc.desktop_icon_overrides[i].enabled);
+        }
+    }
 
     desktop::LocalAuthBackend auth_backend;
     auth_backend.load_default(auth_file_path);
@@ -1281,6 +1287,19 @@ int main(int argc, char **argv) {
         if (mask & (desktop::LIVE_CHANGE_PINS | desktop::LIVE_CHANGE_APPS)) {
             if (mask & desktop::LIVE_CHANGE_APPS) {
                 app_registry.load_defaults();
+                ui::String sp = ui::String::format("%s/brisa-settings.conf", runtime_dir.c_str());
+                desktop::BrisaSettingsConfState sc_apps;
+                if (!desktop::parse_brisa_settings_conf(sp.c_str(), &sc_apps)) {
+                    ui::String cfg_p = default_user_settings_path();
+                    if (!cfg_p.empty()) {
+                        desktop::parse_brisa_settings_conf(cfg_p.c_str(), &sc_apps);
+                    }
+                }
+                for (size_t i = 0; i < sc_apps.desktop_icon_overrides.size(); i++) {
+                    app_registry.apply_desktop_icon_override(
+                        sc_apps.desktop_icon_overrides[i].id.c_str(),
+                        sc_apps.desktop_icon_overrides[i].enabled);
+                }
                 build_taskbar_specs(app_registry, ui::i18n().current_locale(), known_apps);
                 taskbar->set_known_apps(known_apps);
                 populate_desktop_icons(*desktop_view, app_registry, ui::i18n().current_locale());
@@ -1359,6 +1378,19 @@ int main(int argc, char **argv) {
                 if (sc.has_use_24h && sc.use_24h != taskbar->use_24h()) {
                     taskbar->set_use_24h(sc.use_24h);
                     lock_client.set_use_24h(sc.use_24h);
+                    redraw = true;
+                }
+                bool icons_changed = false;
+                for (size_t i = 0; i < sc.desktop_icon_overrides.size(); i++) {
+                    if (app_registry.apply_desktop_icon_override(
+                            sc.desktop_icon_overrides[i].id.c_str(),
+                            sc.desktop_icon_overrides[i].enabled)) {
+                        icons_changed = true;
+                    }
+                }
+                if (icons_changed) {
+                    populate_desktop_icons(*desktop_view, app_registry,
+                                           ui::i18n().current_locale());
                     redraw = true;
                 }
             }

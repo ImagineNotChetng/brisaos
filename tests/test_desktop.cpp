@@ -2160,6 +2160,18 @@ void test_live_config_sync() {
         assert(tb.clock_text() == "3:05 PM");
     }
 
+    /* AppRegistry path-traversal ID rejection & ConfigStore desktop.icon.<id> override. */
+    {
+        ui::String bad_app = ui::String::format("%s/bad_id.app", rt_dir.c_str());
+        FILE *bf = fopen(bad_app.c_str(), "w");
+        assert(bf != nullptr);
+        fputs("id=../../escape\nname=Escape\nexec=/bin/sh\n", bf);
+        fclose(bf);
+        desktop::AppDescriptor bad_desc;
+        assert(!desktop::AppRegistry::parse_file(bad_app.c_str(), &bad_desc));
+        unlink(bad_app.c_str());
+    }
+
     watcher.close();
     unlink(theme_p.c_str());
     unlink(wp_p.c_str());

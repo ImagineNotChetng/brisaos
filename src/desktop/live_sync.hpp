@@ -33,6 +33,11 @@ struct WallpaperConfState {
     gfx::Color accent = ui::DEFAULT_ACCENT_LIGHT;
 };
 
+struct DesktopIconOverride {
+    ui::String id;
+    bool enabled = false;
+};
+
 struct BrisaSettingsConfState {
     bool has_lang = false;
     ui::String lang;
@@ -58,6 +63,7 @@ struct BrisaSettingsConfState {
     float text_scale = 1.0f;
     bool has_use_24h = false;
     bool use_24h = true;
+    ui::Vec<DesktopIconOverride> desktop_icon_overrides;
 };
 
 /* Parses #RRGGBB or RRGGBB hex color into an opaque gfx::Color. */
