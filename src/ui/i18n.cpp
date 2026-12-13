@@ -197,6 +197,54 @@ String I18nManager::detect_system_locale() {
     return normalize_locale(env);
 }
 
+void I18nManager::merge_extra_dirs(const char *lang, StringTable *dst, bool *loaded_any) const {
+    if (!lang || !*lang || !dst) {
+        return;
+    }
+    for (size_t i = 0; i < extra_dirs_.size(); i++) {
+        String p = String::format("%s/%s.lang", extra_dirs_[i].c_str(), lang);
+        StringTable tmp;
+        if (tmp.load_file(p.c_str())) {
+            for (size_t j = 0; j < tmp.size(); j++) {
+                dst->set(tmp.key_at(j).c_str(), tmp.value_at(j).c_str());
+            }
+            if (loaded_any) {
+                *loaded_any = true;
+            }
+        }
+    }
+}
+
+void I18nManager::add_catalog_dir(const char *dir) {
+    if (!dir || !*dir) {
+        return;
+    }
+    for (size_t i = 0; i < extra_dirs_.size(); i++) {
+        if (extra_dirs_[i] == dir) {
+            return;
+        }
+    }
+    extra_dirs_.push_back(String(dir));
+    if (initialized_) {
+        String en_p = String::format("%s/en.lang", dir);
+        StringTable en_tmp;
+        if (en_tmp.load_file(en_p.c_str())) {
+            for (size_t j = 0; j < en_tmp.size(); j++) {
+                fallback_.set(en_tmp.key_at(j).c_str(), en_tmp.value_at(j).c_str());
+            }
+        }
+        if (current_locale_ != "en") {
+            String cur_p = String::format("%s/%s.lang", dir, current_locale_.c_str());
+            StringTable cur_tmp;
+            if (cur_tmp.load_file(cur_p.c_str())) {
+                for (size_t j = 0; j < cur_tmp.size(); j++) {
+                    active_.set(cur_tmp.key_at(j).c_str(), cur_tmp.value_at(j).c_str());
+                }
+            }
+        }
+    }
+}
+
 bool I18nManager::load_catalog_for(const char *lang, StringTable *dst) const {
     if (!lang || !*lang || !dst) {
         return false;
@@ -205,15 +253,18 @@ bool I18nManager::load_catalog_for(const char *lang, StringTable *dst) const {
         return false;
     }
     dst->clear();
+    bool loaded = false;
     String sys_path = String::format("/usr/share/locale/%s.lang", lang);
     if (dst->load_file(sys_path.c_str())) {
-        return true;
+        loaded = true;
+    } else {
+        String repo_path = String::format("share/locale/%s.lang", lang);
+        if (dst->load_file(repo_path.c_str())) {
+            loaded = true;
+        }
     }
-    String repo_path = String::format("share/locale/%s.lang", lang);
-    if (dst->load_file(repo_path.c_str())) {
-        return true;
-    }
-    return false;
+    merge_extra_dirs(lang, dst, &loaded);
+    return loaded;
 }
 
 void I18nManager::ensure_initialized() const {

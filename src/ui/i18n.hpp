@@ -45,9 +45,12 @@ class I18nManager {
     /* Detects preferred locale from LC_ALL / LC_MESSAGES / LANG (fallback "en"). */
     static String detect_system_locale();
 
-    /* Loads the requested locale ("en" or "es") and notifies listeners. Returns true if found. */
+    /* Loads the requested locale ("en" or "es", or any catalog language) and notifies listeners. */
     bool set_locale(const char *locale_name);
     const char *current_locale() const { return current_locale_.c_str(); }
+
+    /* Registers an app-specific locale directory (loads <dir>/<lang>.lang overlays). */
+    void add_catalog_dir(const char *dir);
 
     /* Looks up translated string with fallback: active locale -> English -> raw key. */
     const char *tr(const char *key) const;
@@ -66,12 +69,14 @@ class I18nManager {
 
   private:
     bool load_catalog_for(const char *lang, StringTable *dst) const;
+    void merge_extra_dirs(const char *lang, StringTable *dst, bool *loaded_any) const;
     void ensure_initialized() const;
 
     mutable bool initialized_;
     mutable String current_locale_;
     mutable StringTable active_;
     mutable StringTable fallback_;
+    Vec<String> extra_dirs_;
 };
 
 I18nManager &i18n();

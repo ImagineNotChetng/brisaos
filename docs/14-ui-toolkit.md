@@ -172,7 +172,7 @@ BrisaOS ships **24 original geometric 20×20 SVG icons** under [`share/icons/`](
 [`src/ui/i18n.hpp`](../src/ui/i18n.hpp) provides lightweight UTF-8 localization shipping English and Spanish:
 
 - **Catalog format:** line-oriented UTF-8 `.lang` files (`#` comments, `key = value`, `\n`/`\t`/`\\` escape sequences) under [`share/locale/en.lang`](../share/locale/en.lang) and [`share/locale/es.lang`](../share/locale/es.lang), installed into `/usr/share/locale/`. Both catalogs are verified for 100% key parity by `tests/test_ui_i18n.cpp`.
-- **Detection & fallback:** `I18nManager::detect_system_locale()` inspects `LC_ALL`, `LC_MESSAGES`, and `LANG`, normalizing POSIX tags (e.g. `es_AR.UTF-8` → `es`, `en_US` → `en`). Lookups follow `active catalog → English catalog → raw key`, never returning `nullptr`.
+- **Detection & fallback:** `I18nManager::detect_system_locale()` inspects `LC_ALL`, `LC_MESSAGES`, and `LANG`, normalizing POSIX tags (e.g. `es_AR.UTF-8` → `es`, `en_US` → `en`). Applications can register app-specific `.lang` overlay directories via `ui::i18n().add_catalog_dir(dir)` (merged atop the core catalog for each loaded language). Lookups follow `active catalog → English catalog → raw key`, never returning `nullptr`.
 - **Formatting & plurals:**
   - `ui::tr("menu.file")` returns the localized `const char *`.
   - `ui::tr_fmt("status.selected", item, view)` substitutes positional `{0}`, `{1}`, `{2}` placeholders in any order (allowing natural word order differences between English `"Selected {0} in {1}"` and Spanish `"En {1} se seleccionó {0}"`).

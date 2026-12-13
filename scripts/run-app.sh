@@ -446,6 +446,7 @@ elif [ "$(basename "$BIN")" = "settings" ] && ! settings_has_sandbox_flag ${APP_
     APP_ARGS+=("--sandbox" "$SANDBOX_DIR")
 fi
 
+export BRISA_OS_DIR="$PROJECT_ROOT"
 cd "$PROJECT_ROOT"
 echo "[RUN] Wayland: ${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/}$WAYLAND_DISPLAY"
 echo "[RUN] $BIN${APP_ARGS[*]:+ ${APP_ARGS[*]}}"
