@@ -309,7 +309,7 @@ static int open_ctl_socket(void) {
         close(fd);
         return -1;
     }
-    chmod(NET_CTL_SOCK, 0666);
+    chmod(NET_CTL_SOCK, 0660);
     return fd;
 }
 
