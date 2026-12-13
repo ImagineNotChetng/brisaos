@@ -31,6 +31,7 @@ jobs:
           git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/settings.git" ../brisa-apps/settings || true
           git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/explorer.git" ../brisa-apps/explorer || true
           git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/terminal.git" ../brisa-apps/terminal || true
+          git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/text-editor.git" ../brisa-apps/text-editor || true
 
       - name: Install build tools
         run: |

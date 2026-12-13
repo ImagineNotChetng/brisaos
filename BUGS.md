@@ -113,3 +113,10 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** `PaintContext::push_clip()` in `src/ui/widget.cpp` pushed the old clip onto the stack, incremented `clip_depth_`, and overwrote `clip_logical_` and `canvas_.clip()` with an empty intersection *before* checking `!canvas_.clip().empty()`. Every caller skips `pop_clip()` when `push_clip()` returns `false`, so a disjoint sub-clip (such as a card's left-side text clip during a right-side control hover repaint) left the active logical and physical clips empty and skipped `paint_children(ctx)`.
 - **Fix:** Check that both `clip_logical_.intersect(logical_rect)` and `canvas_.clip().intersect(to_phys_rect(logical_rect))` are non-empty before pushing onto the clip stack or mutating the active clip in `PaintContext::push_clip()`.
 - **Status:** Fixed
+
+## BUG-015: `scripts/test-explorer.sh` sends `F3` instead of `Ctrl+Shift+D` for split toggle
+
+- **Found in:** Running `make test` during Brisa Notepad (11.4) verification with sibling `brisa-apps/explorer` (Stage 5) checked out
+- **Symptom:** `scripts/test-explorer.sh` fails at step 3 (`AssertionError: F3 dual-to-single split toggle: expected >= 4000 changed pixels, got 0`).
+- **Cause:** `brisa-apps/explorer` Stage 5.3 reassigned `F3` to Total Commander *View* and moved the dual/single split toggle to `Ctrl+Shift+D`, while `scripts/test-explorer.sh` on `main` still sends `f3` (a fix exists on unmerged local branch `test/explorer-commander-keys`).
+- **Status:** Open

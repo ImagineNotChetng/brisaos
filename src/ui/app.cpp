@@ -892,6 +892,9 @@ void Window::handle_toplevel_configure(int32_t w, int32_t h, bool active, bool m
 }
 
 void Window::handle_toplevel_close() {
+    if (on_close_request && !on_close_request()) {
+        return;
+    }
     closed_ = true;
     if (on_close) {
         on_close();

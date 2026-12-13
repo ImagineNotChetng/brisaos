@@ -230,6 +230,8 @@ class Window {
     Callback<void(const KeyEvent &)> on_key;
     Callback<void(const ResizeEvent &)> on_resize;
     Callback<void(bool focused)> on_focus;
+    /* Optional veto callback invoked before closing; returning false keeps the window open. */
+    Callback<bool()> on_close_request;
     Callback<void()> on_close;
     Callback<void()> on_frame;
 

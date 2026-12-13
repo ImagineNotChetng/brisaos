@@ -287,6 +287,7 @@ void test_wayland_client_window_and_input() {
         bool got_repeat_a = false;
         bool got_scale_200 = false;
         bool got_popup_dismissed = false;
+        bool vetoed_first_close = false;
         bool got_close = false;
         ui::Popup *popup = nullptr;
 
@@ -354,6 +355,18 @@ void test_wayland_client_window_and_input() {
             }
         };
 
+        win->on_close_request = [&]() -> bool {
+            if (!vetoed_first_close) {
+                vetoed_first_close = true;
+                win->invalidate();
+                char tag = 'V';
+                ssize_t ign = write(sync_pipe[1], &tag, 1);
+                (void)ign;
+                return false;
+            }
+            return true;
+        };
+
         win->on_close = [&]() {
             got_close = true;
             app.quit(0);
@@ -383,11 +396,11 @@ void test_wayland_client_window_and_input() {
             app.destroy_popup(popup);
         }
         if (got_click_count < 2 || !got_lower_a || !got_repeat_a || !got_upper_a ||
-            !got_scale_200 || !got_popup_dismissed || !got_close) {
+            !got_scale_200 || !got_popup_dismissed || !vetoed_first_close || !got_close) {
             fprintf(stderr,
-                    "ui_core check failed: clicks=%d a=%d rep=%d A=%d s200=%d pop=%d close=%d\n",
+                    "ui_core check failed: clicks=%d a=%d rep=%d A=%d s200=%d pop=%d veto=%d close=%d\n",
                     got_click_count, got_lower_a, got_repeat_a, got_upper_a, got_scale_200,
-                    got_popup_dismissed, got_close);
+                    got_popup_dismissed, vetoed_first_close, got_close);
             _exit(15);
         }
         app.destroy_window(win);
@@ -477,7 +490,9 @@ void test_wayland_client_window_and_input() {
     assert(compositor.set_output_scale(1, comp::SCALE_200));
     assert(wait_sync_byte('S', 2000));
 
-    /* 6. Close window from compositor and verify clean client exit. */
+    /* 6. First close request is vetoed via on_close_request; second close exits cleanly. */
+    assert(compositor.close_surface_by_id(win_id));
+    assert(wait_sync_byte('V', 2000));
     assert(compositor.close_surface_by_id(win_id));
 
     int status = 0;

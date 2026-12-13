@@ -347,6 +347,25 @@ ensure_settings_sandbox() {
     echo "$sandbox"
 }
 
+editor_has_sandbox_flag() {
+    local skip_next=0 arg
+    for arg in "$@"; do
+        if [ "$skip_next" -eq 1 ]; then
+            skip_next=0
+            continue
+        fi
+        case "$arg" in
+            --sandbox|--no-sandbox)
+                return 0
+                ;;
+            --theme|--accent|--lang|--line|--col|--text-scale|--width|--height)
+                skip_next=1
+                ;;
+        esac
+    done
+    return 1
+}
+
 BUILD_ONLY=0
 NO_BUILD=0
 
@@ -443,6 +462,9 @@ if [ "$(basename "$BIN")" = "explorer" ] && ! explorer_has_path_arg ${APP_ARGS[@
     APP_ARGS+=("$SANDBOX_DIR")
 elif [ "$(basename "$BIN")" = "settings" ] && ! settings_has_sandbox_flag ${APP_ARGS[@]+"${APP_ARGS[@]}"}; then
     SANDBOX_DIR="$(ensure_settings_sandbox)"
+    APP_ARGS+=("--sandbox" "$SANDBOX_DIR")
+elif [ "$(basename "$BIN")" = "editor" ] && ! editor_has_sandbox_flag ${APP_ARGS[@]+"${APP_ARGS[@]}"}; then
+    SANDBOX_DIR="$(ensure_explorer_sandbox)"
     APP_ARGS+=("--sandbox" "$SANDBOX_DIR")
 fi
 

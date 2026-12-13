@@ -136,6 +136,7 @@ screenshot-test: $(INITRAMFS)
 	bash scripts/test-terminal.sh
 	bash scripts/test-explorer.sh
 	bash scripts/test-settings.sh
+	bash scripts/test-editor.sh
 
 # Captures and updates committed reference PNGs under tests/screenshots/.
 update-screenshots: $(INITRAMFS)
@@ -172,6 +173,7 @@ test: unit-test $(DISK_IMG)
 	bash scripts/test-terminal.sh
 	bash scripts/test-explorer.sh
 	bash scripts/test-settings.sh
+	bash scripts/test-editor.sh
 
 # Static analysis with GCC's built-in analyzer; any warning fails.
 check:
