@@ -53,19 +53,14 @@ jobs:
           echo "Pull request head $pr_head passed CI with this same tree: skipping build and tests."
           echo "skip=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout sibling BrisaOS apps (when token configured)
-        env:
-          BRISA_APPS_TOKEN: ${{ secrets.BRISA_APPS_TOKEN }}
+      # With the companion apps next to the checkout, `make` bundles them into the image
+      # and `make test` runs their unit and QEMU tests instead of skipping them.
+      - name: Clone companion apps
+        if: steps.tested.outputs.skip != 'true'
         run: |
-          if [ -z "$BRISA_APPS_TOKEN" ]; then
-            echo "BRISA_APPS_TOKEN secret is not set; skipping sibling app checkouts."
-            exit 0
-          fi
-          mkdir -p ../brisa-apps
-          git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/settings.git" ../brisa-apps/settings || true
-          git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/explorer.git" ../brisa-apps/explorer || true
-          git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/terminal.git" ../brisa-apps/terminal || true
-          git clone --depth 1 "https://x-access-token:${BRISA_APPS_TOKEN}@github.com/brisaos/text-editor.git" ../brisa-apps/text-editor || true
+          for app in explorer settings terminal text-editor; do
+            git clone --depth 1 "https://github.com/brisaos/$app.git" "../brisa-apps/$app"
+          done
 
       - name: Install build tools
         run: |

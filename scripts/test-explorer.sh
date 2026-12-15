@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless QEMU integration test for Brisa Files / Explorer (roadmap 11.2):
 # Verifies /bin/explorer in Light & Dark themes via QEMU screendump, real PS/2 keyboard
-# input through compositor -> Wayland -> FilePane (F3 dual-pane toggle, Ctrl+Shift+N
+# input through compositor -> Wayland -> FilePane (Ctrl+Shift+D dual-pane toggle, F7
 # folder creation, Ctrl+F instant search + Esc clear), Spanish localization, and Alt+F4 exit.
 set -u
 
@@ -199,21 +199,21 @@ sleep 0.4
 screendump "$DUMP_LIGHT"
 verify_explorer_ppm "$DUMP_LIGHT" "light"
 
-# 3. Toggle split view with F3 (dual -> single) and verify visual change.
-type_keys f3
+# 3. Toggle split view with Ctrl+Shift+D (dual -> single) and verify visual change.
+type_keys ctrl-shift-d
 sleep 0.4
 screendump "$DUMP_DUAL"
-verify_ppm_diff "$DUMP_LIGHT" "$DUMP_DUAL" 4000 "F3 dual-to-single split toggle"
+verify_ppm_diff "$DUMP_LIGHT" "$DUMP_DUAL" 4000 "Ctrl+Shift+D dual-to-single split toggle"
 
-# 4. Create a new folder via Ctrl+Shift+N dialog + real PS/2 keyboard input.
-type_keys ctrl-shift-n
+# 4. Create a new folder via the F7 dialog + real PS/2 keyboard input.
+type_keys f7
 sleep 0.3
 type_keys n e w d i r ret
 sleep 0.4
 printf '\n' >&"$QIN"
 wait_for "brisa> " "$STEP_TIMEOUT"
 check_command "ls -d /tmp/exptest/newdir" "/tmp/exptest/newdir"
-echo "[PASS] Ctrl+Shift+N created /tmp/exptest/newdir via NamePromptDialog"
+echo "[PASS] F7 created /tmp/exptest/newdir via NamePromptDialog"
 
 # 5. Live instant search via Ctrl+F + Esc clear.
 type_keys ctrl-f
