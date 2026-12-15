@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing Guide
+    url: https://github.com/brisaos/brisaos/blob/main/CONTRIBUTING.md
+    about: How to set up your environment, follow coding rules, and open a pull request.
+  - name: Roadmap to 1.0
+    url: https://github.com/brisaos/brisaos/blob/main/ROADMAP.md
+    about: Browse phases, milestones, and available tasks with their "Done when" criteria.
+  - name: Architecture & Documentation
+    url: https://github.com/brisaos/brisaos/blob/main/docs/01-architecture.md
+    about: Read how BrisaOS is layered from the Linux kernel up to the desktop shell.

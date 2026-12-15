@@ -1,0 +1,47 @@
+name: Roadmap task or feature proposal
+description: Claim a ROADMAP.md task, propose a [DECISION] ADR, or suggest a new feature
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read [`ROADMAP.md`](https://github.com/brisaos/brisaos/blob/main/ROADMAP.md) and [`docs/decisions/README.md`](https://github.com/brisaos/brisaos/blob/main/docs/decisions/README.md) before proposing architectural changes or new dependencies.
+  - type: input
+    id: roadmap_task
+    attributes:
+      label: Roadmap task ID (if applicable)
+      description: Reference the task ID from ROADMAP.md, or leave blank for a new idea.
+      placeholder: "e.g. 11.5 (Task manager) or 12.1 (Users and login)"
+    validations:
+      required: false
+  - type: dropdown
+    id: decision
+    attributes:
+      label: Does this require an ADR or new dependency?
+      options:
+        - No — fits within existing architecture and dependencies
+        - Yes — marked [DECISION] in ROADMAP.md (will open an ADR first)
+        - Yes — proposes a new third-party library or host build tool
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What do you want to build or change, and why? Keep BrisaOS's minimal RAM/CPU and zero-bloat goals in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification ("Done when")
+      description: How will we verify this works (unit tests, QEMU boot test, screenshot test, etc.)?
+    validations:
+      required: false
+  - type: checkboxes
+    id: volunteer
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this and open a pull request
