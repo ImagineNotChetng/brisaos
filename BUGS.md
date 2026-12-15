@@ -118,8 +118,9 @@ Bugs discovered during BrisaOS development and testing.
 
 - **Found in:** Running `make test` during Brisa Notepad (11.4) verification with sibling `brisa-apps/explorer` (Stage 5) checked out
 - **Symptom:** `scripts/test-explorer.sh` fails at step 3 (`AssertionError: F3 dual-to-single split toggle: expected >= 4000 changed pixels, got 0`).
-- **Cause:** `brisa-apps/explorer` Stage 5.3 reassigned `F3` to Total Commander *View* and moved the dual/single split toggle to `Ctrl+Shift+D`, while `scripts/test-explorer.sh` on `main` still sends `f3` (a fix exists on unmerged local branch `test/explorer-commander-keys`).
-- **Status:** Open ([#117](https://github.com/brisaos/brisaos/issues/117))
+- **Cause:** `brisa-apps/explorer` Stage 5.3 reassigned `F3` to Total Commander *View* and moved the dual/single split toggle to `Ctrl+Shift+D`, while `scripts/test-explorer.sh` on `main` still sends `f3`.
+- **Fix:** Toggle the split with `Ctrl+Shift+D` and create the folder with `F7`, following the explorer's current key map.
+- **Status:** Fixed ([#117](https://github.com/brisaos/brisaos/issues/117))
 
 ## BUG-016 to BUG-084: audit of `main` at `4968fb3`
 
