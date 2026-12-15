@@ -121,7 +121,7 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** `brisa-apps/explorer` Stage 5.3 reassigned `F3` to Total Commander *View* and moved the dual/single split toggle to `Ctrl+Shift+D`, while `scripts/test-explorer.sh` on `main` still sends `f3` (a fix exists on unmerged local branch `test/explorer-commander-keys`).
 - **Status:** Open ([#117](https://github.com/brisaos/brisaos/issues/117))
 
-## BUG-016 to BUG-083: audit of `main` at `4968fb3`
+## BUG-016 to BUG-084: audit of `main` at `4968fb3`
 
 - **Found in:** Code audit on 2026-12-15. `Reproduced` means the affected code was run on a Linux host (WSL), not in a booted image; `Code review` means it still has to be confirmed.
 - **Status:** Open unless the entry says otherwise. Symptom, steps and affected code are in each linked issue.
@@ -196,3 +196,4 @@ Bugs discovered during BrisaOS development and testing.
 | BUG-081 | [#114](https://github.com/brisaos/brisaos/issues/114) | Desktop shell | Desktop shell: several controls cannot be used with the keyboard | medium | Code review | Open |
 | BUG-082 | [#115](https://github.com/brisaos/brisaos/issues/115) | Desktop shell | Uninstalled user applications stay in the Start menu until restart | low | Code review | Open |
 | BUG-083 | [#116](https://github.com/brisaos/brisaos/issues/116) | Desktop shell | Clock can be up to 59 seconds late after suspend or a time change | low | Code review | Open |
+| BUG-084 | [#118](https://github.com/brisaos/brisaos/issues/118) | Networking | fwctl apply: replacing the rules is not atomic | low | Code review | Open |
