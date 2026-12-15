@@ -106,6 +106,7 @@ ensure_client_deps() {
     bash "$PROJECT_ROOT/scripts/build-image-libs.sh"
     bash "$PROJECT_ROOT/scripts/build-wayland.sh"
     bash "$PROJECT_ROOT/scripts/gen-wayland-protocols.sh"
+    bash "$PROJECT_ROOT/scripts/build-havoc.sh" # also provides libxkbcommon
 }
 
 build_libui() {
