@@ -197,3 +197,11 @@ Bugs discovered during BrisaOS development and testing.
 | BUG-082 | [#115](https://github.com/brisaos/brisaos/issues/115) | Desktop shell | Uninstalled user applications stay in the Start menu until restart | low | Code review | Open |
 | BUG-083 | [#116](https://github.com/brisaos/brisaos/issues/116) | Desktop shell | Clock can be up to 59 seconds late after suspend or a time change | low | Code review | Open |
 | BUG-084 | [#118](https://github.com/brisaos/brisaos/issues/118) | Networking | fwctl apply: replacing the rules is not atomic | low | Code review | Open |
+
+## BUG-085: `make build-app` failed on a clean checkout because `libxkbcommon` was never built
+
+- **Found in:** building the companion apps from fresh clones while preparing their repositories for public release
+- **Symptom:** Without a previous full `make`, `make build-app APP=explorer` (and `make run-app`) stopped in `src/ui/app.cpp` with `fatal error: xkbcommon/xkbcommon.h: No such file or directory`.
+- **Cause:** `ensure_client_deps()` in `scripts/run-app.sh` checked for `libxkbcommon.a` but did not run `scripts/build-havoc.sh`, the script that builds it. An already populated `build/` hid the problem.
+- **Fix:** Run `scripts/build-havoc.sh` in `ensure_client_deps()` after the Wayland dependencies.
+- **Status:** Fixed
