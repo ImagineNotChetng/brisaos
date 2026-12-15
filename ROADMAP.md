@@ -35,9 +35,9 @@ BrisaOS 1.0 is released when all of the following are true:
 | `v0.6` | 5. Devices & hardware | Hotplug, kernel modules, time, consoles ✅ |
 | `v0.7` | 6. Networking | DHCP, DNS, working internet in the VM ✅ |
 | `v0.8` | 7. Graphics foundation | Pixels, fonts, images, mouse cursor on screen via DRM/KMS ✅ |
-| `v0.9` | 8. Compositor & window system | Multiple client windows composited and usable |
-| `v0.10` | 9. UI toolkit | C++ widget toolkit with the Windows 11 look |
-| `v0.11` | 10. Desktop shell | Taskbar, Start menu, notifications, login |
+| `v0.9` | 8. Compositor & window system | Multiple client windows composited and usable ✅ |
+| `v0.10` | 9. UI toolkit | C++ widget toolkit with the Windows 11 look ✅ |
+| `v0.11` | 10. Desktop shell | Taskbar, Start menu, notifications, login ✅ |
 | `v0.12` | 11. Core applications | Explorer, terminal, settings, editor, task manager, viewer |
 | `v0.13` | 12. System services | Users, power, audio, clipboard, configuration |
 | `v0.14` | 13. Security | Permissions, sandboxing basics, signed updates |
@@ -187,7 +187,7 @@ Goal: the system lives on a disk, not only in RAM.
 
 ---
 
-## Phase 7: Graphics foundation → `v0.8`
+## Phase 7: Graphics foundation → `v0.8` ✅
 
 Goal: draw anything on screen directly through the kernel, no X11.
 
@@ -210,7 +210,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 
 ---
 
-## Phase 8: Compositor & window system → `v0.9`
+## Phase 8: Compositor & window system → `v0.9` ✅
 
 - [x] **8.1** **[DECISION]** Client protocol: implement Wayland (compatible with existing apps and toolkits such as GTK, Qt, Firefox, Wine) or a custom protocol. Recommendation to evaluate: Wayland, because it lets existing Linux apps run. See [ADR 0013](docs/decisions/0013-client-protocol.md).
   *Done when:* decision recorded with trade-offs.
@@ -232,7 +232,7 @@ Goal: draw anything on screen directly through the kernel, no X11.
 
 ---
 
-## Phase 9: UI toolkit → `v0.10`
+## Phase 9: UI toolkit → `v0.10` ✅
 
 Goal: one C++ toolkit that all native apps and the desktop use, with the Windows 11 look.
 
@@ -250,7 +250,7 @@ Goal: one C++ toolkit that all native apps and the desktop use, with the Windows
 
 ---
 
-## Phase 10: Desktop shell → `v0.11`
+## Phase 10: Desktop shell → `v0.11` ✅
 
 - [x] **10.1** Desktop and wallpaper; desktop icons optional.
 - [x] **10.2** Taskbar: centered app icons, running indicators, pinning, clock and date, system tray area.

@@ -8,7 +8,7 @@ BrisaOS: an OS built on the official **Linux kernel** (6.18, x86_64) with a full
 
 - **C**: `init` (PID 1), virtual filesystems, kernel interfaces (DRM/KMS, evdev), core utilities.
 - **C++**: compositor, UI framework, desktop components, native apps.
-- **Current stage:** roadmap Phases 0–9 done and Phase 10 (desktop shell) nearly done (only 10.11, its doc, is left). The system boots from an ext4 disk or the initramfs in QEMU with a supervising `init`, GNU bash as `/bin/bash` and `/bin/sh`, core utilities, `devd` (hotplug, module autoload, USB automount), networking (DHCP, DNS, HTTP/TLS, firewall), DRM/KMS graphics with text and images, a Wayland compositor (software or Mesa GPU backend), an own C++ UI toolkit, and a desktop shell (taskbar, Start menu, notifications, quick settings, lock screen, virtual desktops). Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
+- **Current stage:** roadmap Phases 0–10 done and Phase 11 (core applications) underway (`11.1`–`11.4` implemented in companion repositories under `brisa-apps/`; `11.5` Task Manager and `11.6` Image Viewer are next). The system boots from an ext4 disk or the initramfs in QEMU with a supervising `init`, GNU bash as `/bin/bash` and `/bin/sh`, core utilities, `devd` (hotplug, module autoload, USB automount), networking (DHCP, DNS, HTTP/TLS, firewall), DRM/KMS graphics with text and images, a Wayland compositor (software or Mesa GPU backend), an own C++ UI toolkit, and a desktop shell (taskbar, Start menu, notifications, quick settings, lock screen, virtual desktops). Next tasks and their success criteria are in [`ROADMAP.md`](ROADMAP.md).
 
 | Path | Contents |
 | :--- | :--- |
