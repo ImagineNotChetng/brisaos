@@ -119,4 +119,80 @@ Bugs discovered during BrisaOS development and testing.
 - **Found in:** Running `make test` during Brisa Notepad (11.4) verification with sibling `brisa-apps/explorer` (Stage 5) checked out
 - **Symptom:** `scripts/test-explorer.sh` fails at step 3 (`AssertionError: F3 dual-to-single split toggle: expected >= 4000 changed pixels, got 0`).
 - **Cause:** `brisa-apps/explorer` Stage 5.3 reassigned `F3` to Total Commander *View* and moved the dual/single split toggle to `Ctrl+Shift+D`, while `scripts/test-explorer.sh` on `main` still sends `f3` (a fix exists on unmerged local branch `test/explorer-commander-keys`).
-- **Status:** Open
+- **Status:** Open ([#117](https://github.com/brisaos/brisaos/issues/117))
+
+## BUG-016 to BUG-083: audit of `main` at `4968fb3`
+
+- **Found in:** Code audit on 2026-12-15. `Reproduced` means the affected code was run on a Linux host (WSL), not in a booted image; `Code review` means it still has to be confirmed.
+- **Status:** Open unless the entry says otherwise. Symptom, steps and affected code are in each linked issue.
+
+| Bug | Issue | Component | Summary | Priority | Evidence | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| BUG-016 | [#47](https://github.com/brisaos/brisaos/issues/47) | Core utilities | cp: copying a file onto itself truncates it to zero bytes | high | Reproduced | Open |
+| BUG-017 | [#48](https://github.com/brisaos/brisaos/issues/48) | Core utilities | cp -r: copying a directory into itself recurses until the path limit | high | Reproduced | Open |
+| BUG-018 | [#49](https://github.com/brisaos/brisaos/issues/49) | Core utilities | ln -f: destination is deleted even when the link cannot be created | high | Reproduced | Open |
+| BUG-019 | [#50](https://github.com/brisaos/brisaos/issues/50) | Core utilities | cp/mv: trailing slash on a source directory gives the wrong destination | high | Reproduced | Open |
+| BUG-020 | [#51](https://github.com/brisaos/brisaos/issues/51) | Core utilities | rm/cp/mv/du/ls: deep trees fail because of 1024-byte path buffers | medium | Reproduced | Open |
+| BUG-021 | [#52](https://github.com/brisaos/brisaos/issues/52) | Core utilities | cp: hangs on a FIFO instead of rejecting it | medium | Reproduced | Open |
+| BUG-022 | [#53](https://github.com/brisaos/brisaos/issues/53) | Core utilities | cp: a symlink given on the command line is copied as a link | low | Reproduced | Open |
+| BUG-023 | [#54](https://github.com/brisaos/brisaos/issues/54) | Core utilities | mv: moving across filesystems does not preserve file metadata | medium | Reproduced | Open |
+| BUG-024 | [#55](https://github.com/brisaos/brisaos/issues/55) | Core utilities | head, tail, wc, grep and ls exit 0 when writing to stdout fails | medium | Reproduced | Open |
+| BUG-025 | [#56](https://github.com/brisaos/brisaos/issues/56) | Core utilities | cat, head, tail, wc and grep fail silently when given a directory | low | Reproduced | Open |
+| BUG-026 | [#57](https://github.com/brisaos/brisaos/issues/57) | Core utilities | grep: -i is ignored when combined with -F | medium | Reproduced | Open |
+| BUG-027 | [#58](https://github.com/brisaos/brisaos/issues/58) | Core utilities | tail: -n +N is treated as -n N, and huge counts fail silently | medium | Reproduced | Open |
+| BUG-028 | [#59](https://github.com/brisaos/brisaos/issues/59) | Core utilities | mkdir -m: mode is filtered by the umask and an empty mode is accepted | low | Reproduced | Open |
+| BUG-029 | [#60](https://github.com/brisaos/brisaos/issues/60) | Core utilities | ls -l: file types, special bits and symlink targets are missing | low | Reproduced | Open |
+| BUG-030 | [#61](https://github.com/brisaos/brisaos/issues/61) | Core utilities | kill: out-of-range PIDs are truncated to 32 bits and signal another process | high | Reproduced | Open |
+| BUG-031 | [#62](https://github.com/brisaos/brisaos/issues/62) | Core utilities | rm -rf . deletes the directory contents instead of refusing | medium | Reproduced | Open |
+| BUG-032 | [#63](https://github.com/brisaos/brisaos/issues/63) | Core utilities | rmdir -p: repeated slashes cause a spurious failure | low | Reproduced | Open |
+| BUG-033 | [#64](https://github.com/brisaos/brisaos/issues/64) | Core utilities | sleep: very large durations return immediately | low | Reproduced | Open |
+| BUG-034 | [#65](https://github.com/brisaos/brisaos/issues/65) | Core utilities | du: hard-linked files are counted more than once | low | Reproduced | Open |
+| BUG-035 | [#66](https://github.com/brisaos/brisaos/issues/66) | Core utilities | loadkeys: keymap path is truncated to 63 characters | low | Code review | Open |
+| BUG-036 | [#67](https://github.com/brisaos/brisaos/issues/67) | Core utilities | df and init do not decode escaped mount points from /proc/mounts | low | Code review | Open |
+| BUG-037 | [#68](https://github.com/brisaos/brisaos/issues/68) | Core utilities | mount/fstab: common options such as noatime are passed to the filesystem as data | medium | Reproduced | Open |
+| BUG-038 | [#69](https://github.com/brisaos/brisaos/issues/69) | init | init: one malformed line in /etc/fstab prevents all mounts | high | Reproduced | Open |
+| BUG-039 | [#70](https://github.com/brisaos/brisaos/issues/70) | init | init: fsck exit status 3 is treated as a failure | medium | Code review | Open |
+| BUG-040 | [#71](https://github.com/brisaos/brisaos/issues/71) | init | init: invalid or excess service units are skipped without a message | medium | Code review | Open |
+| BUG-041 | [#73](https://github.com/brisaos/brisaos/issues/73) | devd | devd: restarting the daemon mounts removable drives a second time | medium | Code review | Open |
+| BUG-042 | [#74](https://github.com/brisaos/brisaos/issues/74) | devd | devd: change uevents are ignored, so media changes are not detected | medium | Code review | Open |
+| BUG-043 | [#75](https://github.com/brisaos/brisaos/issues/75) | devd | devd: invalid lines in devd.rules are ignored without a message | low | Code review | Open |
+| BUG-044 | [#76](https://github.com/brisaos/brisaos/issues/76) | Networking | netd: one idle client blocks the whole daemon | high | Reproduced | Open |
+| BUG-045 | [#77](https://github.com/brisaos/brisaos/issues/77) | Networking | netd: dies with SIGPIPE when a client disconnects early | high | Reproduced | Open |
+| BUG-046 | [#78](https://github.com/brisaos/brisaos/issues/78) | Networking | dhcpc: lease renewal reads an uninitialised struct | high | Code review | Open |
+| BUG-047 | [#79](https://github.com/brisaos/brisaos/issues/79) | Networking | dhcpc: address stays configured after the lease expires | medium | Code review | Open |
+| BUG-048 | [#80](https://github.com/brisaos/brisaos/issues/80) | Networking | dhcpc: applying a lease deletes other IPv4 addresses on the interface | low | Code review | Open |
+| BUG-049 | [#81](https://github.com/brisaos/brisaos/issues/81) | Networking | Firewall: default policy drops ICMPv6, including neighbour discovery | medium | Code review | Open |
+| BUG-050 | [#82](https://github.com/brisaos/brisaos/issues/82) | Networking | fwctl status: reports an inactive firewall when the query fails | medium | Code review | Open |
+| BUG-051 | [#83](https://github.com/brisaos/brisaos/issues/83) | Networking | http: relative redirects are resolved incorrectly | high | Reproduced | Open |
+| BUG-052 | [#84](https://github.com/brisaos/brisaos/issues/84) | Networking | http: URL parser mishandles queries, fragments and scheme case | medium | Reproduced | Open |
+| BUG-053 | [#85](https://github.com/brisaos/brisaos/issues/85) | Networking | fetch: no timeouts, partial output files and a non-standard Host header | medium | Code review | Open |
+| BUG-054 | [#86](https://github.com/brisaos/brisaos/issues/86) | Graphics/input | Touchpad: slow finger movement does not move the pointer | high | Reproduced | Open |
+| BUG-055 | [#87](https://github.com/brisaos/brisaos/issues/87) | Graphics/input | Touchpad: a second finger makes the pointer jump | high | Reproduced | Open |
+| BUG-056 | [#88](https://github.com/brisaos/brisaos/issues/88) | Graphics/input | Touchscreen: taps never produce a click | high | Reproduced | Open |
+| BUG-057 | [#89](https://github.com/brisaos/brisaos/issues/89) | Graphics/input | Input: SYN_DROPPED is ignored, leaving keys stuck | medium | Reproduced | Open |
+| BUG-058 | [#90](https://github.com/brisaos/brisaos/issues/90) | Graphics/input | Input: unplugging a keyboard with a key held leaves it pressed | medium | Code review | Open |
+| BUG-059 | [#91](https://github.com/brisaos/brisaos/issues/91) | Graphics/input | Keymap: dead keys produce control characters and lose accents | low | Code review | Open |
+| BUG-060 | [#92](https://github.com/brisaos/brisaos/issues/92) | Compositor | Show Desktop: only one window comes back when it is turned off | high | Reproduced | Open |
+| BUG-061 | [#93](https://github.com/brisaos/brisaos/issues/93) | Compositor | Leaving fullscreen from a maximized window restores the wrong size | high | Reproduced | Open |
+| BUG-062 | [#94](https://github.com/brisaos/brisaos/issues/94) | Compositor | Keyboard: NumLock has no effect in Wayland applications | medium | Code review | Open |
+| BUG-063 | [#95](https://github.com/brisaos/brisaos/issues/95) | Compositor | Keyboard: Print, Pause, Menu and media keys are missing from the keymap | medium | Code review | Open |
+| BUG-064 | [#96](https://github.com/brisaos/brisaos/issues/96) | Compositor | Keyboard: Right Alt does not work as Alt on the US layout | low | Code review | Open |
+| BUG-065 | [#97](https://github.com/brisaos/brisaos/issues/97) | UI toolkit | UI: removing a widget leaves dangling pointers in WidgetHost | high | Reproduced | Open |
+| BUG-066 | [#98](https://github.com/brisaos/brisaos/issues/98) | UI toolkit | UI: pointer capture survives closing a panel, so the next click goes to the wrong widget | high | Reproduced | Open |
+| BUG-067 | [#99](https://github.com/brisaos/brisaos/issues/99) | UI toolkit | UI: keypad Enter does not activate most controls | medium | Reproduced | Open |
+| BUG-068 | [#100](https://github.com/brisaos/brisaos/issues/100) | UI toolkit | UI: multiline TextBox does not scroll | medium | Code review | Open |
+| BUG-069 | [#101](https://github.com/brisaos/brisaos/issues/101) | UI toolkit | UI: long drop-down lists and context menus cannot be scrolled | medium | Code review | Open |
+| BUG-070 | [#102](https://github.com/brisaos/brisaos/issues/102) | UI toolkit | UI: TreeView does not scroll to the selected node | medium | Code review | Open |
+| BUG-071 | [#103](https://github.com/brisaos/brisaos/issues/103) | Desktop shell | Desktop shell dies when a notification client disconnects early | high | Reproduced | Open |
+| BUG-072 | [#104](https://github.com/brisaos/brisaos/issues/104) | Desktop shell | Desktop shell freezes while waiting for netd or a slow notification client | medium | Code review | Open |
+| BUG-073 | [#105](https://github.com/brisaos/brisaos/issues/105) | Desktop shell | Notifications: visible critical notifications can be dropped from a full history | low | Code review | Open |
+| BUG-074 | [#106](https://github.com/brisaos/brisaos/issues/106) | Desktop shell | notify-send: default socket path does not match the server | medium | Code review | Open |
+| BUG-075 | [#107](https://github.com/brisaos/brisaos/issues/107) | Desktop shell | Quick Settings: brightness at 0% can turn the screen off | medium | Code review | Open |
+| BUG-076 | [#108](https://github.com/brisaos/brisaos/issues/108) | Desktop shell | Quick Settings: network tile only controls the first interface | low | Code review | Open |
+| BUG-077 | [#109](https://github.com/brisaos/brisaos/issues/109) | Desktop shell | Taskbar: any application whose ID contains "sh" gets the terminal icon | low | Code review | Open |
+| BUG-078 | [#110](https://github.com/brisaos/brisaos/issues/110) | Desktop shell | Taskbar: with many applications the buttons run over the tray and clock | medium | Code review | Open |
+| BUG-079 | [#112](https://github.com/brisaos/brisaos/issues/112) | Desktop shell | Taskbar: pinning an application without a .app file leaves a dead icon | low | Code review | Open |
+| BUG-080 | [#113](https://github.com/brisaos/brisaos/issues/113) | Desktop shell | Start menu: some tiles of the pinned grid are unreachable by keyboard | medium | Code review | Open |
+| BUG-081 | [#114](https://github.com/brisaos/brisaos/issues/114) | Desktop shell | Desktop shell: several controls cannot be used with the keyboard | medium | Code review | Open |
+| BUG-082 | [#115](https://github.com/brisaos/brisaos/issues/115) | Desktop shell | Uninstalled user applications stay in the Start menu until restart | low | Code review | Open |
+| BUG-083 | [#116](https://github.com/brisaos/brisaos/issues/116) | Desktop shell | Clock can be up to 59 seconds late after suspend or a time change | low | Code review | Open |
