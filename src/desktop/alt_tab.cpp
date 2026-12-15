@@ -19,22 +19,25 @@ bool rect_contains(gfx::Rect r, int32_t x, int32_t y) {
 
 const char *fallback_icon_name(const char *app_id, const char *title) {
     if (app_id && (strstr(app_id, "havoc") || strstr(app_id, "terminal") || strstr(app_id, "bterm"))) {
-        return "terminal";
+        return "app-terminal";
     }
     if (app_id && strstr(app_id, "gallery")) {
-        return "star";
+        return "app-gallery";
     }
     if (app_id && (strstr(app_id, "explorer") || strstr(app_id, "files"))) {
-        return "folder";
+        return "app-explorer";
     }
     if (app_id && strstr(app_id, "settings")) {
-        return "settings";
+        return "app-settings";
     }
     if (app_id && (strstr(app_id, "editor") || strstr(app_id, "notepad"))) {
-        return "file";
+        return "app-editor";
+    }
+    if (app_id && strstr(app_id, "gfxdemo")) {
+        return "app-gfxdemo";
     }
     if (title && strstr(title, "Terminal")) {
-        return "terminal";
+        return "app-terminal";
     }
     return "apps";
 }
@@ -240,10 +243,15 @@ void AltTabView::paint(ui::PaintContext &ctx) {
 
         /* Centered icon preview area inside card. */
         gfx::Rect ico_box{r.x + (r.w - 44) / 2, r.y + 16, 44, 44};
-        ctx.fill_rounded_rect(ico_box, 10, is_sel ? pal.selection_bg : panel_bg);
         const char *iname = e.icon_name.empty() ? "apps" : e.icon_name.c_str();
-        ui::icons().draw(ctx, iname, ico_box.x + 10, ico_box.y + 10, 24,
-                         is_sel ? pal.accent : pal.text_primary);
+        if (ui::icons().is_color_icon(iname)) {
+            ui::icons().draw(ctx, iname, ico_box.x + 4, ico_box.y + 4, 36,
+                             gfx::Color::rgb(255, 255, 255));
+        } else {
+            ctx.fill_rounded_rect(ico_box, 10, is_sel ? pal.selection_bg : panel_bg);
+            ui::icons().draw(ctx, iname, ico_box.x + 10, ico_box.y + 10, 24,
+                             is_sel ? pal.accent : pal.text_primary);
+        }
 
         if (cap_font && ctx.push_clip(gfx::Rect{r.x + 8, r.y + 66, r.w - 16, 40})) {
             gfx::TextMetrics tm = cap_font->measure_text(e.title.c_str());

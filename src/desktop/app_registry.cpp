@@ -374,7 +374,7 @@ size_t AppRegistry::load_defaults() {
         term.id = "terminal";
         term.name = "Terminal";
         term.name_es = "Terminal";
-        term.icon_name = "terminal";
+        term.icon_name = "app-terminal";
         term.exec_cmd = "/bin/havoc /bin/sh";
         term.app_id = "havoc";
         term.category = "System";
@@ -386,7 +386,7 @@ size_t AppRegistry::load_defaults() {
         gal.id = "ui-gallery";
         gal.name = "Widget Gallery";
         gal.name_es = "Galería de UI";
-        gal.icon_name = "star";
+        gal.icon_name = "app-gallery";
         gal.exec_cmd = "/bin/ui-gallery";
         gal.app_id = "org.brisa.ui-gallery";
         gal.category = "Utilities";

@@ -76,8 +76,8 @@ void test_mica_acrylic_and_shadow_rendering() {
     free(fb);
 }
 
-void test_svg_icon_set_and_caching() {
-    assert(ui::IconRegistry::builtin_count() >= 20);
+void test_png_icon_set_and_caching() {
+    assert(ui::IconRegistry::builtin_count() >= 40);
     gfx::Color blue = gfx::Color::rgb(0, 103, 192);
     gfx::Color white = gfx::Color::rgb(255, 255, 255);
 
@@ -87,7 +87,7 @@ void test_svg_icon_set_and_caching() {
         const gfx::Image *img = ui::icons().get(name, 20, blue);
         assert(img != nullptr && img->valid());
         assert(img->width() == 20 && img->height() == 20);
-        /* Verify icon rasterized non-empty opaque/semi-opaque stroke pixels tinted to blue. */
+        /* Verify icon resampled non-empty opaque/semi-opaque pixels. */
         int lit = 0;
         for (int32_t y = 0; y < img->height(); y++) {
             for (int32_t x = 0; x < img->width(); x++) {
@@ -100,7 +100,57 @@ void test_svg_icon_set_and_caching() {
         assert(lit > 10);
     }
 
-    /* HiDPI 2x icon rasterizes cleanly at 40x40 and hits cache on repeat request. */
+    /* Monochrome UI glyphs are tintable; full-color OS logo and app icons preserve original colors. */
+    assert(!ui::icons().is_color_icon("settings"));
+    assert(!ui::icons().is_color_icon("home"));
+    assert(ui::icons().is_color_icon("brisa-logo"));
+    assert(ui::icons().is_color_icon("start")); /* alias -> brisa-logo */
+    assert(ui::icons().is_color_icon("app-explorer"));
+    assert(ui::icons().is_color_icon("app-terminal"));
+    assert(ui::icons().is_color_icon("app-settings"));
+    assert(ui::icons().is_color_icon("app-editor"));
+    assert(ui::icons().is_color_icon("app-gallery"));
+    assert(ui::icons().is_color_icon("app-gfxdemo"));
+
+    /* Tinting a monochrome mask produces exact tint RGB; full-color icons ignore tint RGB. */
+    const gfx::Image *mask_blue = ui::icons().get("home", 20, blue);
+    assert(mask_blue != nullptr);
+    bool checked_mask = false;
+    for (int32_t y = 0; y < mask_blue->height(); y++) {
+        for (int32_t x = 0; x < mask_blue->width(); x++) {
+            uint32_t px = mask_blue->get_pixel(x, y);
+            if (((px >> 24) & 0xffu) > 128u) {
+                assert(((px >> 16) & 0xffu) == blue.r);
+                assert(((px >> 8) & 0xffu) == blue.g);
+                assert((px & 0xffu) == blue.b);
+                checked_mask = true;
+            }
+        }
+    }
+    assert(checked_mask);
+
+    /* Full-color app-explorer (warm amber folder) must not turn pure red when tinted red. */
+    gfx::Color red = gfx::Color::rgb(255, 0, 0);
+    const gfx::Image *exp_a = ui::icons().get("app-explorer", 24, red);
+    const gfx::Image *exp_b = ui::icons().get("app-explorer", 24, blue);
+    assert(exp_a != nullptr && exp_a == exp_b); /* RGB tint shares cache slot for color icons */
+    bool has_non_red = false;
+    for (int32_t y = 0; y < exp_a->height(); y++) {
+        for (int32_t x = 0; x < exp_a->width(); x++) {
+            uint32_t px = exp_a->get_pixel(x, y);
+            if (((px >> 24) & 0xffu) > 200u && ((px >> 8) & 0xffu) > 100u) {
+                has_non_red = true;
+            }
+        }
+    }
+    assert(has_non_red);
+
+    /* "start" alias shares cache entry with "brisa-logo". */
+    const gfx::Image *logo1 = ui::icons().get("brisa-logo", 24, white);
+    const gfx::Image *logo2 = ui::icons().get("start", 24, blue);
+    assert(logo1 != nullptr && logo1 == logo2);
+
+    /* HiDPI 2x icon resamples cleanly at 40x40 and hits cache on repeat request. */
     const gfx::Image *hi1 = ui::icons().get("settings", 40, white);
     const gfx::Image *hi2 = ui::icons().get("settings", 40, white);
     assert(hi1 != nullptr && hi1 == hi2 && hi1->width() == 40 && hi1->height() == 40);
@@ -115,7 +165,7 @@ void test_svg_icon_set_and_caching() {
 int main() {
     test_theme_modes_and_accent();
     test_mica_acrylic_and_shadow_rendering();
-    test_svg_icon_set_and_caching();
+    test_png_icon_set_and_caching();
     printf("[PASS] test_ui_theme\n");
     return 0;
 }

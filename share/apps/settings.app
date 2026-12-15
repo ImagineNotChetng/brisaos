@@ -2,7 +2,7 @@
 id = settings
 name = Settings
 name_es = Configuración
-icon = settings
+icon = app-settings
 exec = /bin/settings
 app_id = org.brisa.settings
 category = System

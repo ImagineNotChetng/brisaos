@@ -825,7 +825,7 @@ void test_app_registry() {
     const desktop::AppDescriptor *term = reg.find_by_id("terminal");
     assert(term != nullptr);
     assert(strcmp(term->localized_name("en"), "Terminal") == 0);
-    assert(strcmp(term->icon_name.c_str(), "terminal") == 0);
+    assert(strcmp(term->icon_name.c_str(), "app-terminal") == 0);
     assert(term->pinned && term->desktop_icon);
     assert(reg.find_by_app_id("havoc") == term);
     assert(reg.find_for_file("/tmp/demo.sh") == term);

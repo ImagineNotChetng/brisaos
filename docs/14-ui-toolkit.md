@@ -18,7 +18,7 @@ This document describes BrisaOS's native C++17 retained-mode UI toolkit (roadmap
 | Core widgets (16) | `build/libui.a` | [`src/ui/widgets.hpp`](../src/ui/widgets.hpp), [`widgets_basic.cpp`](../src/ui/widgets_basic.cpp), [`widgets_views.cpp`](../src/ui/widgets_views.cpp), [`widgets_overlay.cpp`](../src/ui/widgets_overlay.cpp) | All 16 native controls, list/tree/tab views, menus, and modal dialogs |
 | Text editing & IME | `build/libui.a` | [`src/ui/text_edit.hpp`](../src/ui/text_edit.hpp), [`text_edit.cpp`](../src/ui/text_edit.cpp) | UTF-8 boundary/word navigation, `TextDocument` (selection, multi-line, coalesced undo/redo), pluggable `Clipboard`, `zwp_text_input_v3`-ready `ImeState`/`ImeClient` |
 | Theme engine | `build/libui.a` | [`src/ui/theme.hpp`](../src/ui/theme.hpp), [`theme.cpp`](../src/ui/theme.cpp) | Windows 11 design tokens (Light, Dark, High Contrast), custom accent derivation with WCAG luminance/contrast, deterministic software Mica, Acrylic, and elevation shadows |
-| Icon registry & set | `/usr/share/icons/*.svg` | [`src/ui/icons.hpp`](../src/ui/icons.hpp), [`icons.cpp`](../src/ui/icons.cpp), [`share/icons/`](../share/icons/) | 24 original MIT-licensed 20×20 geometric Fluent-style SVG icons, runtime-tinted and rasterized via PlutoSVG with HiDPI LRU caching |
+| Icon registry & set | `/usr/share/icons/*.png` | [`src/ui/icons.hpp`](../src/ui/icons.hpp), [`icons.cpp`](../src/ui/icons.cpp), [`share/icons/`](../share/icons/) | 42 original MIT-licensed PNG icons (35 monochrome tintable 80×80 UI glyphs + full-color 128×128 BrisaOS logo & app icons), area-resampled via `libpng` with HiDPI LRU caching |
 | Animations | `build/libui.a` | [`src/ui/animation.hpp`](../src/ui/animation.hpp), [`animation.cpp`](../src/ui/animation.cpp) | Cubic-bezier solver, Fluent easing curves, scalar/color/rect lerp, Open/Close/Minimize/Restore transitions, demand-driven `Animator` |
 | Accessibility | `build/libui.a` | [`src/ui/a11y.hpp`](../src/ui/a11y.hpp), [`a11y.cpp`](../src/ui/a11y.cpp) | Depth-first Tab / Shift+Tab navigation, modal focus trapping, scroll-into-view, focus rings, High Contrast toggle, text scaling, reduced motion |
 | Localization | `/usr/share/locale/*.lang` | [`src/ui/i18n.hpp`](../src/ui/i18n.hpp), [`i18n.cpp`](../src/ui/i18n.cpp), [`share/locale/`](../share/locale/) | UTF-8 `key = value` catalogs shipping English (`en`) and Spanish (`es`), POSIX locale detection, English fallback, `{0}/{1}/{2}` formatting, plurals |
@@ -135,13 +135,14 @@ All 16 native widgets paint using `active_palette()` / `active_theme()` and supp
   - `draw_elevation_shadow(canvas, rect, radius, elevation)`: layered rounded drop shadow for elevated surfaces.
 - **Global synchronization:** `ui::set_theme(mode)` / `ui::set_accent_color(accent)` update `active_theme()` and keep `active_palette()` synchronized automatically.
 
-### Original Fluent-Style SVG Icons (`icons.hpp`, `share/icons/`)
+### Original PNG Icon Set & BrisaOS Logo (`icons.hpp`, `share/icons/`)
 
-BrisaOS ships **24 original geometric 20×20 SVG icons** under [`share/icons/`](../share/icons/) (installed into `/usr/share/icons/` with [`share/icons/LICENSE.txt`](../share/icons/LICENSE.txt), MIT license, never copied from Microsoft Windows):
+BrisaOS ships **42 original PNG icons** under [`share/icons/`](../share/icons/) (installed into `/usr/share/icons/` with [`share/icons/LICENSE.txt`](../share/icons/LICENSE.txt), MIT license, never copied from Microsoft Windows):
 
-`home`, `settings`, `search`, `folder`, `file`, `check`, `close`, `plus`, `minus`, `chevron-down`, `chevron-right`, `copy`, `cut`, `paste`, `undo`, `redo`, `sun`, `moon`, `info`, `warning`, `globe`, `accessibility`, `menu`, `star`.
+- **35 monochrome UI glyphs (`80×80` white-on-transparent PNG masks, runtime-tinted to the active theme color):** `home`, `settings`, `search`, `folder`, `file`, `check`, `close`, `plus`, `minus`, `chevron-down`, `chevron-right`, `copy`, `cut`, `paste`, `undo`, `redo`, `sun`, `moon`, `info`, `warning`, `globe`, `accessibility`, `menu`, `star`, `terminal`, `apps`, `volume`, `volume-mute`, `network`, `battery`, `bell`, `power`, `lock`, `desktop`, `user`.
+- **7 full-color PNG icons (`128×128` RGBA, preserving original colors across themes):** `brisa-logo` (BrisaOS breeze-wave OS emblem, also aliased as `start`), `app-explorer`, `app-terminal`, `app-settings`, `app-editor`, `app-gallery`, and `app-gfxdemo`.
 
-`ui::icons().draw(ctx, name, x, y, logical_size, tint)` loads the SVG from `/usr/share/icons/<name>.svg` (falling back to built-in SVG geometry for self-contained tests), replaces `currentColor` with the theme tint, rasterizes at physical HiDPI size via PlutoSVG, and caches up to 64 `(name, phys_size, tint)` entries in an LRU table.
+`ui::icons().draw(ctx, name, x, y, logical_size, tint)` loads `/usr/share/icons/<name>.png` (falling back to `share/icons/`, `$BRISA_OS_DIR/share/icons/`, and `../../os/share/icons/` for host tests/previews), detects whether the PNG is a pure-white monochrome mask or a full-color icon (`is_color_icon()`), resamples it to physical HiDPI size with a premultiplied-alpha area-averaging box filter (or bilinear when upscaling), and caches up to 64 entries in an LRU table. Full-color icons ignore the RGB channels of `tint` and share cache slots across tint colors.
 
 ---
 

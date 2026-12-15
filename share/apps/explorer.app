@@ -2,7 +2,7 @@
 id = explorer
 name = File Explorer
 name_es = Explorador de archivos
-icon = folder
+icon = app-explorer
 exec = /bin/explorer %f
 app_id = org.brisa.explorer
 category = System
