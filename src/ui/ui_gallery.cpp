@@ -158,7 +158,7 @@ class ThemeSubBox : public ui::Column {
     }
 };
 
-/* Compact showcase strip rendering 8 original MIT Fluent-style SVG icons at crisp HiDPI. */
+/* Compact showcase strip rendering 8 original MIT Fluent-style PNG icons at crisp HiDPI. */
 class IconStrip : public ui::Widget {
   public:
     IconStrip() { set_fixed_height(22); }
@@ -748,7 +748,7 @@ struct GalleryState {
             "#4  Mica & Acrylic surfaces",
             "#5  Keyboard Tab navigation",
             "#6  UTF-8 + HarfBuzz shaping",
-            "#7  MIT Fluent SVG icons",
+            "#7  MIT Fluent PNG icons",
             "#8  Cubic-bezier animations",
             "#9  EN / ES string catalogs",
             "#10 ~0% idle CPU event loop",

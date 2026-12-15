@@ -2,7 +2,7 @@
 id = terminal
 name = Terminal
 name_es = Terminal
-icon = terminal
+icon = app-terminal
 exec = /bin/havoc /bin/sh
 app_id = havoc
 category = System

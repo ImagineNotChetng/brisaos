@@ -105,7 +105,7 @@ mkdir -p "$ROOTFS_DIR/usr/share/fonts"
 cp "$BUILD_DIR/fonts/"* "$ROOTFS_DIR/usr/share/fonts/"
 chmod 0644 "$ROOTFS_DIR/usr/share/fonts/"*
 mkdir -p "$ROOTFS_DIR/usr/share/icons"
-cp "$PROJECT_ROOT/share/icons/"*.svg "$PROJECT_ROOT/share/icons/LICENSE.txt" "$ROOTFS_DIR/usr/share/icons/"
+cp "$PROJECT_ROOT/share/icons/"*.png "$PROJECT_ROOT/share/icons/LICENSE.txt" "$ROOTFS_DIR/usr/share/icons/"
 chmod 0644 "$ROOTFS_DIR/usr/share/icons/"*
 mkdir -p "$ROOTFS_DIR/usr/share/locale"
 cp "$PROJECT_ROOT/share/locale/"*.lang "$ROOTFS_DIR/usr/share/locale/"

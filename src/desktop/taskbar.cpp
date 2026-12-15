@@ -34,23 +34,27 @@ bool str_eq_ci(const char *a, const char *b) {
 }
 
 const char *guess_icon_for_app(const char *app_id, const char *title) {
-    if (app_id && (strstr(app_id, "havoc") || strstr(app_id, "terminal") || strstr(app_id, "sh"))) {
-        return "terminal";
+    if (app_id && (strstr(app_id, "havoc") || strstr(app_id, "terminal") ||
+                   strstr(app_id, "bterm") || strstr(app_id, "sh"))) {
+        return "app-terminal";
     }
     if (app_id && strstr(app_id, "gallery")) {
-        return "star";
+        return "app-gallery";
     }
     if (app_id && (strstr(app_id, "explorer") || strstr(app_id, "files"))) {
-        return "folder";
+        return "app-explorer";
     }
     if (app_id && strstr(app_id, "settings")) {
-        return "settings";
+        return "app-settings";
     }
     if (app_id && (strstr(app_id, "editor") || strstr(app_id, "notepad"))) {
-        return "file";
+        return "app-editor";
+    }
+    if (app_id && strstr(app_id, "gfxdemo")) {
+        return "app-gfxdemo";
     }
     if (title && (strstr(title, "Terminal") || strstr(title, "havoc"))) {
-        return "terminal";
+        return "app-terminal";
     }
     return "apps";
 }
@@ -536,10 +540,11 @@ void TaskbarView::paint(ui::PaintContext &ctx) {
         }
     };
 
-    /* Start button */
+    /* Start button (BrisaOS logo) */
     paint_tile_bg(start_rect_, start_open_, hovered_zone_ == HitZone::Start,
                   focused_ && kb_index_ == 0);
-    ui::icons().draw(ctx, "start", start_rect_.x + 9, start_rect_.y + 9, 22, t.accent);
+    ui::icons().draw(ctx, "brisa-logo", start_rect_.x + 8, start_rect_.y + 8, 24,
+                     gfx::Color::rgb(255, 255, 255));
 
     /* Optional Task View button (10.10) */
     if (show_task_view_btn_) {
@@ -559,7 +564,12 @@ void TaskbarView::paint(ui::PaintContext &ctx) {
         gfx::Color ico_color =
             slot.active ? t.accent : (slot.minimized ? t.text_secondary : t.text_primary);
         const char *ico = slot.icon_name.empty() ? "apps" : slot.icon_name.c_str();
-        ui::icons().draw(ctx, ico, slot.rect.x + 10, slot.rect.y + 8, 20, ico_color);
+        if (ui::icons().is_color_icon(ico)) {
+            ui::icons().draw(ctx, ico, slot.rect.x + 8, slot.rect.y + 6, 24,
+                             gfx::Color::rgb(255, 255, 255));
+        } else {
+            ui::icons().draw(ctx, ico, slot.rect.x + 10, slot.rect.y + 8, 20, ico_color);
+        }
 
         /* Windows 11-style running indicator pill at bottom of tile. */
         if (slot.running) {

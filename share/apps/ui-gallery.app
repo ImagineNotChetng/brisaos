@@ -2,7 +2,7 @@
 id = ui-gallery
 name = Widget Gallery
 name_es = Galería de UI
-icon = star
+icon = app-gallery
 exec = /bin/ui-gallery
 app_id = org.brisa.ui-gallery
 category = Utilities

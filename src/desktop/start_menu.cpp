@@ -530,9 +530,14 @@ void StartMenuView::paint(ui::PaintContext &ctx) {
                 }
 
                 gfx::Rect badge{r.x + 10, r.y + (r.h - 28) / 2, 28, 28};
-                ctx.fill_rounded_rect(badge, 6, tile_badge_bg);
                 const char *iname = app.icon_name.empty() ? "apps" : app.icon_name.c_str();
-                ui::icons().draw(ctx, iname, badge.x + 5, badge.y + 5, 18, pal.accent);
+                if (ui::icons().is_color_icon(iname)) {
+                    ui::icons().draw(ctx, iname, badge.x + 1, badge.y + 1, 26,
+                                     gfx::Color::rgb(255, 255, 255));
+                } else {
+                    ctx.fill_rounded_rect(badge, 6, tile_badge_bg);
+                    ui::icons().draw(ctx, iname, badge.x + 5, badge.y + 5, 18, pal.accent);
+                }
 
                 if (body_font) {
                     int32_t lh = ui::phys_to_logical(body_font->line_height(), ctx.scale_120());
@@ -565,10 +570,15 @@ void StartMenuView::paint(ui::PaintContext &ctx) {
                 }
 
                 gfx::Rect badge{r.x + (r.w - 40) / 2, r.y + 10, 40, 40};
-                ctx.fill_rounded_rect(badge, 8, tile_badge_bg);
-                ctx.stroke_rounded_rect(badge, 8, 1, panel_border);
                 const char *iname = app.icon_name.empty() ? "apps" : app.icon_name.c_str();
-                ui::icons().draw(ctx, iname, badge.x + 9, badge.y + 9, 22, pal.accent);
+                if (ui::icons().is_color_icon(iname)) {
+                    ui::icons().draw(ctx, iname, badge.x + 2, badge.y + 2, 36,
+                                     gfx::Color::rgb(255, 255, 255));
+                } else {
+                    ctx.fill_rounded_rect(badge, 8, tile_badge_bg);
+                    ctx.stroke_rounded_rect(badge, 8, 1, panel_border);
+                    ui::icons().draw(ctx, iname, badge.x + 9, badge.y + 9, 22, pal.accent);
+                }
 
                 if (cap_font) {
                     gfx::TextMetrics lm = cap_font->measure_text(app.label.c_str());

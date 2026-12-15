@@ -79,7 +79,7 @@ This document describes BrisaOS's Windows 11-inspired desktop shell (roadmap Pha
 
 [`src/desktop/taskbar.hpp`](../src/desktop/taskbar.hpp) implements the `48 px`-tall Windows 11-inspired bottom bar (`TaskbarView`):
 
-- **Centered dock:** arranges `40×40` buttons (`4 px` gap) for **Start**, **Task View**, and merged pinned/running application slots filtered to the active virtual desktop (`filter_active_toplevels()`).
+- **Centered dock:** arranges `40×40` buttons (`4 px` gap) for **Start** (displaying the full-color `brisa-logo` PNG emblem), **Task View**, and merged pinned/running application slots (full-color `app-*` PNG icons at `24×24`, monochrome fallback glyphs at `20×20`) filtered to the active virtual desktop (`filter_active_toplevels()`).
 - **Indicators & interactions:** running apps display a bottom pill indicator (`16 px` wide when active, `6 px` when inactive/minimized); clicking a pinned-only slot launches its app; clicking a running slot activates or minimizes its window; right-clicking opens a `ui::ContextMenu` with Open/Activate/Minimize, Close window, and Pin/Unpin actions.
 - **System tray & Show Desktop:** the right side hosts clickable **Quick Settings** (network, volume/mute, and battery percentage icons when `/sys/class/power_supply` reports a battery), **Notification Center** bell (with unread badge count), `HH:MM` / `YYYY-MM-DD` clock, and a `10 px` far-right **Show Desktop** strip (`zbrisa_shell_v1.set_show_desktop`).
 - **Pin persistence (`PinStore`):** stores pinned app IDs one per line in `$XDG_RUNTIME_DIR/desktop-pins.conf` (fallback `/tmp/brisa-pins.conf`). When the file does not yet exist, `PinStore` seeds initial pins from `.app` descriptors with `pinned = true`.
@@ -96,7 +96,7 @@ This document describes BrisaOS's Windows 11-inspired desktop shell (roadmap Pha
 id = terminal
 name = Terminal
 name_es = Terminal
-icon = terminal
+icon = app-terminal
 exec = /bin/havoc /bin/sh
 app_id = havoc
 category = System

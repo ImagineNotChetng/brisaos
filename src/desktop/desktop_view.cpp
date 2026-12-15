@@ -148,26 +148,34 @@ void DesktopView::paint(ui::PaintContext &ctx) {
             ctx.fill_rounded_rect(r, t.radius_control + 2, fill);
         }
 
-        /* Icon badge backing for legibility over any wallpaper. */
+        /* Icon badge backing for monochrome glyphs; full-color PNG app icons render directly. */
         int32_t badge_sz = 44;
         gfx::Rect badge{r.x + (r.w - badge_sz) / 2, r.y + 8, badge_sz, badge_sz};
-        gfx::Color badge_bg = (t.mode == ui::ThemeMode::HighContrast)
-                                  ? gfx::Color::rgb(0, 0, 0)
-                                  : (light_mode ? gfx::Color::rgba(255, 255, 255, 200)
-                                                : gfx::Color::rgba(24, 34, 52, 210));
-        gfx::Color badge_border = (t.mode == ui::ThemeMode::HighContrast)
-                                      ? t.ctrl_border_strong
-                                      : (light_mode ? gfx::Color::rgba(0, 0, 0, 28)
-                                                    : gfx::Color::rgba(255, 255, 255, 36));
-        ctx.fill_rounded_rect(badge, 10, badge_bg);
-        ctx.stroke_rounded_rect(badge, 10, 1, badge_border);
-
-        int32_t ico_sz = 24;
-        int32_t ico_x = badge.x + (badge.w - ico_sz) / 2;
-        int32_t ico_y = badge.y + (badge.h - ico_sz) / 2;
-        gfx::Color ico_tint = (t.mode == ui::ThemeMode::HighContrast) ? t.text_primary : t.accent;
         const char *ico_name = items_[i].icon_name.empty() ? "file" : items_[i].icon_name.c_str();
-        ui::icons().draw(ctx, ico_name, ico_x, ico_y, ico_sz, ico_tint);
+        if (ui::icons().is_color_icon(ico_name)) {
+            int32_t ico_sz = 40;
+            int32_t ico_x = badge.x + (badge.w - ico_sz) / 2;
+            int32_t ico_y = badge.y + (badge.h - ico_sz) / 2;
+            ui::icons().draw(ctx, ico_name, ico_x, ico_y, ico_sz, gfx::Color::rgb(255, 255, 255));
+        } else {
+            gfx::Color badge_bg = (t.mode == ui::ThemeMode::HighContrast)
+                                      ? gfx::Color::rgb(0, 0, 0)
+                                      : (light_mode ? gfx::Color::rgba(255, 255, 255, 200)
+                                                    : gfx::Color::rgba(24, 34, 52, 210));
+            gfx::Color badge_border = (t.mode == ui::ThemeMode::HighContrast)
+                                          ? t.ctrl_border_strong
+                                          : (light_mode ? gfx::Color::rgba(0, 0, 0, 28)
+                                                        : gfx::Color::rgba(255, 255, 255, 36));
+            ctx.fill_rounded_rect(badge, 10, badge_bg);
+            ctx.stroke_rounded_rect(badge, 10, 1, badge_border);
+
+            int32_t ico_sz = 24;
+            int32_t ico_x = badge.x + (badge.w - ico_sz) / 2;
+            int32_t ico_y = badge.y + (badge.h - ico_sz) / 2;
+            gfx::Color ico_tint =
+                (t.mode == ui::ThemeMode::HighContrast) ? t.text_primary : t.accent;
+            ui::icons().draw(ctx, ico_name, ico_x, ico_y, ico_sz, ico_tint);
+        }
 
         /* Centered icon label with soft contrast pill/shadow for readability. */
         if (font && font->valid() && !items_[i].label.empty()) {

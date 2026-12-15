@@ -19,5 +19,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-All SVG icons in this directory are original geometric vector drawings created
+All PNG icons and the BrisaOS logo in this directory are original assets created
 for BrisaOS and are not copied from Microsoft Windows or Segoe/Fluent assets.
