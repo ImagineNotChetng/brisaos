@@ -27,6 +27,7 @@ BrisaOS: an OS built on the official **Linux kernel** (6.18, x86_64) with a full
 | `kernel/minimal.config` | Saved kernel configuration |
 | `Makefile` | Entry point for every build, run and test command (see below) |
 | `.github/workflows/ci.yml` | CI: `make check`, `make kernel` (cached), `make`, `make test` on every push and PR that is not only docs/Markdown |
+| `.github/dependabot.yml` | Dependabot: monthly pull requests updating the GitHub Actions used by CI (not the `scripts/build-*.sh` dependencies) |
 | `docs/decisions/` | Architecture decision records |
 | `scripts/` | `build-kernel.sh`, `build-initramfs.sh`, `build-disk.sh`, `run-qemu.sh`, third-party builds (`build-bash.sh` with its `patches/`, `build-mbedtls.sh`, `build-text-deps.sh`, `build-image-libs.sh`, `build-wayland.sh`, `build-havoc.sh`, `build-mesa.sh`, `gen-wayland-protocols.sh`), `boot-test.sh`, QEMU integration tests (`test-*.sh`), screenshot harness, `measure-boot.sh` |
 | `docs/` | One numbered doc per component, in English |
