@@ -1001,11 +1001,11 @@ bool Compositor::snap_toplevel(SurfaceRecord *surf, SnapZone zone) {
         return false;
     }
     XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+    bool was_fullscreen = tl->fullscreen;
     if (tl->fullscreen) {
         set_toplevel_fullscreen(surf, false, nullptr);
     }
     if (zone == SnapZone::Maximize) {
-        tl->snap_zone = SnapZone::None;
         set_toplevel_maximized(surf, true);
         raise_surface(surf);
         set_keyboard_focus(surf);
@@ -1044,7 +1044,8 @@ bool Compositor::snap_toplevel(SurfaceRecord *surf, SnapZone zone) {
     }
 
     gfx::Rect old_frame = window_frame_rect(surf);
-    if (!tl->maximized && tl->snap_zone == SnapZone::None) {
+    if ((!was_fullscreen || !tl->has_saved_geom) && !tl->maximized &&
+        tl->snap_zone == SnapZone::None) {
         tl->saved_x = surf->x;
         tl->saved_y = surf->y;
         tl->saved_w = surf->width;
@@ -1214,42 +1215,53 @@ void Compositor::set_toplevel_maximized(SurfaceRecord *surf, bool maximized) {
     gfx::Rect old_frame = window_frame_rect(surf);
 
     if (maximized) {
-        if (!tl->maximized && !tl->fullscreen && surf->mapped) {
+        if (!tl->maximized && !tl->fullscreen && tl->snap_zone == SnapZone::None && surf->mapped) {
             tl->saved_x = surf->x;
             tl->saved_y = surf->y;
             tl->saved_w = surf->width;
             tl->saved_h = surf->height;
             tl->has_saved_geom = true;
         }
+        tl->snap_zone = SnapZone::None;
         tl->pending_maximized = true;
         tl->maximized = true;
-        bool ssd = (tl->pending_deco_mode == DecorationMode::ServerSide && !tl->fullscreen);
-        int32_t top_off = ssd ? SSD_TITLEBAR_HEIGHT : 0;
-        int32_t target_w = out.w > 0 ? out.w : 640;
-        int32_t target_h = out.h > top_off ? (out.h - top_off) : 480;
-        surf->x = out.x;
-        surf->y = out.y + top_off;
-        surf->placed = true;
-        tl->titlebar_dirty = true;
-        add_damage_rect(old_frame);
-        add_damage_rect(window_frame_rect(surf));
-        update_surface_outputs(surf);
-        send_toplevel_configure(surf, target_w, target_h);
+        if (tl->fullscreen) {
+            gfx::Rect full = output_slot_rect(target);
+            send_toplevel_configure(surf, full.w > 0 ? full.w : 640, full.h > 0 ? full.h : 480);
+        } else {
+            bool ssd = (tl->pending_deco_mode == DecorationMode::ServerSide);
+            int32_t top_off = ssd ? SSD_TITLEBAR_HEIGHT : 0;
+            int32_t target_w = out.w > 0 ? out.w : 640;
+            int32_t target_h = out.h > top_off ? (out.h - top_off) : 480;
+            surf->x = out.x;
+            surf->y = out.y + top_off;
+            surf->placed = true;
+            tl->titlebar_dirty = true;
+            add_damage_rect(old_frame);
+            add_damage_rect(window_frame_rect(surf));
+            update_surface_outputs(surf);
+            send_toplevel_configure(surf, target_w, target_h);
+        }
     } else {
         tl->pending_maximized = false;
         tl->maximized = false;
-        int32_t target_w = tl->has_saved_geom ? tl->saved_w : 0;
-        int32_t target_h = tl->has_saved_geom ? tl->saved_h : 0;
-        if (tl->has_saved_geom) {
-            surf->x = tl->saved_x;
-            surf->y = tl->saved_y;
-            surf->placed = true;
+        if (tl->fullscreen) {
+            gfx::Rect full = output_slot_rect(target);
+            send_toplevel_configure(surf, full.w > 0 ? full.w : 640, full.h > 0 ? full.h : 480);
+        } else {
+            int32_t target_w = tl->has_saved_geom ? tl->saved_w : 0;
+            int32_t target_h = tl->has_saved_geom ? tl->saved_h : 0;
+            if (tl->has_saved_geom) {
+                surf->x = tl->saved_x;
+                surf->y = tl->saved_y;
+                surf->placed = true;
+            }
+            tl->titlebar_dirty = true;
+            add_damage_rect(old_frame);
+            add_damage_rect(window_frame_rect(surf));
+            update_surface_outputs(surf);
+            send_toplevel_configure(surf, target_w, target_h);
         }
-        tl->titlebar_dirty = true;
-        add_damage_rect(old_frame);
-        add_damage_rect(window_frame_rect(surf));
-        update_surface_outputs(surf);
-        send_toplevel_configure(surf, target_w, target_h);
     }
     notify_shell_toplevel_changed(surf);
 }
@@ -1270,7 +1282,7 @@ void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
     gfx::Rect old_frame = window_frame_rect(surf);
 
     if (fullscreen) {
-        if (!tl->maximized && !tl->fullscreen && surf->mapped) {
+        if (!tl->maximized && !tl->fullscreen && tl->snap_zone == SnapZone::None && surf->mapped) {
             tl->saved_x = surf->x;
             tl->saved_y = surf->y;
             tl->saved_w = surf->width;
@@ -1289,12 +1301,45 @@ void Compositor::set_toplevel_fullscreen(SurfaceRecord *surf, bool fullscreen,
     } else {
         tl->pending_fullscreen = false;
         tl->fullscreen = false;
-        int32_t target_w = tl->has_saved_geom ? tl->saved_w : 0;
-        int32_t target_h = tl->has_saved_geom ? tl->saved_h : 0;
-        if (tl->has_saved_geom) {
-            surf->x = tl->saved_x;
-            surf->y = tl->saved_y;
+        bool restored = false;
+        int32_t target_w = 0;
+        int32_t target_h = 0;
+        if (tl->maximized) {
+            gfx::Rect wa = output_work_area_rect(target);
+            bool ssd = (tl->pending_deco_mode == DecorationMode::ServerSide);
+            int32_t top_off = ssd ? SSD_TITLEBAR_HEIGHT : 0;
+            target_w = wa.w > 0 ? wa.w : 640;
+            target_h = wa.h > top_off ? (wa.h - top_off) : 480;
+            surf->x = wa.x;
+            surf->y = wa.y + top_off;
             surf->placed = true;
+            restored = true;
+        } else if (tl->snap_zone != SnapZone::None) {
+            gfx::Rect wa = output_work_area_rect(target);
+            gfx::Rect frame = compute_snap_frame_rect(tl->snap_zone, wa);
+            if (!frame.empty()) {
+                bool ssd = (tl->pending_deco_mode == DecorationMode::ServerSide);
+                int32_t top_off = ssd ? SSD_TITLEBAR_HEIGHT : 0;
+                target_w = frame.w;
+                target_h = frame.h - top_off;
+                if (target_w < MIN_WINDOW_WIDTH) target_w = MIN_WINDOW_WIDTH;
+                if (target_h < MIN_WINDOW_HEIGHT) target_h = MIN_WINDOW_HEIGHT;
+                surf->x = frame.x;
+                surf->y = frame.y + top_off;
+                surf->placed = true;
+                restored = true;
+            } else {
+                tl->snap_zone = SnapZone::None;
+            }
+        }
+        if (!restored) {
+            target_w = tl->has_saved_geom ? tl->saved_w : 0;
+            target_h = tl->has_saved_geom ? tl->saved_h : 0;
+            if (tl->has_saved_geom) {
+                surf->x = tl->saved_x;
+                surf->y = tl->saved_y;
+                surf->placed = true;
+            }
         }
         tl->titlebar_dirty = true;
         add_damage_rect(old_frame);
