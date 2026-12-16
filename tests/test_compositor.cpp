@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <viewporter-client-protocol.h>
 #include <wayland-client.h>
+#include <wlr-layer-shell-unstable-v1-client-protocol.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
 #include <xdg-output-unstable-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
@@ -2062,9 +2063,11 @@ struct XdgTestClient {
     int32_t cfg_h;
     bool state_activated;
     bool state_maximized;
+    bool state_fullscreen;
     bool state_resizing;
     uint32_t deco_mode;
     int close_count;
+    struct zwlr_layer_shell_v1 *layer_shell;
 
     int32_t buf_w;
     int32_t buf_h;
@@ -2125,12 +2128,14 @@ void xt_tl_cfg(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h, struct
     c->cfg_h = h;
     c->state_activated = false;
     c->state_maximized = false;
+    c->state_fullscreen = false;
     c->state_resizing = false;
     auto *s = static_cast<uint32_t *>(states->data);
     size_t n = states->size / sizeof(uint32_t);
     for (size_t i = 0; i < n; i++) {
         if (s[i] == XDG_TOPLEVEL_STATE_ACTIVATED) c->state_activated = true;
         if (s[i] == XDG_TOPLEVEL_STATE_MAXIMIZED) c->state_maximized = true;
+        if (s[i] == XDG_TOPLEVEL_STATE_FULLSCREEN) c->state_fullscreen = true;
         if (s[i] == XDG_TOPLEVEL_STATE_RESIZING) c->state_resizing = true;
     }
 }
@@ -2492,6 +2497,413 @@ void test_xdg_wm_move_resize_maximize_minimize_close_and_decorations() {
 
     compositor.destroy();
     rmdir(tmp_dir);
+}
+
+struct FsBarState {
+    struct wl_surface *surface;
+    struct zwlr_layer_surface_v1 *layer_surface;
+    struct wl_shm_pool *pool;
+    struct wl_buffer *buf;
+    int shm_fd;
+    void *shm_map;
+    size_t shm_size;
+    struct wl_shm *shm;
+    int configured;
+};
+
+void fs_bar_cfg(void *data, struct zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w,
+                uint32_t h) {
+    auto *b = static_cast<FsBarState *>(data);
+    zwlr_layer_surface_v1_ack_configure(ls, serial);
+    int32_t bw = w > 0 ? static_cast<int32_t>(w) : 640;
+    int32_t bh = h > 0 ? static_cast<int32_t>(h) : 48;
+    if (!b->buf) {
+        b->shm_size = static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u;
+        b->shm_fd = create_shm_fd(b->shm_size);
+        b->shm_map = mmap(nullptr, b->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, b->shm_fd, 0);
+        fill_u32(static_cast<uint32_t *>(b->shm_map), static_cast<size_t>(bw) * static_cast<size_t>(bh),
+                 0x202020u);
+        b->pool = wl_shm_create_pool(b->shm, b->shm_fd, static_cast<int32_t>(b->shm_size));
+        b->buf = wl_shm_pool_create_buffer(b->pool, 0, bw, bh, bw * 4, WL_SHM_FORMAT_XRGB8888);
+    }
+    wl_surface_attach(b->surface, b->buf, 0, 0);
+    wl_surface_damage_buffer(b->surface, 0, 0, bw, bh);
+    wl_surface_commit(b->surface);
+    b->configured++;
+}
+void fs_bar_closed(void *data, struct zwlr_layer_surface_v1 *ls) {
+    (void)data;
+    (void)ls;
+}
+const struct zwlr_layer_surface_v1_listener fs_bar_listener = {fs_bar_cfg, fs_bar_closed};
+
+void fs_reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
+                   uint32_t version) {
+    auto *c = static_cast<XdgTestClient *>(data);
+    if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
+        c->layer_shell = static_cast<struct zwlr_layer_shell_v1 *>(
+            wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, version < 4u ? version : 4u));
+        return;
+    }
+    xt_reg_global(data, reg, name, iface, version);
+}
+const struct wl_registry_listener fs_reg_listener = {fs_reg_global, on_registry_remove};
+
+void test_fullscreen_restore_maximized_and_snapped() {
+    char tmp_dir[] = "/tmp/brisa-comp-fs-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    assert(chmod(tmp_dir, 0700) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", tmp_dir, 1) == 0);
+
+    comp::HeadlessOutput headless;
+    assert(headless.init(640, 480, 60, "FS-1"));
+
+    comp::CompositorConfig cfg{};
+    cfg.cursor_mode = gfx::CursorMode::Software;
+    cfg.open_evdev = false;
+    cfg.install_signals = false;
+
+    comp::Compositor compositor;
+    assert(compositor.init(headless.output(), cfg));
+
+    int c2p[2];
+    int p2c[2];
+    assert(pipe(c2p) == 0 && pipe(p2c) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+
+        struct wl_display *dpy = wl_display_connect("wayland-0");
+        if (!dpy) _exit(2);
+
+        XdgTestClient c{};
+        c.shm_fd = -1;
+        c.fill_rgb = 0x336699u;
+        struct wl_registry *reg = wl_display_get_registry(dpy);
+        wl_registry_add_listener(reg, &fs_reg_listener, &c);
+        wl_display_roundtrip(dpy);
+        if (!c.compositor || !c.shm || !c.wm_base || !c.deco_mgr || !c.layer_shell) _exit(3);
+
+        /* Reserve a 48 px bottom taskbar so work_area is 640x432 (distinct from 640x480 output). */
+        FsBarState bar{};
+        bar.shm_fd = -1;
+        bar.shm = c.shm;
+        bar.surface = wl_compositor_create_surface(c.compositor);
+        bar.layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+            c.layer_shell, bar.surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "test-bar");
+        zwlr_layer_surface_v1_add_listener(bar.layer_surface, &fs_bar_listener, &bar);
+        zwlr_layer_surface_v1_set_anchor(bar.layer_surface,
+                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                             ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                             ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_size(bar.layer_surface, 0, 48);
+        zwlr_layer_surface_v1_set_exclusive_zone(bar.layer_surface, 48);
+        wl_surface_commit(bar.surface);
+        while (bar.configured < 1) {
+            if (wl_display_dispatch(dpy) < 0) _exit(4);
+        }
+        wl_display_roundtrip(dpy);
+
+        c.surface = wl_compositor_create_surface(c.compositor);
+        c.xdg_surface = xdg_wm_base_get_xdg_surface(c.wm_base, c.surface);
+        xdg_surface_add_listener(c.xdg_surface, &xt_surf_listener, &c);
+        c.toplevel = xdg_surface_get_toplevel(c.xdg_surface);
+        xdg_toplevel_add_listener(c.toplevel, &xt_tl_listener, &c);
+        c.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(c.deco_mgr, c.toplevel);
+        zxdg_toplevel_decoration_v1_add_listener(c.deco, &xt_deco_listener, &c);
+        wl_surface_commit(c.surface);
+
+        auto wait_cfg = [&](int prev) -> bool {
+            while (c.configure_count <= prev) {
+                if (wl_display_dispatch(dpy) < 0) return false;
+            }
+            wl_display_roundtrip(dpy);
+            return true;
+        };
+        auto sync_parent = [&](char tok) -> bool {
+            if (!send_token(c2p[1], tok)) return false;
+            char ack = 0;
+            return read(p2c[0], &ack, 1) == 1 && ack == tok;
+        };
+
+        if (!wait_cfg(0)) _exit(5);
+        if (c.deco_mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) _exit(6);
+        if (!sync_parent('0')) _exit(7);
+
+        const int32_t max_h = 432 - comp::SSD_TITLEBAR_HEIGHT;
+
+        /* 1. Maximized -> Fullscreen -> Unfullscreen -> Unmaximize (BUG-061 / #93). */
+        int prev = c.configure_count;
+        xdg_toplevel_set_maximized(c.toplevel);
+        if (!wait_cfg(prev)) _exit(10);
+        if (c.cfg_w != 640 || c.cfg_h != max_h || !c.state_maximized || c.state_fullscreen) _exit(11);
+        if (!sync_parent('1')) _exit(12);
+
+        prev = c.configure_count;
+        xdg_toplevel_set_fullscreen(c.toplevel, nullptr);
+        if (!wait_cfg(prev)) _exit(13);
+        if (c.cfg_w != 640 || c.cfg_h != 480 || !c.state_maximized || !c.state_fullscreen) _exit(14);
+        if (!sync_parent('2')) _exit(15);
+
+        prev = c.configure_count;
+        xdg_toplevel_unset_fullscreen(c.toplevel);
+        if (!wait_cfg(prev)) _exit(16);
+        if (c.cfg_w != 640 || c.cfg_h != max_h || !c.state_maximized || c.state_fullscreen) _exit(17);
+        if (!sync_parent('3')) _exit(18);
+
+        prev = c.configure_count;
+        xdg_toplevel_unset_maximized(c.toplevel);
+        if (!wait_cfg(prev)) _exit(19);
+        if (c.cfg_w != 200 || c.cfg_h != 120 || c.state_maximized || c.state_fullscreen) _exit(20);
+        if (!sync_parent('4')) _exit(21);
+
+        /* 2. Snapped (LeftHalf) -> Fullscreen -> Unfullscreen -> Unsnap (None). */
+        prev = c.configure_count;
+        if (!sync_parent('5')) _exit(22); /* parent snaps LeftHalf */
+        if (!wait_cfg(prev)) _exit(23);
+        if (c.cfg_w != 320 || c.cfg_h != max_h || c.state_maximized || c.state_fullscreen) _exit(24);
+        if (!sync_parent('6')) _exit(25);
+
+        prev = c.configure_count;
+        xdg_toplevel_set_fullscreen(c.toplevel, nullptr);
+        if (!wait_cfg(prev)) _exit(26);
+        if (c.cfg_w != 640 || c.cfg_h != 480 || c.state_maximized || !c.state_fullscreen) _exit(27);
+        if (!sync_parent('7')) _exit(28);
+
+        prev = c.configure_count;
+        xdg_toplevel_unset_fullscreen(c.toplevel);
+        if (!wait_cfg(prev)) _exit(29);
+        if (c.cfg_w != 320 || c.cfg_h != max_h || c.state_maximized || c.state_fullscreen) _exit(30);
+        if (!sync_parent('8')) _exit(31);
+
+        prev = c.configure_count;
+        if (!sync_parent('9')) _exit(32); /* parent unsnaps None */
+        if (!wait_cfg(prev)) _exit(33);
+        if (c.cfg_w != 200 || c.cfg_h != 120 || c.state_maximized || c.state_fullscreen) _exit(34);
+        if (!sync_parent('A')) _exit(35);
+
+        /* 3. Maximized -> Fullscreen -> Unmaximize while fullscreen -> Unfullscreen. */
+        prev = c.configure_count;
+        xdg_toplevel_set_maximized(c.toplevel);
+        if (!wait_cfg(prev)) _exit(36);
+        prev = c.configure_count;
+        xdg_toplevel_set_fullscreen(c.toplevel, nullptr);
+        if (!wait_cfg(prev)) _exit(37);
+        prev = c.configure_count;
+        xdg_toplevel_unset_maximized(c.toplevel);
+        if (!wait_cfg(prev)) _exit(38);
+        if (c.cfg_w != 640 || c.cfg_h != 480 || c.state_maximized || !c.state_fullscreen) _exit(39);
+        if (!sync_parent('B')) _exit(40);
+
+        prev = c.configure_count;
+        xdg_toplevel_unset_fullscreen(c.toplevel);
+        if (!wait_cfg(prev)) _exit(41);
+        if (c.cfg_w != 200 || c.cfg_h != 120 || c.state_maximized || c.state_fullscreen) _exit(42);
+        if (!sync_parent('C')) _exit(43);
+
+        /* 4. Snapped (LeftHalf) -> Maximize -> Unmaximize preserves floating geometry. */
+        prev = c.configure_count;
+        if (!sync_parent('D')) _exit(44); /* parent snaps LeftHalf */
+        if (!wait_cfg(prev)) _exit(45);
+        prev = c.configure_count;
+        if (!sync_parent('E')) _exit(46); /* parent snaps Maximize */
+        if (!wait_cfg(prev)) _exit(47);
+        if (c.cfg_w != 640 || c.cfg_h != max_h || !c.state_maximized || c.state_fullscreen) _exit(48);
+        prev = c.configure_count;
+        xdg_toplevel_unset_maximized(c.toplevel);
+        if (!wait_cfg(prev)) _exit(49);
+        if (c.cfg_w != 200 || c.cfg_h != 120 || c.state_maximized || c.state_fullscreen) _exit(50);
+        if (!sync_parent('F')) _exit(51);
+
+        /* 5. Floating -> Fullscreen -> Snap (LeftHalf) -> Unsnap preserves floating geometry. */
+        prev = c.configure_count;
+        xdg_toplevel_set_fullscreen(c.toplevel, nullptr);
+        if (!wait_cfg(prev)) _exit(52);
+        prev = c.configure_count;
+        if (!sync_parent('G')) _exit(53); /* parent snaps LeftHalf directly from fullscreen */
+        if (!wait_cfg(prev)) _exit(54);
+        while (c.cfg_w != 320 || c.cfg_h != max_h || c.state_fullscreen) {
+            if (wl_display_dispatch(dpy) < 0) _exit(55);
+        }
+        wl_display_roundtrip(dpy);
+        prev = c.configure_count;
+        if (!sync_parent('H')) _exit(56); /* parent unsnaps None */
+        if (!wait_cfg(prev)) _exit(57);
+        if (c.cfg_w != 200 || c.cfg_h != 120 || c.state_maximized || c.state_fullscreen) _exit(58);
+        if (!sync_parent('I')) _exit(59);
+
+        if (c.buf) wl_buffer_destroy(c.buf);
+        if (c.pool) wl_shm_pool_destroy(c.pool);
+        if (c.shm_map && c.shm_map != MAP_FAILED) munmap(c.shm_map, c.shm_size);
+        if (c.shm_fd >= 0) close(c.shm_fd);
+        zxdg_toplevel_decoration_v1_destroy(c.deco);
+        xdg_toplevel_destroy(c.toplevel);
+        xdg_surface_destroy(c.xdg_surface);
+        wl_surface_destroy(c.surface);
+        if (bar.buf) wl_buffer_destroy(bar.buf);
+        if (bar.pool) wl_shm_pool_destroy(bar.pool);
+        if (bar.shm_map && bar.shm_map != MAP_FAILED) munmap(bar.shm_map, bar.shm_size);
+        if (bar.shm_fd >= 0) close(bar.shm_fd);
+        zwlr_layer_surface_v1_destroy(bar.layer_surface);
+        wl_surface_destroy(bar.surface);
+        zwlr_layer_shell_v1_destroy(c.layer_shell);
+        zxdg_decoration_manager_v1_destroy(c.deco_mgr);
+        xdg_wm_base_destroy(c.wm_base);
+        wl_shm_destroy(c.shm);
+        wl_compositor_destroy(c.compositor);
+        wl_registry_destroy(reg);
+        wl_display_disconnect(dpy);
+        close(c2p[1]);
+        close(p2c[0]);
+        _exit(0);
+    }
+
+    close(c2p[1]);
+    close(p2c[0]);
+
+    const int32_t max_h = 432 - comp::SSD_TITLEBAR_HEIGHT;
+    auto ack = [&](char expected) {
+        assert(pump_until_token(compositor, c2p[0]) == expected);
+        assert(compositor.step(0) == 0);
+    };
+    auto reply = [&](char tok) { assert(send_token(p2c[1], tok)); };
+
+    ack('0');
+    gfx::Rect wa = compositor.output_work_area();
+    assert(wa.x == 0 && wa.y == 0 && wa.w == 640 && wa.h == 432);
+    /* Find the xdg_toplevel surface (not the layer bar). */
+    uint32_t id = 0;
+    for (size_t z = 0; z < 4; z++) {
+        uint32_t sid = compositor.mapped_surface_id_at(z);
+        if (sid != 0 && compositor.surface_has_ssd(sid)) {
+            id = sid;
+            break;
+        }
+    }
+    assert(id != 0);
+    assert(compositor.move_surface_by_id(id, 80, 90));
+    gfx::Rect g = compositor.surface_geometry_by_id(id);
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('0');
+
+    /* 1. Maximized -> Fullscreen -> Unfullscreen -> Unmaximize */
+    ack('1');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 640 && g.h == max_h);
+    reply('1');
+
+    ack('2');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_is_maximized(id) && !compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == 0 && g.w == 640 && g.h == 480);
+    reply('2');
+
+    ack('3');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 640 && g.h == max_h);
+    reply('3');
+
+    ack('4');
+    g = compositor.surface_geometry_by_id(id);
+    assert(!compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('4');
+
+    /* 2. Snapped (LeftHalf) -> Fullscreen -> Unfullscreen -> Unsnap */
+    ack('5');
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::LeftHalf)));
+    reply('5');
+
+    ack('6');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::LeftHalf));
+    assert(!compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 320 && g.h == max_h);
+    reply('6');
+
+    ack('7');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::LeftHalf));
+    assert(!compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == 0 && g.w == 640 && g.h == 480);
+    reply('7');
+
+    ack('8');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::LeftHalf));
+    assert(!compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 320 && g.h == max_h);
+    reply('8');
+
+    ack('9');
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::None)));
+    reply('9');
+
+    ack('A');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::None));
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('A');
+
+    /* 3. Maximized -> Fullscreen -> Unmaximize while fullscreen -> Unfullscreen */
+    ack('B');
+    g = compositor.surface_geometry_by_id(id);
+    assert(!compositor.surface_is_maximized(id) && !compositor.surface_has_ssd(id));
+    assert(g.x == 0 && g.y == 0 && g.w == 640 && g.h == 480);
+    reply('B');
+
+    ack('C');
+    g = compositor.surface_geometry_by_id(id);
+    assert(!compositor.surface_is_maximized(id) && compositor.surface_has_ssd(id));
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('C');
+
+    /* 4. Snapped -> Maximize -> Unmaximize */
+    ack('D');
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::LeftHalf)));
+    reply('D');
+
+    ack('E');
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::Maximize)));
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::None));
+    assert(compositor.surface_is_maximized(id));
+    reply('E');
+
+    ack('F');
+    g = compositor.surface_geometry_by_id(id);
+    assert(!compositor.surface_is_maximized(id));
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('F');
+
+    /* 5. Floating -> Fullscreen -> Snap (LeftHalf) -> Unsnap */
+    ack('G');
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::LeftHalf)));
+    reply('G');
+
+    ack('H');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::LeftHalf));
+    assert(g.x == 0 && g.y == comp::SSD_TITLEBAR_HEIGHT && g.w == 320 && g.h == max_h);
+    assert(compositor.snap_surface_by_id(id, static_cast<uint32_t>(comp::SnapZone::None)));
+    reply('H');
+
+    ack('I');
+    g = compositor.surface_geometry_by_id(id);
+    assert(compositor.surface_snap_zone(id) == static_cast<uint32_t>(comp::SnapZone::None));
+    assert(g.x == 80 && g.y == 90 && g.w == 200 && g.h == 120);
+    reply('I');
+
+    assert(pump_until_exit(compositor, pid) == 0);
+    close(c2p[0]);
+    close(p2c[1]);
+    compositor.destroy();
+    rmdir(tmp_dir);
+    printf("[PASS] test_fullscreen_restore_maximized_and_snapped\n");
 }
 
 struct MultiMonOutInfo {
@@ -5713,6 +6125,7 @@ int main() {
     test_composition_stacking_alpha_damage_and_idle();
     test_input_routing_focus_click_and_repeat();
     test_xdg_wm_move_resize_maximize_minimize_close_and_decorations();
+    test_fullscreen_restore_maximized_and_snapped();
     test_multi_monitor_arrangement_modes_and_routing();
     test_hidpi_per_monitor_scaling_fractional_and_viewporter();
     test_xdg_popups_menus_submenus_tooltips_and_grabs();
