@@ -95,7 +95,7 @@ The complete serial output is saved to `build/boot-test.log` for debugging failu
 
 ## Continuous Integration ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 
-GitHub Actions runs the same commands on every push and pull request that touches non-documentation files (changes limited to `docs/**` or `*.md` are skipped via `paths-ignore`), on an `ubuntu-24.04` runner:
+GitHub Actions runs the same commands on every push and pull request that touches non-documentation files (changes limited to `docs/**` or `*.md` skip the `build-and-test` job), on an `ubuntu-24.04` runner:
 
 1. Installs the build tools (`build-essential flex bison bc libelf-dev libssl-dev cpio qemu-system-x86`).
 2. Opens `/dev/kvm` to the runner user when it exists, so the boot test uses KVM (otherwise `run-qemu.sh` falls back to software emulation).
@@ -106,6 +106,15 @@ GitHub Actions runs the same commands on every push and pull request that touche
 Before building, CI clones the companion apps (`explorer`, `settings`, `terminal`, `text-editor`; see [`16-apps.md`](16-apps.md)) from the `main` branch of their public repositories into `../brisa-apps/`, so `make` bundles them and `make test` runs their unit and QEMU tests. A failed clone fails the run. Because the apps are not pinned, a change merged in one of them can turn this CI red without any change in this repository.
 
 A push to `main` that merges a pull request skips `make` and `make test` when that pull request's head commit has a successful CI run and the same tree as the pushed commit: the result would be identical. The cache steps, `make check` (which builds the third-party dependencies missing from the cache) and the kernel build still run, because caches saved by a pull request are only visible to that pull request; this way `main` keeps saving the caches every later pull request restores. A direct push, a merge whose tree differs from the tested head (for example, when `main` moved after the pull request's CI) or a pull request without a green run gets the full CI.
+
+### PR bot ([`.github/workflows/pr-bot.yml`](../.github/workflows/pr-bot.yml))
+
+When CI finishes on a pull request, the bot:
+
+- **CI passed:** merges it with a merge commit, deletes its branch and starts CI on `main`, but only if the project owner opened it from a branch of this repository, pushed the tested commit, and it is not a draft. Other pull requests wait for a manual merge. If the merge fails (for example, because of a conflict), it comments with the error.
+- **CI failed or timed out:** comments on the pull request, whoever opened it, with the failed steps and a link to the run.
+
+Mark a pull request as a draft to keep the bot from merging it; marking it as ready runs CI again. Pull requests that change `.github/workflows/` must be merged manually, because the bot's token is not allowed to modify workflows. The bot runs with write access, so it must never check out or execute code from a pull request.
 
 A red run on `main` means the system no longer boots or behaves as tested: fix it before adding anything else.
 
