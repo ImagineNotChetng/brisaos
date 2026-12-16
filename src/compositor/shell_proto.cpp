@@ -182,20 +182,30 @@ void Compositor::set_show_desktop(bool enable) {
         }
         show_desktop_active_ = hid_any;
     } else {
-        SurfaceRecord *surf = nullptr;
-        wl_list_for_each(surf, &surfaces_, link) {
-            if (!surf->mapped || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
-                continue;
+        /* set_toplevel_minimized(false) raises surf to the tail of surfaces_,
+         * so restart from the head to restore every hidden window bottom-to-top. */
+        for (;;) {
+            SurfaceRecord *next = nullptr;
+            SurfaceRecord *surf = nullptr;
+            wl_list_for_each(surf, &surfaces_, link) {
+                if (!surf->mapped || !surf->xdg_surface || !surf->xdg_surface->toplevel) {
+                    continue;
+                }
+                XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
+                if (tl->workspace_id != 0 && active_workspace_id_ != 0 &&
+                    tl->workspace_id != active_workspace_id_) {
+                    continue;
+                }
+                if (tl->minimized && tl->minimized_by_show_desktop) {
+                    next = surf;
+                    break;
+                }
             }
-            XdgToplevelRecord *tl = surf->xdg_surface->toplevel;
-            if (tl->workspace_id != 0 && active_workspace_id_ != 0 &&
-                tl->workspace_id != active_workspace_id_) {
-                continue;
+            if (!next) {
+                break;
             }
-            if (tl->minimized && tl->minimized_by_show_desktop) {
-                tl->minimized_by_show_desktop = false;
-                set_toplevel_minimized(surf, false);
-            }
+            next->xdg_surface->toplevel->minimized_by_show_desktop = false;
+            set_toplevel_minimized(next, false);
         }
         show_desktop_active_ = false;
     }
