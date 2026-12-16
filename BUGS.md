@@ -206,3 +206,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** `ensure_client_deps()` in `scripts/run-app.sh` checked for `libxkbcommon.a` but did not run `scripts/build-havoc.sh`, the script that builds it. An already populated `build/` hid the problem.
 - **Fix:** Run `scripts/build-havoc.sh` in `ensure_client_deps()` after the Wayland dependencies.
 - **Status:** Fixed
+
+## BUG-086: `scripts/test-hotplug.sh` timed out when a kernel message split the `devd` line it waits for
+
+- **Found in:** GitHub Actions CI (run `49813334074`, first attempt); reproduced locally in 1 of a series of repeated runs
+- **Symptom:** The test intermittently failed with `timed out waiting for '[OK] devd: Added /dev/input/event'`, although the USB mouse was detected.
+- **Cause:** The kernel and `devd` write to the same serial console. The `hid-generic` message for the new mouse could land in the middle of the line, leaving `/dev/input/even` and `t3` on separate lines.
+- **Fix:** Boot the test with `loglevel=4`, which keeps informational kernel messages off the console; errors and panics are still shown.
+- **Status:** Fixed

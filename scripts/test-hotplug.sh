@@ -42,13 +42,15 @@ if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
 fi
 
 : > "$LOG"
+# loglevel=4 keeps informational kernel messages off the console: printed while a device is
+# plugged in, they could split the devd line the test is waiting for.
 coproc QEMU {
     exec qemu-system-x86_64 "${ACCEL_ARGS[@]}" -m 512M \
         -kernel "$BUILD_DIR/bzImage" -initrd "$BUILD_DIR/initramfs.cpio.gz" \
         -device qemu-xhci,id=xhci \
         -drive "if=none,id=usbstick,format=raw,file=$USB_IMG" \
         -drive "if=none,id=usbfat,format=raw,file=$FAT_IMG" \
-        -nographic -vga none -append "console=ttyS0" 2>&1
+        -nographic -vga none -append "console=ttyS0 loglevel=4" 2>&1
 }
 VM_PID=$QEMU_PID
 exec {QOUT}<&"${QEMU[0]}" {QIN}>&"${QEMU[1]}"
