@@ -1,0 +1,84 @@
+name: PR bot
+
+# Runs after CI finishes on a pull request: merges it if CI passed and it belongs to the
+# project owner, or comments on it if CI failed. `workflow_run` always uses the version of
+# this file on main, with a write token, so it must never check out or run pull request code.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  pr-bot:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write       # merge and delete the branch
+      pull-requests: write  # merge and comment
+      actions: write        # read the failed steps and start CI on main
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OWNER_ID: '345542759' # taxnam23; the numeric ID survives account renames
+      ACTOR_ID: ${{ github.event.workflow_run.actor.id }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Merge the pull request or report the CI failure
+        run: |
+          # Only the open pull request whose latest commit is the one CI tested.
+          pr=$(gh api --method GET "repos/$GH_REPO/pulls" -f state=open -f base=main -f head="$HEAD" \
+            | jq -c --arg sha "$HEAD_SHA" '[.[] | select(.head.sha == $sha)][0] // empty')
+          if [ -z "$pr" ]; then
+            echo "No open pull request at $HEAD_SHA: nothing to do."
+            exit 0
+          fi
+          number=$(jq -r .number <<< "$pr")
+
+          case "$CONCLUSION" in
+            success) ;;
+            failure|timed_out)
+              failed=$(gh run view "$RUN_ID" --json jobs --jq '.jobs[]
+                | select(.conclusion != "success" and .conclusion != "skipped") | .name as $job
+                | .steps[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+                | "- `\($job)`: \(.name)"')
+              gh pr comment "$number" --body "❌ **CI failed** on $HEAD_SHA, so this pull request was not merged.
+
+          ${failed:-No failed step was reported.}
+
+          [View the CI run]($RUN_URL)"
+              exit 0 ;;
+            *)
+              echo "CI ended as '$CONCLUSION': nothing to do."
+              exit 0 ;;
+          esac
+
+          # Merge only non-draft pull requests opened by the owner from a branch of this
+          # repository, and only if the owner also pushed the tested commit.
+          if ! jq -e --argjson owner "$OWNER_ID" --argjson actor "$ACTOR_ID" --arg repo "$GH_REPO" \
+            '.user.id == $owner and $actor == $owner and .head.repo.full_name == $repo and (.draft | not)' \
+            <<< "$pr" > /dev/null; then
+            echo "Pull request #$number is a draft or not the owner's: leaving it for manual review."
+            exit 0
+          fi
+
+          if ! error=$(gh pr merge "$number" --merge --delete-branch --match-head-commit "$HEAD_SHA" 2>&1); then
+            echo "$error"
+            gh pr comment "$number" --body "⚠️ **CI passed, but the automatic merge failed.** Merge it manually or fix the cause:
+
+          \`\`\`
+          $error
+          \`\`\`"
+            exit 1
+          fi
+          echo "Merged pull request #$number."
+
+          # Merges made with GITHUB_TOKEN do not trigger CI's `push` event. Start it
+          # explicitly, so main is tested when needed and keeps saving the shared caches.
+          gh workflow run ci.yml --ref main
