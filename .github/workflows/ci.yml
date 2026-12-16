@@ -6,14 +6,42 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+  # No paths-ignore here: the PR bot (pr-bot.yml) needs a finished run for every pull
+  # request, so documentation-only ones skip the build-and-test job instead.
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Started by the PR bot after it merges a pull request.
+  workflow_dispatch:
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Check whether anything besides documentation changed
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          code=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            if ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -29,7 +57,7 @@ jobs:
       # main must save its own for later pull requests to restore.
       - name: Check whether this push was already tested in its pull request
         id: tested
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

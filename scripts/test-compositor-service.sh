@@ -135,8 +135,10 @@ wait_for "[INIT] Graphics available (/dev/dri/card0); starting compositor servic
 wait_for "[INIT] Skipping service 'tty1' (condition not met)" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty2'" "$STEP_TIMEOUT"
 wait_for "[INIT] Started service 'tty3'" "$STEP_TIMEOUT"
-wait_for "[INIT] Started service 'ttyS0'" "$STEP_TIMEOUT"
+# The shell on ttyS0 can print its prompt before init logs that it started the service, so
+# waiting for that message first could discard the only prompt. Check it in the log instead.
 wait_for_pair "[INIT] Started service 'compositor'" "brisa> " "$STEP_TIMEOUT"
+grep -qF "[INIT] Started service 'ttyS0'" "$LOG" || fail "init did not start the ttyS0 shell"
 echo "[PASS] init started compositor and desktop services on tty1, skipped tty1 shell, and kept tty2/tty3/ttyS0"
 
 # 1. Verify service PIDs, environment, and auto-started Wayland socket.
