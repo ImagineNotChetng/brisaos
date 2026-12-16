@@ -214,3 +214,11 @@ Bugs discovered during BrisaOS development and testing.
 - **Cause:** The kernel and `devd` write to the same serial console. The `hid-generic` message for the new mouse could land in the middle of the line, leaving `/dev/input/even` and `t3` on separate lines.
 - **Fix:** Boot the test with `loglevel=4`, which keeps informational kernel messages off the console; errors and panics are still shown.
 - **Status:** Fixed
+
+## BUG-087: `scripts/test-compositor-service.sh` timed out when the shell prompt came before the `ttyS0` start message
+
+- **Found in:** GitHub Actions CI (run `49813334074`, second and third attempts); reproduced locally in 1 of 25 runs with every CPU busy
+- **Symptom:** The test intermittently failed with `timed out waiting for '[INIT] Started service 'compositor'' and 'brisa> '`, although the system booted normally.
+- **Cause:** bash can print `brisa> ` before `init` logs `Started service 'ttyS0'`. The test waited for that message first, which discarded the earlier prompt, and then waited for another one that never came.
+- **Fix:** Wait for the `compositor` message and the prompt in either order, and check the `ttyS0` message in the serial log.
+- **Status:** Fixed
