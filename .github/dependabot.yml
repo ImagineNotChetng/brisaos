@@ -1,0 +1,11 @@
+# Monthly pull requests with new versions of the GitHub Actions used in .github/workflows.
+# Dependencies downloaded by scripts/build-*.sh are not covered: Dependabot cannot read them.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "ci"
+      include: "scope"

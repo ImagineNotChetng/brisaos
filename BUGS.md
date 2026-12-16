@@ -173,7 +173,7 @@ Bugs discovered during BrisaOS development and testing.
 | BUG-057 | [#89](https://github.com/brisaos/brisaos/issues/89) | Graphics/input | Input: SYN_DROPPED is ignored, leaving keys stuck | medium | Reproduced | Open |
 | BUG-058 | [#90](https://github.com/brisaos/brisaos/issues/90) | Graphics/input | Input: unplugging a keyboard with a key held leaves it pressed | medium | Code review | Open |
 | BUG-059 | [#91](https://github.com/brisaos/brisaos/issues/91) | Graphics/input | Keymap: dead keys produce control characters and lose accents | low | Code review | Open |
-| BUG-060 | [#92](https://github.com/brisaos/brisaos/issues/92) | Compositor | Show Desktop: only one window comes back when it is turned off | high | Reproduced | Open |
+| BUG-060 | [#92](https://github.com/brisaos/brisaos/issues/92) | Compositor | Show Desktop: only one window comes back when it is turned off | high | Reproduced | Fixed |
 | BUG-061 | [#93](https://github.com/brisaos/brisaos/issues/93) | Compositor | Leaving fullscreen from a maximized window restores the wrong size | high | Reproduced | Fixed |
 | BUG-062 | [#94](https://github.com/brisaos/brisaos/issues/94) | Compositor | Keyboard: NumLock has no effect in Wayland applications | medium | Code review | Open |
 | BUG-063 | [#95](https://github.com/brisaos/brisaos/issues/95) | Compositor | Keyboard: Print, Pause, Menu and media keys are missing from the keymap | medium | Code review | Open |

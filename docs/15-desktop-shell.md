@@ -132,7 +132,7 @@ The compositor intercepts desktop-wide shortcuts in [`src/compositor/compositor.
 | :--- | :--- |
 | `Win` (tap) | Toggle Start menu |
 | `Win+E` | Launch File Explorer (`/bin/explorer`, falling back to Terminal if absent) |
-| `Win+D` | Toggle Show Desktop (minimize/restore active desktop windows) |
+| `Win+D` | Toggle Show Desktop (minimize active desktop windows and restore them in their original stacking order) |
 | `Win+L` | Lock session (`ext-session-lock-v1`) |
 | `Win+Tab` | Toggle full-screen Task View overlay |
 | `Win+Ctrl+Left` / `Win+Ctrl+Right` | Switch to previous / next virtual desktop |

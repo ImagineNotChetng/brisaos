@@ -584,9 +584,16 @@ void test_foreign_toplevel_and_shell_protocol() {
     comp::Compositor comp;
     assert(comp.init(hout.output(), cfg));
 
+    int c2p[2];
+    int p2c[2];
+    assert(pipe(c2p) == 0 && pipe(p2c) == 0);
+
     pid_t pid = fork();
     assert(pid >= 0);
     if (pid == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+
         ui::App app;
         desktop::ShellClient shell;
         app.on_registry_global_ext = [&shell](struct wl_registry *reg, uint32_t name,
@@ -629,14 +636,93 @@ void test_foreign_toplevel_and_shell_protocol() {
         for (int i = 0; i < 6; i++) app.roundtrip();
         if (shell.toplevels()[0].minimized || !shell.toplevels()[0].activated) _exit(10);
 
-        /* Show Desktop hides & restores */
+        /* Show Desktop hides & restores multiple windows in original stacking order,
+         * leaving already-minimized windows minimized (BUG-060 / #92). */
+        auto find_tl = [&](uint32_t id) -> const desktop::ToplevelInfo * {
+            for (size_t i = 0; i < shell.toplevels().size(); i++) {
+                if (shell.toplevels()[i].id == id) {
+                    return &shell.toplevels()[i];
+                }
+            }
+            return nullptr;
+        };
+        auto find_tl_by_title = [&](const char *title) -> uint32_t {
+            for (size_t i = 0; i < shell.toplevels().size(); i++) {
+                if (strcmp(shell.toplevels()[i].title.c_str(), title) == 0) {
+                    return shell.toplevels()[i].id;
+                }
+            }
+            return 0;
+        };
+
+        ui::WindowOptions wopts_b = wopts;
+        wopts_b.title = "ShellTargetB";
+        ui::Window *win_b = app.create_window(wopts_b);
+        ui::WindowOptions wopts_c = wopts;
+        wopts_c.title = "ShellTargetC";
+        ui::Window *win_c = app.create_window(wopts_c);
+        ui::WindowOptions wopts_m = wopts;
+        wopts_m.title = "ShellTargetM";
+        ui::Window *win_m = app.create_window(wopts_m);
+        if (!win_b || !win_c || !win_m) _exit(15);
+        auto paint_fill = [](gfx::Canvas &c, gfx::Rect, uint32_t) {
+            c.clear(gfx::Color::rgb(80, 140, 180));
+        };
+        win_b->on_paint = paint_fill;
+        win_c->on_paint = paint_fill;
+        win_m->on_paint = paint_fill;
+
+        for (int i = 0; i < 12; i++) app.roundtrip();
+        if (shell.toplevels().size() != 4) _exit(16);
+        uint32_t tid_b = find_tl_by_title("ShellTargetB");
+        uint32_t tid_c = find_tl_by_title("ShellTargetC");
+        uint32_t tid_m = find_tl_by_title("ShellTargetM");
+        if (!tid_b || !tid_c || !tid_m) _exit(17);
+
+        /* Pre-minimize M and stack visible windows bottom-to-top as A < B < C. */
+        shell.set_minimized(tid_m, true);
+        shell.activate(tid);
+        shell.activate(tid_b);
+        shell.activate(tid_c);
+        for (int i = 0; i < 8; i++) app.roundtrip();
+
+        uint32_t ids[4] = {tid, tid_b, tid_c, tid_m};
+        if (write(c2p[1], ids, sizeof(ids)) != static_cast<ssize_t>(sizeof(ids))) _exit(18);
+        char ack = 0;
+        if (read(p2c[0], &ack, 1) != 1 || ack != '1') _exit(19);
+
         shell.set_show_desktop(true);
-        for (int i = 0; i < 6; i++) app.roundtrip();
-        if (!shell.show_desktop_active() || !shell.toplevels()[0].minimized) _exit(11);
+        for (int i = 0; i < 8; i++) app.roundtrip();
+        const desktop::ToplevelInfo *ta = find_tl(tid);
+        const desktop::ToplevelInfo *tb = find_tl(tid_b);
+        const desktop::ToplevelInfo *tc = find_tl(tid_c);
+        const desktop::ToplevelInfo *tm = find_tl(tid_m);
+        if (!shell.show_desktop_active() || !ta || !tb || !tc || !tm || !ta->minimized ||
+            !tb->minimized || !tc->minimized || !tm->minimized) {
+            _exit(11);
+        }
 
         shell.set_show_desktop(false);
-        for (int i = 0; i < 6; i++) app.roundtrip();
-        if (shell.show_desktop_active() || shell.toplevels()[0].minimized) _exit(12);
+        for (int i = 0; i < 8; i++) app.roundtrip();
+        ta = find_tl(tid);
+        tb = find_tl(tid_b);
+        tc = find_tl(tid_c);
+        tm = find_tl(tid_m);
+        if (shell.show_desktop_active() || !ta || !tb || !tc || !tm || ta->minimized ||
+            tb->minimized || tc->minimized || !tm->minimized || !tc->activated || ta->activated ||
+            tb->activated) {
+            _exit(12);
+        }
+
+        char phase2 = '2';
+        if (write(c2p[1], &phase2, 1) != 1) _exit(20);
+        if (read(p2c[0], &ack, 1) != 1 || ack != '2') _exit(21);
+
+        app.destroy_window(win_b);
+        app.destroy_window(win_c);
+        app.destroy_window(win_m);
+        for (int i = 0; i < 8; i++) app.roundtrip();
+        if (shell.toplevels().size() != 1) _exit(22);
 
         /* Close request delivers xdg_toplevel.close; destroying window emits toplevel_closed */
         shell.close(tid);
@@ -647,10 +733,65 @@ void test_foreign_toplevel_and_shell_protocol() {
         for (int i = 0; i < 6; i++) app.roundtrip();
         if (shell.toplevels().size() != 0 || shell.foreign_toplevel_count() != 0) _exit(14);
 
+        close(c2p[1]);
+        close(p2c[0]);
         shell.reset();
         app.disconnect();
         _exit(0);
     }
+
+    close(c2p[1]);
+    close(p2c[0]);
+
+    auto pump_until_readable = [&](int fd) -> bool {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        for (int i = 0; i < 600; i++) {
+            comp.step(5);
+            if (poll(&pfd, 1, 0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    auto z_index_of = [&](uint32_t id) -> int {
+        for (size_t z = 0; z < 16; z++) {
+            uint32_t sid = comp.mapped_surface_id_at(z);
+            if (sid == 0) break;
+            if (sid == id) return static_cast<int>(z);
+        }
+        return -1;
+    };
+
+    uint32_t ids[4] = {0, 0, 0, 0};
+    assert(pump_until_readable(c2p[0]));
+    assert(read(c2p[0], ids, sizeof(ids)) == static_cast<ssize_t>(sizeof(ids)));
+    int za = z_index_of(ids[0]);
+    int zb = z_index_of(ids[1]);
+    int zc = z_index_of(ids[2]);
+    assert(za >= 0 && za < zb && zb < zc);
+    assert(!comp.surface_is_minimized(ids[0]) && !comp.surface_is_minimized(ids[1]) &&
+           !comp.surface_is_minimized(ids[2]) && comp.surface_is_minimized(ids[3]));
+    assert(comp.keyboard_focus_surface_id() == ids[2]);
+    char ack1 = '1';
+    assert(write(p2c[1], &ack1, 1) == 1);
+
+    char phase2 = 0;
+    assert(pump_until_readable(c2p[0]));
+    assert(read(c2p[0], &phase2, 1) == 1 && phase2 == '2');
+    za = z_index_of(ids[0]);
+    zb = z_index_of(ids[1]);
+    zc = z_index_of(ids[2]);
+    assert(za >= 0 && za < zb && zb < zc);
+    assert(!comp.surface_is_minimized(ids[0]) && !comp.surface_is_minimized(ids[1]) &&
+           !comp.surface_is_minimized(ids[2]) && comp.surface_is_minimized(ids[3]));
+    assert(comp.keyboard_focus_surface_id() == ids[2]);
+    char ack2 = '2';
+    assert(write(p2c[1], &ack2, 1) == 1);
+
+    close(c2p[0]);
+    close(p2c[1]);
 
     int status = 0;
     for (int i = 0; i < 600; i++) {
